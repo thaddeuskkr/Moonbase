@@ -1,0 +1,6 @@
+{
+  "required": true,
+  "package": "dev.tkkr.apolune.fabric.test.mixin",
+  "mixins": ["ChatCoordinationMixin"],
+  "injectors": {"defaultRequire": 1}
+}

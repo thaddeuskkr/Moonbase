@@ -1,0 +1,617 @@
+package dev.tkkr.apolune.minecraft;
+
+import com.mojang.brigadier.CommandDispatcher;
+import com.mojang.brigadier.arguments.StringArgumentType;
+import dev.tkkr.apolune.link.BackendLink;
+import dev.tkkr.apolune.link.BackendActions;
+import dev.tkkr.apolune.utility.UtilityCommands;
+import dev.tkkr.apolune.utility.UtilityCommands.Position;
+import dev.tkkr.apolune.utility.UtilityDefaults;
+import dev.tkkr.apolune.utility.UtilityArguments;
+import net.luckperms.api.LuckPermsProvider;
+import net.luckperms.api.util.Tristate;
+import net.minecraft.commands.CommandSourceStack;
+import net.minecraft.commands.Commands;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.stats.Stats;
+import net.minecraft.util.Prediction;
+import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.inventory.CartographyTableMenu;
+import net.minecraft.world.inventory.LoomMenu;
+import net.minecraft.world.inventory.SmithingMenu;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.item.component.ItemLore;
+import net.minecraft.world.item.enchantment.Enchantment;
+import net.minecraft.world.item.enchantment.EnchantmentHelper;
+import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.level.GameType;
+import net.minecraft.world.phys.HitResult;
+import net.minecraft.network.chat.Component;
+import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.players.NameAndId;
+import net.minecraft.world.SimpleContainer;
+import net.minecraft.world.SimpleMenuProvider;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.inventory.ChestMenu;
+import net.minecraft.world.inventory.AnvilMenu;
+import net.minecraft.world.inventory.ContainerLevelAccess;
+import net.minecraft.world.inventory.CraftingMenu;
+import net.minecraft.world.inventory.GrindstoneMenu;
+import net.minecraft.world.inventory.StonecutterMenu;
+import net.minecraft.world.level.levelgen.Heightmap;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.inventory.ContainerInput;
+import net.minecraft.world.inventory.MenuType;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.BlockItem;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.world.level.Level;
+
+import java.io.IOException;
+import java.nio.file.Path;
+import java.time.Clock;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+
+public final class MinecraftUtilities implements UtilityCommands.Platform<ServerPlayer>, AutoCloseable {
+    private static MinecraftUtilities runtime;
+    private final MinecraftServer server;
+    private final BackendLink link;
+    private final UtilityCommands<ServerPlayer> commands;
+    private final java.util.concurrent.ScheduledExecutorService checkpoints;
+
+    private MinecraftUtilities(MinecraftServer server, Path directory, BackendLink link,
+                               java.util.function.Consumer<String> logger) throws IOException {
+        this.server = server;
+        this.link = link;
+        commands = new UtilityCommands<>(this, link::settings, directory, link.networked(), Clock.systemUTC(), logger);
+        checkpoints = link.networked() ? null : java.util.concurrent.Executors.newSingleThreadScheduledExecutor(task ->
+                Thread.ofPlatform().name("Apolune activity checkpoint").daemon().unstarted(task));
+        if (checkpoints != null) {
+            checkpoints.scheduleWithFixedDelay(commands::checkpointActivity, 30, 30, java.util.concurrent.TimeUnit.SECONDS);
+        }
+    }
+
+    public static void start(MinecraftServer server, java.util.function.Consumer<String> logger) {
+        Path directory = Path.of("config", "apolune");
+        BackendLink link = null;
+        try {
+            link = BackendLink.start(UtilityDefaults.standalone(directory), logger);
+            runtime = new MinecraftUtilities(server, directory, link, logger);
+        } catch (IOException | RuntimeException error) {
+            if (link != null) {
+                link.close();
+            }
+            throw new IllegalStateException("Could not initialize Apolune backend utilities", error);
+        }
+    }
+
+    public static void stop() {
+        if (runtime != null) {
+            runtime.close();
+            runtime = null;
+        }
+    }
+
+    public static void joined(ServerPlayer player) {
+        if (runtime != null) {
+            runtime.commands.connected(player);
+        }
+    }
+
+    public static Position capturePosition(ServerPlayer player) {
+        return runtime == null ? null : runtime.position(player);
+    }
+
+    public static void rememberTeleport(ServerPlayer player, Position original) {
+        if (runtime != null && original != null && !original.equals(runtime.position(player))) {
+            runtime.commands.recordPrevious(player, original);
+        }
+    }
+
+    public static void died(ServerPlayer player) {
+        if (runtime != null && runtime.allowed(player, "apolune.command.back.death")) {
+            runtime.commands.recordPrevious(player, runtime.position(player));
+        }
+    }
+
+    public static void disconnect(ServerPlayer player) {
+        SignedInput.disconnect(player.getUUID());
+        if (runtime != null) {
+            runtime.commands.disconnected(player);
+        }
+    }
+
+    public static void register(CommandDispatcher<CommandSourceStack> dispatcher) {
+        register(dispatcher, java.util.function.UnaryOperator.identity(), StringArgumentType.greedyString());
+    }
+
+    public static void register(CommandDispatcher<CommandSourceStack> dispatcher,
+                                java.util.function.UnaryOperator<java.util.function.Predicate<CommandSourceStack>> wrap,
+                                com.mojang.brigadier.arguments.ArgumentType<String> argsType) {
+        for (String name : UtilityCommands.COMMANDS) {
+            if (BackendLink.configured() && (UtilityCommands.PROXY_COMMANDS.contains(name)
+                    || UtilityCommands.NETWORK_ACTIVITY_COMMANDS.contains(name))) {
+                continue;
+            }
+            String literal = dispatcher.getRoot().getChild(name) == null ? name : "apolune:" + name;
+            dispatcher.register(Commands.literal(literal)
+                    .requires(wrap.apply(source -> source.getEntity() instanceof ServerPlayer player && runtime != null
+                            && runtime.commands.allowed(player, name)))
+                    .executes(context -> execute(context.getSource(), name, new String[0]))
+                    .then(Commands.argument("args", argsType)
+                            .executes(context -> execute(context.getSource(), name,
+                                    StringArgumentType.getString(context, "args").strip().split("\\s+")))));
+        }
+    }
+
+    private static int execute(CommandSourceStack source, String name, String[] args) {
+        if (runtime == null || !(source.getEntity() instanceof ServerPlayer player)) {
+            return 0;
+        }
+        runtime.commands.execute(player, name, args);
+        return 1;
+    }
+
+    public static String action(ServerPlayer player, BackendActions.Type type, String value) {
+        MinecraftUtilities game = runtime;
+        if (game == null || !game.link.settings().utilitiesEnabled()) {
+            return null;
+        }
+        return switch (type) {
+            case COMMAND -> !checkPermission(player, "apolune.sudo.exempt", false) && game.command(player, value) ? "" : null;
+            case VANISH -> {
+                MinecraftVanish.setVanished(player, Boolean.parseBoolean(value));
+                yield "";
+            }
+            default -> game.commands.teleportAction(player, type, value);
+        };
+    }
+
+    @Override public UUID id(ServerPlayer player) { return player.getUUID(); }
+    @Override public String name(ServerPlayer player) { return player.getGameProfile().name(); }
+    @Override public int ping(ServerPlayer player) { return player.connection.latency(); }
+    @Override public int seaLevel(ServerPlayer player) { return player.level().getSeaLevel(); }
+    @Override public int experienceLevel(ServerPlayer player) { return player.experienceLevel; }
+    @Override public long time(ServerPlayer player) { return player.level().getDefaultClockTime(); }
+    @Override public ServerPlayer find(String name) { return server.getPlayerList().getPlayerByName(name); }
+    @Override public ServerPlayer find(UUID id) { return server.getPlayerList().getPlayer(id); }
+    @Override public java.util.List<ServerPlayer> players() { return server.getPlayerList().getPlayers(); }
+
+    @Override
+    public boolean allowed(ServerPlayer player, String permission) {
+        return checkPermission(player, permission,
+                UtilityDefaults.isPublic(permission) || server.getPlayerList().isOp(new NameAndId(player.getGameProfile())));
+    }
+
+    public static boolean checkPermission(ServerPlayer player, String permission, boolean fallback) {
+        try {
+            return LuckPermsAccess.check(player, permission, fallback);
+        } catch (IllegalStateException | LinkageError unavailable) {
+            return fallback;
+        }
+    }
+
+    private static final class LuckPermsAccess {
+        static boolean check(ServerPlayer player, String permission, boolean fallback) {
+            var adapter = LuckPermsProvider.get().getPlayerAdapter(ServerPlayer.class);
+            Tristate result = adapter.getPermissionData(player).checkPermission(permission);
+            return result == Tristate.UNDEFINED ? fallback : result.asBoolean();
+        }
+    }
+
+    @Override
+    public Position position(ServerPlayer player) {
+        return new Position(player.level().dimension().identifier().toString(), player.getX(), player.getY(), player.getZ(),
+                player.getYRot(), player.getXRot());
+    }
+
+    @Override
+    public boolean teleport(ServerPlayer player, Position position) {
+        Identifier identifier = Identifier.tryParse(position.world());
+        var world = identifier == null ? null : server.getLevel(ResourceKey.create(Registries.DIMENSION, identifier));
+        return world != null && player.teleportTo(world, position.x(), position.y(), position.z(), Set.of(),
+                position.yaw(), position.pitch(), true);
+    }
+
+    @Override
+    public Position spawn(ServerPlayer player) {
+        var respawn = server.getRespawnData();
+        BlockPos pos = respawn.pos();
+        return new Position(respawn.dimension().identifier().toString(), pos.getX() + 0.5, pos.getY(),
+                pos.getZ() + 0.5, respawn.yaw(), respawn.pitch());
+    }
+
+    @Override
+    public Position world(ServerPlayer player, String name, boolean findSafeLanding) {
+        var from = player.level();
+        Identifier key = name.isEmpty()
+                ? (from.dimension() == Level.NETHER ? Level.OVERWORLD : Level.NETHER).identifier()
+                : Identifier.tryParse(UtilityArguments.standardWorldId(name));
+        var to = key == null ? null : server.getLevel(ResourceKey.create(Registries.DIMENSION, key));
+        if (to == null) {
+            return null;
+        }
+        Position here = position(player);
+        double factor = from.dimensionType().coordinateScale() / to.dimensionType().coordinateScale();
+        Position scaled = new Position(key.toString(), here.x() * factor, here.y(), here.z() * factor, here.yaw(), here.pitch());
+        if (!findSafeLanding) {
+            return scaled;
+        }
+        BlockPos column = BlockPos.containing(scaled.x(), scaled.y(), scaled.z());
+        if (!to.getWorldBorder().isWithinBounds(column)) {
+            return null;
+        }
+        return UtilityArguments.nearestLanding(column.getY(), to.getMinY() + 1, to.getMaxY() - 1,
+                y -> safeAbove(player, to, new BlockPos(column.getX(), y, column.getZ())));
+    }
+
+    @Override
+    public Position bed(ServerPlayer player) {
+        if (player.getRespawnConfig() == null) {
+            return null;
+        }
+        var target = player.findRespawnPositionAndUseSpawnBlock(true,
+                net.minecraft.world.level.portal.TeleportTransition.DO_NOTHING);
+        if (target.missingRespawnBlock()) {
+            return null;
+        }
+        var pos = target.position();
+        return new Position(target.newLevel().dimension().identifier().toString(), pos.x, pos.y, pos.z,
+                target.yRot(), target.xRot());
+    }
+
+    @Override
+    public Position top(ServerPlayer player) {
+        BlockPos surface = player.level().getHeightmapPos(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES,
+                player.blockPosition());
+        return safeAbove(player, player.level(), surface);
+    }
+
+    @Override
+    public Position bottom(ServerPlayer player) {
+        BlockPos here = player.blockPosition();
+        var level = player.level();
+        int top = Math.min(here.getY(), level.getMaxY() - 1);
+        for (int y = level.getMinY() + 1; y <= top; y++) {
+            Position destination = safeAbove(player, level, new BlockPos(here.getX(), y, here.getZ()));
+            if (destination != null) {
+                return destination;
+            }
+        }
+        return null;
+    }
+
+    @Override
+    public Position jump(ServerPlayer player) {
+        var eye = player.getEyePosition();
+        var hit = player.level().clip(new ClipContext(eye, eye.add(player.getLookAngle().scale(128)),
+                ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player));
+        return hit.getType() == HitResult.Type.BLOCK ? safeAbove(player, player.level(), hit.getBlockPos().above()) : null;
+    }
+
+    private Position safeAbove(ServerPlayer player, net.minecraft.server.level.ServerLevel level, BlockPos feet) {
+        if (feet.getY() <= level.getMinY() || feet.getY() >= level.getMaxY()
+                || !level.getWorldBorder().isWithinBounds(feet)) {
+            return null;
+        }
+        BlockPos head = feet.above();
+        var ground = level.getBlockState(feet.below());
+        var feetState = level.getBlockState(feet);
+        var headState = level.getBlockState(head);
+        if (!ground.isSolid() || unsafe(ground) || unsafe(feetState) || unsafe(headState)
+                || !feetState.getFluidState().isEmpty() || !headState.getFluidState().isEmpty()
+                || !feetState.getCollisionShape(level, feet).isEmpty() || !headState.getCollisionShape(level, head).isEmpty()) {
+            return null;
+        }
+        return new Position(level.dimension().identifier().toString(), feet.getX() + 0.5, feet.getY(),
+                feet.getZ() + 0.5, player.getYRot(), player.getXRot());
+    }
+
+    private boolean unsafe(net.minecraft.world.level.block.state.BlockState state) {
+        return state.is(Blocks.MAGMA_BLOCK) || state.is(Blocks.CAMPFIRE) || state.is(Blocks.SOUL_CAMPFIRE)
+                || state.is(Blocks.CACTUS) || state.is(Blocks.POWDER_SNOW) || state.is(Blocks.FIRE)
+                || state.is(Blocks.SOUL_FIRE) || state.is(Blocks.SWEET_BERRY_BUSH) || state.is(Blocks.WITHER_ROSE);
+    }
+
+    private Item item(ServerPlayer player, String input) {
+        if (input.isEmpty()) {
+            return player.getMainHandItem().getItem();
+        }
+        Identifier id = Identifier.tryParse(input);
+        return id == null ? Items.AIR : BuiltInRegistries.ITEM.getOptional(id).orElse(Items.AIR);
+    }
+
+    @Override
+    public String itemId(ServerPlayer player, String input) {
+        Item item = item(player, input);
+        return item == Items.AIR ? null : BuiltInRegistries.ITEM.getKey(item).toString();
+    }
+
+    @Override
+    public boolean operation(ServerPlayer player, String command, String[] args) {
+        switch (command) {
+            case "item" -> {
+                Item item = args.length == 0 ? Items.AIR : item(player, args[0]);
+                int amount = UtilityArguments.itemCount(args);
+                if (item == Items.AIR || amount == 0 || !item.isEnabled(player.level().enabledFeatures())) {
+                    return false;
+                }
+                while (amount > 0) {
+                    int next = Math.min(amount, item.getDefaultMaxStackSize());
+                    ItemStack stack = new ItemStack(item, next);
+                    addOrDrop(player, stack);
+                    amount -= next;
+                }
+            }
+            case "more" -> {
+                ItemStack held = player.getMainHandItem();
+                if (held.isEmpty()) {
+                    return false;
+                }
+                held.setCount(held.getOrDefault(DataComponents.MAX_STACK_SIZE, 1));
+            }
+            case "hat" -> {
+                ItemStack held = player.getMainHandItem();
+                if (held.isEmpty()) {
+                    return false;
+                }
+                ItemStack previous = player.getItemBySlot(EquipmentSlot.HEAD);
+                player.setItemSlot(EquipmentSlot.HEAD, held.split(1));
+                addOrDrop(player, previous);
+            }
+            case "itemname" -> {
+                ItemStack held = player.getMainHandItem();
+                if (held.isEmpty()) {
+                    return false;
+                }
+                if (args.length == 0) {
+                    held.remove(DataComponents.CUSTOM_NAME);
+                } else {
+                    held.set(DataComponents.CUSTOM_NAME, Component.literal(String.join(" ", args)));
+                }
+            }
+            case "itemlore" -> {
+                ItemStack held = player.getMainHandItem();
+                if (held.isEmpty()) {
+                    return false;
+                }
+                var existing = held.getOrDefault(DataComponents.LORE, ItemLore.EMPTY).lines();
+                var lore = UtilityArguments.lore(existing, args, Component::literal);
+                if (lore == null) {
+                    return false;
+                }
+                held.set(DataComponents.LORE, new ItemLore(lore));
+            }
+            case "enchant" -> {
+                var id = args.length == 0 ? null : Identifier.tryParse(args[0]);
+                var registry = server.registryAccess().lookupOrThrow(Registries.ENCHANTMENT);
+                var enchantment = id == null ? null : registry.get(id).orElse(null);
+                ItemStack held = player.getMainHandItem();
+                if (enchantment == null || args.length > 2 || held.isEmpty()) {
+                    return false;
+                }
+                int level = args.length == 1 ? 1 : UtilityArguments.boundedInt(args[1], 0, enchantment.value().getMaxLevel());
+                if (level == 0) {
+                    EnchantmentHelper.updateEnchantments(held, set -> set.set(enchantment, 0));
+                } else if (level < 0 || !enchantment.value().canEnchant(held)
+                        || held.getEnchantments().keySet().stream().anyMatch(old ->
+                        !old.equals(enchantment) && !Enchantment.areCompatible(old, enchantment))) {
+                    return false;
+                } else {
+                    held.enchant(enchantment, level);
+                }
+            }
+            case "clearinventory" -> {
+                if (args.length != 0) {
+                    return false;
+                }
+                player.getInventory().clearContent();
+            }
+            case "exp" -> {
+                int amount = UtilityArguments.boundedInt(args[1], 0, 10000);
+                if (amount < 0) {
+                    return false;
+                }
+                if (args[0].equals("give")) {
+                    player.giveExperienceLevels(amount);
+                } else {
+                    player.setExperienceLevels(amount);
+                    player.setExperiencePoints(0);
+                }
+            }
+            case "rest" -> player.resetStat(Stats.CUSTOM.get(Stats.TIME_SINCE_REST));
+            case "gamemode" -> {
+                GameType mode = GameType.byName(UtilityArguments.mode(args), null);
+                if (mode == null) {
+                    return false;
+                }
+                player.setGameMode(mode);
+            }
+            case "time", "day", "night" -> {
+                long time = UtilityArguments.time(command, args);
+                var level = player.level();
+                var clock = level.dimensionType().defaultClock().orElse(null);
+                if (time < 0 || clock == null) {
+                    return false;
+                }
+                long current = level.getDefaultClockTime();
+                long next = current - Math.floorMod(current, 24000) + time % 24000;
+                level.clockManager().setTotalTicks(clock, next < current ? next + 24000 : next);
+            }
+            case "weather" -> {
+                var weather = UtilityArguments.Weather.parse(args);
+                if (weather == null) {
+                    return false;
+                }
+                var data = player.level().getWeatherData();
+                data.setRaining(weather.rain());
+                data.setThundering(weather.thunder());
+                data.setClearWeatherTime(weather.rain() ? 0 : weather.ticks());
+                data.setRainTime(weather.rain() ? weather.ticks() : 0);
+                data.setThunderTime(weather.thunder() ? weather.ticks() : 0);
+            }
+            default -> {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private void addOrDrop(ServerPlayer player, ItemStack stack) {
+        if (!stack.isEmpty()) {
+            player.getInventory().add(stack);
+            if (!stack.isEmpty()) {
+                player.drop(stack, false, Prediction.SERVER_ONLY);
+            }
+        }
+    }
+
+    @Override
+    public boolean gameplay(ServerPlayer player, String command, float value) {
+        switch (command) {
+            case "fly" -> {
+                var abilities = player.getAbilities();
+                abilities.mayfly = !abilities.mayfly;
+                abilities.flying &= abilities.mayfly;
+                player.onUpdateAbilities();
+            }
+            case "flyspeed" -> {
+                player.getAbilities().setFlyingSpeed(value / 2);
+                player.onUpdateAbilities();
+            }
+            case "walkspeed" -> {
+                player.getAbilities().setWalkingSpeed(value / 2);
+                player.onUpdateAbilities();
+            }
+            case "heal" -> {
+                player.setHealth(player.getMaxHealth());
+                player.clearFire();
+            }
+            case "feed" -> {
+                player.getFoodData().setFoodLevel(20);
+                player.getFoodData().setSaturation(20);
+            }
+            case "repair" -> {
+                ItemStack item = player.getMainHandItem();
+                if (!item.isDamaged()) {
+                    return false;
+                }
+                item.setDamageValue(0);
+            }
+            case "extinguish" -> player.clearFire();
+            case "invuln" -> player.setPermanentlyInvulnerable(!player.isPermanentlyInvulnerable());
+            case "enderchest" -> player.openMenu(new SimpleMenuProvider(
+                    (id, inventory, viewer) -> ChestMenu.threeRows(id, inventory, player.getEnderChestInventory()),
+                    Component.translatable("container.enderchest")));
+            case "workbench" -> player.openMenu(new SimpleMenuProvider(
+                    (id, inventory, viewer) -> new CraftingMenu(id, inventory,
+                            ContainerLevelAccess.create(player.level(), player.blockPosition())) {
+                        @Override public boolean stillValid(Player player) { return true; }
+                    }, Component.translatable("container.crafting")));
+            case "anvil" -> player.openMenu(new SimpleMenuProvider(
+                    (id, inventory, viewer) -> new AnvilMenu(id, inventory,
+                            ContainerLevelAccess.create(player.level(), player.blockPosition())) {
+                        @Override public boolean stillValid(Player player) { return true; }
+                    }, Component.translatable("container.repair")));
+            case "grindstone" -> player.openMenu(new SimpleMenuProvider(
+                    (id, inventory, viewer) -> new GrindstoneMenu(id, inventory,
+                            ContainerLevelAccess.create(player.level(), player.blockPosition())) {
+                        @Override public boolean stillValid(Player player) { return true; }
+                    }, Component.translatable("container.grindstone_title")));
+            case "stonecutter" -> player.openMenu(new SimpleMenuProvider(
+                    (id, inventory, viewer) -> new StonecutterMenu(id, inventory,
+                            ContainerLevelAccess.create(player.level(), player.blockPosition())) {
+                        @Override public boolean stillValid(Player player) { return true; }
+                    }, Component.translatable("container.stonecutter")));
+            case "cartographytable" -> player.openMenu(new SimpleMenuProvider(
+                    (id, inventory, viewer) -> new CartographyTableMenu(id, inventory,
+                            ContainerLevelAccess.create(player.level(), player.blockPosition())) {
+                        @Override public boolean stillValid(Player player) { return true; }
+                    }, Component.translatable("container.cartography_table")));
+            case "loom" -> player.openMenu(new SimpleMenuProvider(
+                    (id, inventory, viewer) -> new LoomMenu(id, inventory,
+                            ContainerLevelAccess.create(player.level(), player.blockPosition())) {
+                        @Override public boolean stillValid(Player player) { return true; }
+                    }, Component.translatable("container.loom")));
+            case "smithingtable" -> player.openMenu(new SimpleMenuProvider(
+                    (id, inventory, viewer) -> new SmithingMenu(id, inventory,
+                            ContainerLevelAccess.create(player.level(), player.blockPosition())) {
+                        @Override public boolean stillValid(Player player) { return true; }
+                    }, Component.translatable("container.upgrade")));
+            case "wastebin" -> player.openMenu(new SimpleMenuProvider(
+                    (id, inventory, viewer) -> ChestMenu.sixRows(id, inventory, new SimpleContainer(54)),
+                    Component.literal("Wastebin")));
+            default -> { return false; }
+        }
+        return true;
+    }
+
+    @Override
+    public boolean command(ServerPlayer player, String command) {
+        server.getCommands().performPrefixedCommand(player.createCommandSourceStack(), command);
+        return true;
+    }
+
+    @Override
+    public String eligibleUnlimitedItem(ServerPlayer player, String name) {
+        var identifier = Identifier.tryParse(name);
+        var item = name.isEmpty() ? player.getMainHandItem().getItem()
+                : identifier == null ? null : BuiltInRegistries.ITEM.getValue(identifier);
+        return item instanceof BlockItem ? BuiltInRegistries.ITEM.getKey(item).toString() : null;
+    }
+
+    public static boolean isUnlimited(ServerPlayer player, ItemStack stack) {
+        MinecraftUtilities game = runtime;
+        return game != null && stack.getItem() instanceof BlockItem && stack.getComponentsPatch().isEmpty()
+                && game.commands.isUnlimited(player, BuiltInRegistries.ITEM.getKey(stack.getItem()).toString());
+    }
+
+    @Override
+    public void inventory(ServerPlayer viewer, ServerPlayer target) {
+        SimpleContainer contents = new SimpleContainer(54);
+        var source = target.getInventory();
+        for (int slot = 0; slot < source.getContainerSize() && slot < contents.getContainerSize(); slot++) {
+            contents.setItem(slot, source.getItem(slot).copy());
+        }
+        viewer.openMenu(new SimpleMenuProvider((id, inventory, player) ->
+                new ChestMenu(MenuType.GENERIC_9x6, id, inventory, contents, 6) {
+                    @Override public void clicked(int slot, int button, ContainerInput type, Player viewer) {
+                    }
+                    @Override public ItemStack quickMoveStack(Player viewer, int slot) { return ItemStack.EMPTY; }
+                }, Component.literal(name(target) + " — inventory")));
+    }
+
+    @Override
+    public boolean vanish(ServerPlayer player) {
+        return MinecraftVanish.toggle(player);
+    }
+
+    @Override
+    public boolean canSee(ServerPlayer viewer, ServerPlayer target) {
+        return MinecraftVanish.canSee(viewer, target);
+    }
+
+    @Override
+    public void message(ServerPlayer player, String prefix, String template, Map<String, String> values) {
+        player.sendSystemMessage(Component.empty().append(UtilityMessageRenderer.render(prefix, Map.of()))
+                .append(UtilityMessageRenderer.render(template, values)));
+    }
+
+    @Override
+    public void close() {
+        if (checkpoints != null) {
+            checkpoints.shutdown();
+        }
+        players().forEach(commands::disconnected);
+        commands.close();
+        link.close();
+    }
+}

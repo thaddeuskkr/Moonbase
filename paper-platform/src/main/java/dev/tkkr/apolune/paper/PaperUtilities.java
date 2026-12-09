@@ -1,0 +1,577 @@
+package dev.tkkr.apolune.paper;
+
+import dev.tkkr.apolune.link.BackendLink;
+import dev.tkkr.apolune.link.BackendActions;
+import dev.tkkr.apolune.utility.UtilityCommands;
+import dev.tkkr.apolune.utility.UtilityCommands.Position;
+import dev.tkkr.apolune.utility.UtilityDefaults;
+import dev.tkkr.apolune.utility.UtilityArguments;
+import io.papermc.paper.command.brigadier.BasicCommand;
+import io.papermc.paper.command.brigadier.CommandSourceStack;
+import io.papermc.paper.plugin.lifecycle.event.types.LifecycleEvents;
+import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.minimessage.MiniMessage;
+import net.kyori.adventure.text.minimessage.tag.resolver.Placeholder;
+import net.kyori.adventure.text.minimessage.tag.resolver.TagResolver;
+import org.bukkit.Bukkit;
+import org.bukkit.Location;
+import org.bukkit.Material;
+import org.bukkit.GameMode;
+import org.bukkit.FluidCollisionMode;
+import org.bukkit.Statistic;
+import org.bukkit.event.entity.PlayerDeathEvent;
+import org.bukkit.event.block.BlockPlaceEvent;
+import org.bukkit.inventory.ItemStack;
+import org.bukkit.inventory.EquipmentSlot;
+import org.bukkit.inventory.MenuType;
+import org.bukkit.inventory.meta.Damageable;
+import org.bukkit.attribute.Attribute;
+import org.bukkit.NamespacedKey;
+import org.bukkit.World;
+import org.bukkit.command.CommandSender;
+import org.bukkit.entity.Player;
+import org.bukkit.event.EventHandler;
+import org.bukkit.event.EventPriority;
+import org.bukkit.event.Listener;
+import org.bukkit.event.inventory.InventoryClickEvent;
+import org.bukkit.event.inventory.InventoryDragEvent;
+import org.bukkit.event.player.PlayerJoinEvent;
+import org.bukkit.event.player.PlayerQuitEvent;
+import org.bukkit.event.player.PlayerTeleportEvent;
+import org.bukkit.inventory.Inventory;
+import org.bukkit.inventory.InventoryHolder;
+import org.bukkit.permissions.Permission;
+import org.bukkit.permissions.PermissionDefault;
+
+import java.io.IOException;
+import java.time.Clock;
+import java.util.HashSet;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+
+final class PaperUtilities implements UtilityCommands.Platform<Player>, Listener {
+    private static final String VANISH_SEE = "apolune.vanish.see";
+    private static final MiniMessage MINI = MiniMessage.miniMessage();
+    private final ApolunePaperPlugin plugin;
+    private final UtilityCommands<Player> commands;
+    private final BackendLink link;
+    private final Set<UUID> vanished = new HashSet<>();
+
+    PaperUtilities(ApolunePaperPlugin plugin, BackendLink link) throws IOException {
+        this.plugin = plugin;
+        this.link = link;
+        commands = new UtilityCommands<>(this, link::settings, plugin.getDataPath(), link.networked(), Clock.systemUTC(),
+                plugin.getLogger()::warning);
+        if (!link.networked()) {
+            plugin.getServer().getScheduler().runTaskTimerAsynchronously(plugin, commands::checkpointActivity, 600, 600);
+        }
+        for (String alias : UtilityCommands.COMMANDS) {
+            String permission = permission(alias);
+            if (plugin.getServer().getPluginManager().getPermission(permission) == null) {
+                plugin.getServer().getPluginManager().addPermission(new Permission(permission,
+                        UtilityDefaults.isPublic(permission) ? PermissionDefault.TRUE : PermissionDefault.OP));
+            }
+        }
+        for (String permission : new String[]{VANISH_SEE, "apolune.sudo.exempt"}) {
+            if (plugin.getServer().getPluginManager().getPermission(permission) == null) {
+                plugin.getServer().getPluginManager().addPermission(new Permission(permission, PermissionDefault.FALSE));
+            }
+        }
+        plugin.getLifecycleManager().registerEventHandler(LifecycleEvents.COMMANDS, event -> {
+            for (String alias : UtilityCommands.COMMANDS) {
+                if (link.networked() && (UtilityCommands.PROXY_COMMANDS.contains(alias)
+                        || UtilityCommands.NETWORK_ACTIVITY_COMMANDS.contains(alias))) {
+                    continue;
+                }
+                event.registrar().register(alias, new BasicCommand() {
+                    @Override
+                    public void execute(CommandSourceStack source, String[] args) {
+                        if (source.getSender() instanceof Player player) {
+                            commands.execute(player, alias, args);
+                        }
+                    }
+
+                    @Override
+                    public boolean canUse(CommandSender sender) {
+                        return sender instanceof Player player && allowed(player, PaperUtilities.permission(alias));
+                    }
+                });
+            }
+        });
+        plugin.getServer().getPluginManager().registerEvents(this, plugin);
+    }
+
+    private static String permission(String alias) {
+        return "apolune.command." + UtilityCommands.canonical(alias);
+    }
+
+    @Override public UUID id(Player player) { return player.getUniqueId(); }
+    @Override public String name(Player player) { return player.getName(); }
+    @Override public Player find(String name) { return Bukkit.getPlayerExact(name); }
+    @Override public Player find(UUID id) { return Bukkit.getPlayer(id); }
+    @Override public java.util.List<Player> players() { return java.util.List.copyOf(Bukkit.getOnlinePlayers()); }
+    @Override public boolean allowed(Player player, String permission) { return player.hasPermission(permission); }
+    @Override public int ping(Player player) { return player.getPing(); }
+    @Override public int seaLevel(Player player) { return player.getWorld().getSeaLevel(); }
+    @Override public int experienceLevel(Player player) { return player.getLevel(); }
+    @Override public long time(Player player) { return player.getWorld().getTime(); }
+
+    @Override
+    public Position position(Player player) {
+        return position(player.getLocation());
+    }
+
+    private static Position position(Location location) {
+        return new Position(location.getWorld().getKey().toString(), location.getX(), location.getY(), location.getZ(),
+                location.getYaw(), location.getPitch());
+    }
+
+    @Override
+    public boolean teleport(Player player, Position position) {
+        NamespacedKey key = NamespacedKey.fromString(position.world());
+        World world = key == null ? null : Bukkit.getWorld(key);
+        return world != null && player.teleport(new Location(world, position.x(), position.y(), position.z(),
+                position.yaw(), position.pitch()), PlayerTeleportEvent.TeleportCause.PLUGIN);
+    }
+
+    @Override
+    public Position spawn(Player player) {
+        return position(Bukkit.getWorlds().getFirst().getSpawnLocation());
+    }
+
+    @Override
+    public Position world(Player player, String name, boolean findSafeLanding) {
+        World current = player.getWorld();
+        World next;
+        if (name.isEmpty()) {
+            World.Environment environment = current.getEnvironment() == World.Environment.NETHER
+                    ? World.Environment.NORMAL : World.Environment.NETHER;
+            next = Bukkit.getWorlds().stream().filter(world -> world.getEnvironment() == environment)
+                    .findFirst().orElse(null);
+        } else {
+            next = Bukkit.getWorld(name);
+            if (next == null) {
+                NamespacedKey key = NamespacedKey.fromString(UtilityArguments.standardWorldId(name));
+                next = key == null ? null : Bukkit.getWorld(key);
+            }
+        }
+        if (next == null) {
+            return null;
+        }
+        Position here = position(player);
+        double factor = current.getEnvironment() == next.getEnvironment() ? 1
+                : next.getEnvironment() == World.Environment.NETHER ? 0.125
+                : current.getEnvironment() == World.Environment.NETHER ? 8 : 1;
+        Location scaled = new Location(next, here.x() * factor, here.y(), here.z() * factor, here.yaw(), here.pitch());
+        if (!findSafeLanding) {
+            return position(scaled);
+        }
+        if (!next.getWorldBorder().isInside(scaled)) {
+            return null;
+        }
+        return UtilityArguments.nearestLanding(scaled.getBlockY(), next.getMinHeight() + 1, next.getMaxHeight() - 2,
+                y -> safeAbove(scaled, scaled.getBlockX(), y, scaled.getBlockZ()));
+    }
+
+    @Override
+    public Position bed(Player player) {
+        Location location = player.getRespawnLocation();
+        return location == null ? null : position(location);
+    }
+
+    @Override
+    public Position top(Player player) {
+        Location here = player.getLocation();
+        var block = here.getWorld().getHighestBlockAt(here);
+        return safeAbove(here, block.getX(), block.getY() + 1, block.getZ());
+    }
+
+    @Override
+    public Position bottom(Player player) {
+        Location here = player.getLocation();
+        for (int y = here.getWorld().getMinHeight() + 1;
+                y <= Math.min(here.getBlockY(), here.getWorld().getMaxHeight() - 2); y++) {
+            Position destination = safeAbove(here, here.getBlockX(), y, here.getBlockZ());
+            if (destination != null) {
+                return destination;
+            }
+        }
+        return null;
+    }
+
+    @Override
+    public Position jump(Player player) {
+        Location eye = player.getEyeLocation();
+        var hit = eye.getWorld().rayTraceBlocks(eye, eye.getDirection(), 128, FluidCollisionMode.NEVER, true);
+        var block = hit == null ? null : hit.getHitBlock();
+        return block == null ? null : safeAbove(eye, block.getX(), block.getY() + 1, block.getZ());
+    }
+
+    private Position safeAbove(Location here, int x, int y, int z) {
+        World world = here.getWorld();
+        Location destination = new Location(world, x + 0.5, y, z + 0.5, here.getYaw(), here.getPitch());
+        if (y <= world.getMinHeight() || y + 1 >= world.getMaxHeight() || !world.getWorldBorder().isInside(destination)) {
+            return null;
+        }
+        Material ground = world.getBlockAt(x, y - 1, z).getType();
+        var feet = world.getBlockAt(x, y, z);
+        var head = world.getBlockAt(x, y + 1, z);
+        return ground.isSolid() && !unsafe(ground) && feet.isPassable() && head.isPassable()
+                && !feet.isLiquid() && !head.isLiquid() && !unsafe(feet.getType()) && !unsafe(head.getType())
+                ? position(destination) : null;
+    }
+
+    private boolean unsafe(Material material) {
+        return switch (material) {
+            case MAGMA_BLOCK, CAMPFIRE, SOUL_CAMPFIRE, CACTUS, POWDER_SNOW, FIRE, SOUL_FIRE, SWEET_BERRY_BUSH,
+                    WITHER_ROSE -> true;
+            default -> false;
+        };
+    }
+
+    @Override
+    public String itemId(Player player, String input) {
+        Material material = input.isEmpty() ? player.getInventory().getItemInMainHand().getType()
+                : Material.matchMaterial(input);
+        return material == null || material.isAir() || !material.isItem() ? null : material.getKey().toString();
+    }
+
+    @Override
+    public boolean operation(Player player, String command, String[] args) {
+        var inventory = player.getInventory();
+        switch (command) {
+            case "item" -> {
+                String id = args.length == 0 ? null : itemId(player, args[0]);
+                int amount = UtilityArguments.itemCount(args);
+                if (id == null || amount == 0) {
+                    return false;
+                }
+                Material material = Material.matchMaterial(id);
+                int maxStack = material.getMaxStackSize();
+                while (amount > 0) {
+                    int next = Math.min(amount, maxStack);
+                    var overflow = inventory.addItem(new ItemStack(material, next));
+                    overflow.values().forEach(stack -> player.getWorld().dropItemNaturally(player.getLocation(), stack));
+                    amount -= next;
+                }
+            }
+            case "more" -> {
+                ItemStack held = inventory.getItemInMainHand();
+                if (held.getType().isAir()) {
+                    return false;
+                }
+                held.setAmount(held.getMaxStackSize());
+                inventory.setItemInMainHand(held);
+            }
+            case "hat" -> {
+                ItemStack held = inventory.getItemInMainHand();
+                if (held.getType().isAir()) {
+                    return false;
+                }
+                ItemStack previous = inventory.getHelmet();
+                ItemStack hat = held.asOne();
+                held.subtract();
+                inventory.setItemInMainHand(held);
+                inventory.setHelmet(hat);
+                if (previous != null && !previous.getType().isAir()) {
+                    inventory.addItem(previous).values().forEach(item ->
+                            player.getWorld().dropItemNaturally(player.getLocation(), item));
+                }
+            }
+            case "itemname" -> {
+                ItemStack held = inventory.getItemInMainHand();
+                if (held.getType().isAir()) {
+                    return false;
+                }
+                held.editMeta(meta -> meta.customName(args.length == 0 ? null : Component.text(String.join(" ", args))));
+            }
+            case "itemlore" -> {
+                ItemStack held = inventory.getItemInMainHand();
+                var meta = held.getItemMeta();
+                if (meta == null) {
+                    return false;
+                }
+                var existing = meta.lore();
+                var lore = UtilityArguments.lore(existing == null ? java.util.List.of() : existing, args, Component::text);
+                if (lore == null) {
+                    return false;
+                }
+                meta.lore(lore.isEmpty() ? null : lore);
+                held.setItemMeta(meta);
+            }
+            case "enchant" -> {
+                var key = args.length == 0 ? null : NamespacedKey.fromString(args[0]);
+                var enchantment = key == null ? null : org.bukkit.Registry.ENCHANTMENT.get(key);
+                var held = inventory.getItemInMainHand();
+                if (enchantment == null || args.length > 2 || held.getType().isAir()) {
+                    return false;
+                }
+                int level = args.length == 1 ? 1 : UtilityArguments.boundedInt(args[1], 0, enchantment.getMaxLevel());
+                if (level == 0) {
+                    held.removeEnchantment(enchantment);
+                } else if (level < 0 || !enchantment.canEnchantItem(held)
+                        || held.getEnchantments().keySet().stream().anyMatch(old -> old.conflictsWith(enchantment))) {
+                    return false;
+                } else {
+                    held.addEnchantment(enchantment, level);
+                }
+            }
+            case "clearinventory" -> {
+                if (args.length != 0) {
+                    return false;
+                }
+                inventory.clear();
+            }
+            case "exp" -> {
+                int amount = UtilityArguments.boundedInt(args[1], 0, 10000);
+                if (amount < 0) {
+                    return false;
+                }
+                if (args[0].equals("give")) {
+                    player.giveExpLevels(amount);
+                } else {
+                    player.setLevel(amount);
+                    player.setExp(0);
+                }
+            }
+            case "rest" -> player.setStatistic(Statistic.TIME_SINCE_REST, 0);
+            case "gamemode" -> {
+                String mode = UtilityArguments.mode(args);
+                if (mode.isEmpty()) {
+                    return false;
+                }
+                player.setGameMode(GameMode.valueOf(mode.toUpperCase(java.util.Locale.ROOT)));
+            }
+            case "time", "day", "night" -> {
+                long time = UtilityArguments.time(command, args);
+                if (time < 0) {
+                    return false;
+                }
+                player.getWorld().setTime(time % 24000);
+            }
+            case "weather" -> {
+                var weather = UtilityArguments.Weather.parse(args);
+                if (weather == null) {
+                    return false;
+                }
+                World world = player.getWorld();
+                world.setStorm(weather.rain());
+                world.setThundering(weather.thunder());
+                if (weather.rain()) {
+                    world.setWeatherDuration(weather.ticks());
+                    world.setThunderDuration(weather.ticks());
+                } else {
+                    world.setClearWeatherDuration(weather.ticks());
+                }
+            }
+            default -> {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    @Override
+    public boolean gameplay(Player player, String command, float value) {
+        switch (command) {
+            case "fly" -> {
+                boolean enabled = !player.getAllowFlight();
+                player.setAllowFlight(enabled);
+                if (!enabled) {
+                    player.setFlying(false);
+                }
+            }
+            case "flyspeed" -> player.setFlySpeed(value);
+            case "walkspeed" -> player.setWalkSpeed(value);
+            case "heal" -> {
+                var health = player.getAttribute(Attribute.MAX_HEALTH);
+                if (health == null) {
+                    return false;
+                }
+                player.setHealth(health.getValue());
+                player.setFireTicks(0);
+            }
+            case "feed" -> {
+                player.setFoodLevel(20);
+                player.setSaturation(20);
+            }
+            case "repair" -> {
+                ItemStack item = player.getInventory().getItemInMainHand();
+                if (!(item.getItemMeta() instanceof Damageable damaged) || !damaged.hasDamage()) {
+                    return false;
+                }
+                damaged.setDamage(0);
+                item.setItemMeta(damaged);
+            }
+            case "extinguish" -> player.setFireTicks(0);
+            case "invuln" -> player.setInvulnerable(!player.isInvulnerable());
+            case "enderchest" -> player.openInventory(player.getEnderChest());
+            case "workbench" -> player.openInventory(MenuType.CRAFTING.create(player));
+            case "anvil" -> player.openInventory(MenuType.ANVIL.create(player));
+            case "grindstone" -> player.openInventory(MenuType.GRINDSTONE.create(player));
+            case "stonecutter" -> player.openInventory(MenuType.STONECUTTER.create(player));
+            case "cartographytable" -> player.openInventory(MenuType.CARTOGRAPHY_TABLE.create(player));
+            case "smithingtable" -> player.openInventory(MenuType.SMITHING.create(player));
+            case "loom" -> player.openInventory(MenuType.LOOM.create(player));
+            case "wastebin" -> player.openInventory(Bukkit.createInventory(null, 54, Component.text("Wastebin")));
+            default -> { return false; }
+        }
+        return true;
+    }
+
+    @Override public boolean command(Player player, String command) { return player.performCommand(command); }
+
+    String action(Player player, BackendActions.Type type, String value) {
+        if (!link.settings().utilitiesEnabled()) {
+            return null;
+        }
+        return switch (type) {
+            case COMMAND -> !allowed(player, "apolune.sudo.exempt") && command(player, value) ? "" : null;
+            case VANISH -> {
+                setVanished(player, Boolean.parseBoolean(value));
+                yield "";
+            }
+            default -> commands.teleportAction(player, type, value);
+        };
+    }
+
+    @Override
+    public String eligibleUnlimitedItem(Player player, String name) {
+        Material material = name.isEmpty() ? player.getInventory().getItemInMainHand().getType() : Material.matchMaterial(name);
+        return material != null && material.isBlock() && material.isItem() && !material.isAir()
+                ? material.getKey().toString() : null;
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void refillPlacedItem(BlockPlaceEvent event) {
+        Player player = event.getPlayer();
+        ItemStack before = event.getItemInHand();
+        if (!event.canBuild() || player.getGameMode() == GameMode.CREATIVE || before.hasItemMeta()
+                || !commands.isUnlimited(player, before.getType().getKey().toString())) {
+            return;
+        }
+        before = before.clone();
+        int slot = event.getHand() == EquipmentSlot.OFF_HAND ? 40 : player.getInventory().getHeldItemSlot();
+        ItemStack original = before;
+        Bukkit.getScheduler().runTask(plugin, () -> {
+            if (!player.isOnline()) {
+                return;
+            }
+            ItemStack after = player.getInventory().getItem(slot);
+            if (after != null && after.isSimilar(original) && after.getAmount() == original.getAmount() - 1
+                    || (after == null || after.getType().isAir()) && original.getAmount() == 1) {
+                player.getInventory().setItem(slot, original);
+            }
+        });
+    }
+
+    @Override
+    public void inventory(Player viewer, Player target) {
+        var holder = new ReadOnlyInventory();
+        holder.inventory = Bukkit.createInventory(holder, 54, Component.text(target.getName() + " — inventory"));
+        var contents = target.getInventory().getContents();
+        for (int slot = 0; slot < contents.length; slot++) {
+            if (contents[slot] != null) {
+                holder.inventory.setItem(slot, contents[slot].clone());
+            }
+        }
+        viewer.openInventory(holder.inventory);
+    }
+
+    @EventHandler
+    public void inventoryClick(InventoryClickEvent event) {
+        if (event.getView().getTopInventory().getHolder() instanceof ReadOnlyInventory) {
+            event.setCancelled(true);
+        }
+    }
+
+    @EventHandler
+    public void inventoryDrag(InventoryDragEvent event) {
+        if (event.getView().getTopInventory().getHolder() instanceof ReadOnlyInventory) {
+            event.setCancelled(true);
+        }
+    }
+
+    private static final class ReadOnlyInventory implements InventoryHolder {
+        private Inventory inventory;
+        @Override public Inventory getInventory() { return inventory; }
+    }
+
+    @Override
+    public boolean vanish(Player player) {
+        boolean hidden = !vanished.contains(id(player));
+        setVanished(player, hidden);
+        return hidden;
+    }
+
+    private void setVanished(Player player, boolean hidden) {
+        if (hidden) {
+            vanished.add(id(player));
+        } else {
+            vanished.remove(id(player));
+        }
+        for (Player viewer : Bukkit.getOnlinePlayers()) {
+            applyVisibility(viewer, player);
+        }
+    }
+
+    @Override
+    public boolean canSee(Player viewer, Player target) {
+        return viewer.canSee(target) && (!vanished.contains(id(target)) || viewer.equals(target)
+                || viewer.hasPermission(VANISH_SEE));
+    }
+
+    @EventHandler
+    public void join(PlayerJoinEvent event) {
+        Player player = event.getPlayer();
+        commands.connected(player);
+        for (UUID hidden : vanished) {
+            Player target = find(hidden);
+            if (target != null) {
+                applyVisibility(player, target);
+            }
+        }
+    }
+
+    private void applyVisibility(Player viewer, Player target) {
+        if (viewer.equals(target)) {
+            return;
+        }
+        if (vanished.contains(id(target)) && !viewer.hasPermission(VANISH_SEE)) {
+            viewer.hidePlayer(plugin, target);
+        } else {
+            viewer.showPlayer(plugin, target);
+        }
+    }
+
+    @EventHandler
+    public void quit(PlayerQuitEvent event) {
+        vanished.remove(id(event.getPlayer()));
+        commands.disconnected(event.getPlayer());
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void death(PlayerDeathEvent event) {
+        Player player = event.getEntity();
+        if (allowed(player, "apolune.command.back.death")) {
+            commands.recordPrevious(player, position(player));
+        }
+    }
+
+    void close() {
+        commands.close();
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void teleport(PlayerTeleportEvent event) {
+        commands.recordPrevious(event.getPlayer(), position(event.getFrom()));
+    }
+
+    @Override
+    public void message(Player player, String prefix, String template, Map<String, String> values) {
+        TagResolver replacements = TagResolver.resolver(values.entrySet().stream()
+                .map(value -> Placeholder.unparsed(value.getKey(), value.getValue())).toList());
+        player.sendMessage(MINI.deserialize(prefix).append(MINI.deserialize(template, replacements)));
+    }
+}

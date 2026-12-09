@@ -1,0 +1,89 @@
+package dev.tkkr.apolune.utility;
+
+import java.time.Duration;
+import java.util.Map;
+import java.util.UUID;
+import java.util.function.Predicate;
+
+public final class ActivityCommands {
+    @FunctionalInterface
+    public interface Messages {
+        void send(String key, String fallback, Map<String, String> values);
+
+        default void send(String key, String fallback) {
+            send(key, fallback, Map.of());
+        }
+    }
+
+    private ActivityCommands() {
+    }
+
+    public static void execute(PlayerActivity activity, UUID self, String command, String[] args,
+                               Predicate<UUID> visible, boolean readOthers, Messages messages) {
+        boolean summary = command.equals("seen") || command.equals("whois");
+        if ((summary && args.length != 1) || args.length > 2) {
+            messages.send("activity-usage", "<gray>/seen <player> or /playtime [player] [server]</gray>");
+            return;
+        }
+        PlayerActivity.View view = args.length == 0 ? activity.find(self) : activity.find(args[0]);
+        if (command.equals("playtime") && args.length > 0 && !readOthers
+                && (view == null || !view.id().equals(self))) {
+            messages.send("no-permission", "<red>You do not have permission.</red>");
+            return;
+        }
+        if (view == null || (view.online() && !visible.test(view.id()))) {
+            messages.send("activity-unknown", "<red>No activity found for that player.</red>");
+            return;
+        }
+        if (summary) {
+            var values = Map.of("player", view.name(), "server", view.server(),
+                    "date", view.lastSeen().truncatedTo(java.time.temporal.ChronoUnit.SECONDS).toString(),
+                    "duration", format(view.totalMillis()));
+            if (command.equals("whois")) {
+                messages.send(view.online() ? "whois-online" : "whois-offline",
+                        view.online() ? "<gray><player> is online on <server> · Total playtime <duration>.</gray>"
+                                : "<gray><player> was last seen on <server> at <date> (UTC) · Total playtime <duration>.</gray>",
+                        values);
+            } else {
+                messages.send(view.online() ? "seen-online" : "seen-offline",
+                        view.online() ? "<gray><player> is online on <server>.</gray>"
+                                : "<gray><player> was last seen on <server> at <date> (UTC).</gray>", values);
+            }
+            return;
+        }
+        if (args.length == 2) {
+            var match = view.serverMillis().entrySet().stream()
+                    .filter(entry -> entry.getKey().equalsIgnoreCase(args[1])).findFirst().orElse(null);
+            if (match == null) {
+                messages.send("playtime-unknown-server", "<red>No playtime recorded on <server>.</red>",
+                        Map.of("server", args[1]));
+            } else {
+                serverTime(view.name(), match, messages);
+            }
+            return;
+        }
+        messages.send("playtime-total", "<gray><player>'s total playtime: <duration>.</gray>",
+                Map.of("player", view.name(), "duration", format(view.totalMillis())));
+        view.serverMillis().entrySet().stream().sorted(Map.Entry.comparingByKey())
+                .forEach(entry -> serverTime(view.name(), entry, messages));
+    }
+
+    private static void serverTime(String name, Map.Entry<String, Long> server, Messages messages) {
+        messages.send("playtime-server", "<gray><server>: <duration>.</gray>",
+                Map.of("player", name, "server", server.getKey(), "duration", format(server.getValue())));
+    }
+
+    static String format(long millis) {
+        Duration time = Duration.ofMillis(millis);
+        if (time.toDays() > 0) {
+            return "%dd %dh %dm".formatted(time.toDays(), time.toHoursPart(), time.toMinutesPart());
+        }
+        if (time.toHours() > 0) {
+            return "%dh %dm %ds".formatted(time.toHours(), time.toMinutesPart(), time.toSecondsPart());
+        }
+        if (time.toMinutes() > 0) {
+            return "%dm %ds".formatted(time.toMinutes(), time.toSecondsPart());
+        }
+        return "%ds".formatted(time.toSeconds());
+    }
+}

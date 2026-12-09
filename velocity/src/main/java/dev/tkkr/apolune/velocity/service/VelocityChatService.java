@@ -1,0 +1,250 @@
+package dev.tkkr.apolune.velocity.service;
+
+import com.velocitypowered.api.proxy.Player;
+import com.velocitypowered.api.proxy.ProxyServer;
+import com.velocitypowered.api.proxy.ServerConnection;
+import dev.tkkr.apolune.core.model.DenialReason;
+import dev.tkkr.apolune.core.model.RouteDecision;
+import dev.tkkr.apolune.core.model.SenderContext;
+import dev.tkkr.apolune.core.service.ChatRouter;
+import dev.tkkr.apolune.core.service.GroupChannels;
+import dev.tkkr.apolune.core.service.MessageTransport;
+import dev.tkkr.apolune.velocity.state.ConversationTracker;
+import dev.tkkr.apolune.velocity.Permissions;
+import dev.tkkr.apolune.velocity.config.ResponseKey;
+
+import java.util.Map;
+import java.util.UUID;
+import java.time.Duration;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.CompletionStage;
+import java.util.function.Function;
+
+public final class VelocityChatService {
+    private final ProxyServer proxy;
+    private volatile ChatRouter router;
+    private final MessageTransport transport;
+    private final ConversationTracker conversations;
+    private final ItemLinkService itemLinks;
+    private final CoordinateService coordinates;
+    private final ExternalPlaceholderService placeholders;
+    private final PlayerFormattingService formatting;
+    private final ResponseService responses;
+    private final PerSenderTaskQueue outbound;
+    private volatile java.util.function.BiPredicate<Player, Player> visible = (viewer, target) -> true;
+
+    public VelocityChatService(
+            ProxyServer proxy,
+            ChatRouter router,
+            MessageTransport transport,
+            ConversationTracker conversations,
+            ItemLinkService itemLinks,
+            CoordinateService coordinates,
+            ExternalPlaceholderService placeholders,
+            PlayerFormattingService formatting,
+            ResponseService responses,
+            int maxPendingMessagesPerSender,
+            Duration maxMessageAge
+    ) {
+        this.proxy = proxy;
+        this.router = router;
+        this.transport = transport;
+        this.conversations = conversations;
+        this.itemLinks = itemLinks;
+        this.coordinates = coordinates;
+        this.placeholders = placeholders;
+        this.formatting = formatting;
+        this.responses = responses;
+        this.outbound = new PerSenderTaskQueue(
+                maxPendingMessagesPerSender, maxMessageAge, java.time.Clock.systemUTC());
+    }
+
+    public void reconfigure(
+            ChatRouter router,
+            int maxPendingMessagesPerSender,
+            Duration maxMessageAge
+    ) {
+        this.router = router;
+        outbound.reconfigure(maxPendingMessagesPerSender, maxMessageAge);
+    }
+
+    public void visibility(java.util.function.BiPredicate<Player, Player> predicate) {
+        visible = predicate;
+    }
+
+    public boolean canSee(Player viewer, Player target) {
+        return visible.test(viewer, target);
+    }
+
+    public CompletionStage<Void> channel(Player sender, String channelId, String content) {
+        return send(sender, context -> router.routeChannel(context, channelId, content), false);
+    }
+
+    public CompletionStage<RouteDecision> interceptChannel(
+            Player sender,
+            String channelId,
+            String content
+    ) {
+        return intercept(sender, context -> router.routeChannel(context, channelId, content));
+    }
+
+    public CompletionStage<Void> direct(Player sender, Player recipient, String content) {
+        if (!canSee(sender, recipient)) {
+            sender.sendMessage(responses.message(ResponseKey.DIRECT_OFFLINE));
+            return CompletableFuture.completedFuture(null);
+        }
+        UUID senderId = sender.getUniqueId();
+        UUID recipientId = recipient.getUniqueId();
+        ServerConnection origin = sender.getCurrentServer().orElse(null);
+        return handleQueueFailure(sender, outbound.submit(senderId, () -> router.routeDirect(
+                        context(sender, origin), recipientId, recipient.getUsername(), content)
+                .thenCompose(decision -> {
+                    if (decision instanceof RouteDecision.Approved) {
+                        conversations.recordOutgoing(senderId, recipientId);
+                        conversations.recordIncoming(recipientId, senderId);
+                    }
+                    return publishOrExplain(sender, origin, decision, false);
+                })));
+    }
+
+    public CompletionStage<Void> reply(Player sender, String content) {
+        UUID recipientId = conversations.partner(sender.getUniqueId()).orElse(null);
+        if (recipientId == null) {
+            sender.sendMessage(responses.message(ResponseKey.REPLY_NOBODY));
+            return java.util.concurrent.CompletableFuture.completedFuture(null);
+        }
+        Player recipient = proxy.getPlayer(recipientId).orElse(null);
+        if (recipient == null || !canSee(sender, recipient)) {
+            sender.sendMessage(responses.message(ResponseKey.REPLY_OFFLINE));
+            return java.util.concurrent.CompletableFuture.completedFuture(null);
+        }
+        return direct(sender, recipient, content);
+    }
+
+    public CompletionStage<Void> group(Player sender, String content) {
+        return send(sender, context -> router.routeGroup(context, content), false);
+    }
+
+    public CompletionStage<RouteDecision> interceptGroup(Player sender, String content) {
+        return intercept(sender, context -> router.routeGroup(context, content));
+    }
+
+    public CompletionStage<Void> action(Player sender, String channelId, String content) {
+        Function<SenderContext, CompletionStage<RouteDecision>> route =
+                GroupChannels.groupId(channelId).isPresent()
+                        ? context -> router.routeGroup(context, content)
+                        : context -> router.routeChannel(context, channelId, content);
+        return send(sender, route, true);
+    }
+
+    private CompletionStage<Void> send(
+            Player sender,
+            Function<SenderContext, CompletionStage<RouteDecision>> route,
+            boolean action
+    ) {
+        ServerConnection origin = sender.getCurrentServer().orElse(null);
+        return handleQueueFailure(sender, outbound.submit(sender.getUniqueId(),
+                () -> route.apply(context(sender, origin))
+                        .thenCompose(decision -> publishOrExplain(sender, origin, decision, action))));
+    }
+
+    private CompletionStage<RouteDecision> intercept(
+            Player sender,
+            Function<SenderContext, CompletionStage<RouteDecision>> route
+    ) {
+        ServerConnection origin = sender.getCurrentServer().orElse(null);
+        return outbound.submit(sender.getUniqueId(), () -> route.apply(context(sender, origin)).thenCompose(decision -> {
+            if (decision instanceof RouteDecision.Denied) {
+                return CompletableFuture.completedFuture(decision);
+            }
+            return publishOrExplain(sender, origin, decision, false).thenApply(ignored -> decision);
+        })).exceptionally(error -> {
+            PerSenderTaskQueue.QueueRejectedException rejected = queueRejection(error);
+            if (rejected == null) {
+                throw new CompletionException(unwrap(error));
+            }
+            return new RouteDecision.Denied(
+                    rejected.reason() == PerSenderTaskQueue.RejectionReason.FULL
+                            ? DenialReason.CHAT_BACKLOG_FULL
+                            : DenialReason.MESSAGE_EXPIRED,
+                    "");
+        });
+    }
+
+    private CompletionStage<Void> publishOrExplain(
+            Player sender,
+            ServerConnection origin,
+            RouteDecision decision,
+            boolean action
+    ) {
+        if (decision instanceof RouteDecision.Denied denied) {
+            sender.sendMessage(responses.denial(denied.reason()));
+            return java.util.concurrent.CompletableFuture.completedFuture(null);
+        }
+        RouteDecision.Approved approved = (RouteDecision.Approved) decision;
+        var prepared = approved.message().withFormatting(formatting.allowed(sender));
+        if (action) {
+            prepared = prepared.asAction();
+        }
+        return itemLinks.enrich(sender, prepared)
+                .thenCompose(message -> coordinates.enrich(sender, message))
+                .thenCompose(message -> placeholders.enrich(sender, origin, message))
+                .thenCompose(transport::publish)
+                .exceptionally(failure -> {
+                    Throwable cause = failure instanceof CompletionException && failure.getCause() != null
+                            ? failure.getCause()
+                            : failure;
+                    ResponseKey response = cause instanceof ItemLinkService.ItemLinkException
+                            ? ResponseKey.FEEDBACK_ITEM_LINK_FAILED
+                            : cause instanceof CoordinateService.CoordinateException
+                                    ? ResponseKey.FEEDBACK_COORDINATE_FAILED
+                                    : ResponseKey.FEEDBACK_DELIVERY_FAILED;
+                    sender.sendMessage(responses.message(response));
+                    return null;
+                });
+    }
+
+    private static SenderContext context(Player player, ServerConnection origin) {
+        String serverId = origin == null ? "unknown" : origin.getServerInfo().getName();
+        return new SenderContext(player.getUniqueId(), player.getUsername(), serverId,
+                player.getRemoteAddress().getAddress(), Map.of(),
+                player.hasPermission(Permissions.BYPASS_RATE_LIMIT));
+    }
+
+    public void remove(UUID playerId) {
+        router.remove(playerId);
+        outbound.remove(playerId);
+    }
+
+    private CompletionStage<Void> handleQueueFailure(
+            Player sender,
+            CompletionStage<Void> stage
+    ) {
+        return stage.exceptionally(error -> {
+            PerSenderTaskQueue.QueueRejectedException rejected = queueRejection(error);
+            if (rejected == null) {
+                throw new CompletionException(unwrap(error));
+            }
+            sender.sendMessage(responses.denial(rejected.reason() == PerSenderTaskQueue.RejectionReason.FULL
+                    ? DenialReason.CHAT_BACKLOG_FULL
+                    : DenialReason.MESSAGE_EXPIRED));
+            return null;
+        });
+    }
+
+    private static PerSenderTaskQueue.QueueRejectedException queueRejection(Throwable error) {
+        Throwable cause = unwrap(error);
+        return cause instanceof PerSenderTaskQueue.QueueRejectedException rejected ? rejected : null;
+    }
+
+    private static Throwable unwrap(Throwable error) {
+        Throwable current = error;
+        while ((current instanceof CompletionException
+                || current instanceof java.util.concurrent.ExecutionException)
+                && current.getCause() != null) {
+            current = current.getCause();
+        }
+        return current;
+    }
+}

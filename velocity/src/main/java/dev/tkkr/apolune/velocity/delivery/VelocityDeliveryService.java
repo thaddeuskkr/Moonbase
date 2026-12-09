@@ -1,0 +1,544 @@
+package dev.tkkr.apolune.velocity.delivery;
+
+import com.velocitypowered.api.proxy.Player;
+import com.velocitypowered.api.proxy.ProxyServer;
+import dev.tkkr.apolune.core.model.ApprovedMessage;
+import dev.tkkr.apolune.core.model.ChannelDefinition;
+import dev.tkkr.apolune.core.model.ChannelScope;
+import dev.tkkr.apolune.core.model.Coordinates;
+import dev.tkkr.apolune.core.model.ItemLink;
+import dev.tkkr.apolune.core.model.RouteKind;
+import dev.tkkr.apolune.core.service.ChannelRegistry;
+import dev.tkkr.apolune.velocity.Permissions;
+import dev.tkkr.apolune.velocity.config.AppConfig;
+import dev.tkkr.apolune.velocity.service.PlayerFormattingService;
+import dev.tkkr.apolune.velocity.state.PlayerStateService;
+import dev.tkkr.apolune.velocity.state.SocialSpyService;
+import dev.tkkr.apolune.velocity.transport.RecentMessageIds;
+import net.kyori.adventure.key.Key;
+import net.kyori.adventure.sound.Sound;
+import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.TextReplacementConfig;
+import net.kyori.adventure.text.event.ClickEvent;
+import net.kyori.adventure.text.event.HoverEvent;
+import net.kyori.adventure.text.format.NamedTextColor;
+import net.kyori.adventure.text.minimessage.MiniMessage;
+import net.kyori.adventure.text.minimessage.tag.resolver.Placeholder;
+import net.kyori.adventure.text.minimessage.tag.resolver.TagResolver;
+
+import java.time.Clock;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.function.BiPredicate;
+import java.util.regex.Pattern;
+
+public final class VelocityDeliveryService {
+    private static final Pattern URL = Pattern.compile("(?i)\\b(?:https?://|www\\.)[^\\s<>]+");
+
+    private record MentionSettings(AppConfig.Mentions config, MentionMatcher matcher) {
+        private MentionSettings(AppConfig.Mentions config) {
+            this(config, new MentionMatcher(config.prefix));
+        }
+    }
+
+    private record PreparedMessage(Component content, Component prefix, Component suffix,
+                                   MessagePlaceholders placeholders, MentionSettings mentions,
+                                   List<Integer> mentionNameStarts) {
+    }
+
+    private final ProxyServer proxy;
+    private volatile ChannelRegistry channels;
+    private final BiPredicate<Player, String> hasPermission;
+    private volatile AppConfig.Formats formats;
+    private volatile Component apolunePrefix;
+    private volatile AppConfig.Notifications notifications;
+    private volatile MentionSettings mentions;
+    private volatile AppConfig.ItemLinks itemLinks;
+    private volatile AppConfig.Coordinates coordinates;
+    private final PlayerFormattingService playerFormatting;
+    private final PlayerStateService states;
+    private final SocialSpyService spies;
+    private final MiniMessage miniMessage = MiniMessage.miniMessage();
+    private final RecentMessageIds recentIds = new RecentMessageIds(Duration.ofMinutes(2), Clock.systemUTC());
+    private final Clock clock = Clock.systemUTC();
+    private volatile Duration maxDeliveryAge;
+
+    public VelocityDeliveryService(
+            ProxyServer proxy,
+            ChannelRegistry channels,
+            BiPredicate<Player, String> hasPermission,
+            AppConfig.Formats formats,
+            AppConfig.Notifications notifications,
+            AppConfig.Mentions mentions,
+            AppConfig.ItemLinks itemLinks,
+            AppConfig.Coordinates coordinates,
+            PlayerFormattingService playerFormatting,
+            PlayerStateService states,
+            SocialSpyService spies,
+            Duration maxDeliveryAge
+    ) {
+        this.proxy = proxy;
+        this.channels = channels;
+        this.hasPermission = hasPermission;
+        this.formats = formats;
+        this.apolunePrefix = miniMessage.deserialize(formats.responsePrefix);
+        this.notifications = notifications;
+        this.mentions = new MentionSettings(mentions);
+        this.itemLinks = itemLinks;
+        this.coordinates = coordinates;
+        this.playerFormatting = playerFormatting;
+        this.states = states;
+        this.spies = spies;
+        this.maxDeliveryAge = maxDeliveryAge;
+    }
+
+    public void reconfigure(
+            ChannelRegistry channels,
+            AppConfig.Formats formats,
+            AppConfig.Notifications notifications,
+            AppConfig.Mentions mentions,
+            AppConfig.ItemLinks itemLinks,
+            AppConfig.Coordinates coordinates,
+            Duration maxDeliveryAge
+    ) {
+        this.channels = channels;
+        this.formats = formats;
+        this.apolunePrefix = miniMessage.deserialize(formats.responsePrefix);
+        this.notifications = notifications;
+        this.mentions = new MentionSettings(mentions);
+        this.itemLinks = itemLinks;
+        this.coordinates = coordinates;
+        this.maxDeliveryAge = maxDeliveryAge;
+    }
+
+    public void deliver(ApprovedMessage message) {
+        if (message.createdAt().isBefore(clock.instant().minus(maxDeliveryAge))) {
+            return;
+        }
+        if (!recentIds.first(message.messageId())) {
+            return;
+        }
+        PreparedMessage prepared = prepare(message);
+        Map<String, Component> rendered = new HashMap<>();
+        if (isAddressed(message)) {
+            deliverAddressed(message, prepared, rendered);
+            return;
+        }
+        for (Player player : proxy.getAllPlayers()) {
+            boolean normalRecipient = shouldReceive(player, message);
+            if (normalRecipient) {
+                player.sendMessage(render(message, player, prepared, rendered));
+            } else if (shouldSpy(player, message)) {
+                player.sendMessage(renderSpy(message, player, prepared, rendered));
+            }
+        }
+    }
+
+    private void deliverAddressed(
+            ApprovedMessage message,
+            PreparedMessage prepared,
+            Map<String, Component> rendered
+    ) {
+        Set<UUID> delivered = new HashSet<>();
+        for (UUID recipientId : message.recipients()) {
+            proxy.getPlayer(recipientId).ifPresent(player -> {
+                if (shouldReceive(player, message)) {
+                    player.sendMessage(render(message, player, prepared, rendered));
+                    delivered.add(recipientId);
+                }
+            });
+        }
+        for (UUID spyId : spies.enabledPlayers()) {
+            if (delivered.contains(spyId)) {
+                continue;
+            }
+            proxy.getPlayer(spyId).ifPresent(player -> {
+                if (shouldSpy(player, message)) {
+                    player.sendMessage(renderSpy(message, player, prepared, rendered));
+                }
+            });
+        }
+    }
+
+    private static boolean isAddressed(ApprovedMessage message) {
+        return message.routeKind() == RouteKind.DIRECT || message.routeKind() == RouteKind.GROUP;
+    }
+
+    private boolean shouldReceive(Player player, ApprovedMessage message) {
+        if ((message.hasJoinMarker() || message.hasGlobalJoinMarker()
+                || message.hasServerSwitchMarker())
+                && player.getUniqueId().equals(message.senderId())) {
+            return false;
+        }
+        if (message.hasServerSwitchMarker()) {
+            return player.hasPermission(Permissions.BYPASS_GLOBAL_PLAYER_NOTIFICATIONS);
+        }
+        if (message.hasJoinMarker() || message.hasLeaveMarker()) {
+            boolean globalPlayerNotifications = player.hasPermission(
+                    Permissions.BYPASS_GLOBAL_PLAYER_NOTIFICATIONS);
+            return !globalPlayerNotifications
+                    && localNotificationEnabled(message, notifications)
+                    && isOnServer(player, message.senderServerId());
+        }
+        if (message.hasGlobalJoinMarker() || message.hasGlobalLeaveMarker()) {
+            boolean globalPlayerNotifications = player.hasPermission(
+                    Permissions.BYPASS_GLOBAL_PLAYER_NOTIFICATIONS);
+            boolean globalEnabled = message.hasGlobalJoinMarker()
+                    ? notifications.globalJoin
+                    : notifications.globalLeave;
+            if (!globalEnabled && !globalPlayerNotifications) {
+                return false;
+            }
+            boolean localEnabled = message.hasGlobalJoinMarker()
+                    ? notifications.localJoin
+                    : notifications.localLeave;
+            return globalPlayerNotifications
+                    || !localEnabled
+                    || !isOnServer(player, message.senderServerId());
+        }
+        if (message.routeKind() == RouteKind.BROADCAST) {
+            return true;
+        }
+        if (!states.isLoaded(player.getUniqueId())) {
+            return false;
+        }
+        if (message.routeKind() != RouteKind.CHANNEL) {
+            if (!message.recipients().contains(player.getUniqueId())) {
+                return false;
+            }
+            if (player.getUniqueId().equals(message.senderId())) {
+                return true;
+            }
+            if (states.isIgnoring(player.getUniqueId(), message.senderId())) {
+                return false;
+            }
+            return message.routeKind() != RouteKind.GROUP
+                    || hasPermission.test(player, "apolune.channel.group.receive")
+                    || hasPermission.test(player, Permissions.BYPASS_CHANNEL_RESTRICTIONS);
+        }
+        ChannelDefinition channel = channels.find(message.channelId()).orElse(null);
+        if (channel == null || (!hasPermission.test(player, channel.receivePermission())
+                && !hasPermission.test(player, channel.bypassPermission())
+                && !hasPermission.test(player, Permissions.BYPASS_CHANNEL_RESTRICTIONS))) {
+            return false;
+        }
+        if (!player.getUniqueId().equals(message.senderId())
+                && states.isIgnoring(player.getUniqueId(), message.senderId())) {
+            return false;
+        }
+        if (message.channelScope() == ChannelScope.SERVER) {
+            return player.getCurrentServer()
+                    .map(connection -> connection.getServerInfo().getName().equals(message.senderServerId()))
+                    .orElse(false);
+        }
+        return true;
+    }
+
+    private boolean shouldSpy(Player player, ApprovedMessage message) {
+        if (isLifecycleMessage(message)
+                || message.routeKind() == RouteKind.BROADCAST
+                || player.getUniqueId().equals(message.senderId())) {
+            return false;
+        }
+        return spies.enabled(player.getUniqueId())
+                && hasPermission.test(player, Permissions.command("socialspy"));
+    }
+
+    private Component render(
+            ApprovedMessage message,
+            Player viewer,
+            PreparedMessage prepared,
+            Map<String, Component> rendered
+    ) {
+        String template = selectTemplate(message, viewer.getUniqueId(), channels, formats);
+        return renderTemplate(template, message, viewer, prepared, rendered);
+    }
+
+    public List<String> placeholderTemplates(ApprovedMessage message) {
+        AppConfig.Formats current = formats;
+        List<String> templates = new ArrayList<>(3);
+        templates.add(selectTemplate(message, message.senderId(), channels, current));
+        if (message.routeKind() == RouteKind.DIRECT) {
+            templates.add(current.directIncoming);
+        }
+        if (message.routeKind() != RouteKind.BROADCAST) {
+            templates.add(current.socialSpy);
+        }
+        return templates;
+    }
+
+    static String selectTemplate(
+            ApprovedMessage message,
+            UUID viewerId,
+            ChannelRegistry channels,
+            AppConfig.Formats formats
+    ) {
+        String lifecycleTemplate = lifecycleTemplate(message, formats);
+        if (lifecycleTemplate != null) {
+            return lifecycleTemplate;
+        }
+        if (message.hasActionMarker()) {
+            return formats.me;
+        }
+        if (message.routeKind() == RouteKind.DIRECT) {
+            return viewerId.equals(message.senderId())
+                    ? formats.directOutgoing
+                    : formats.directIncoming;
+        }
+        if (message.routeKind() == RouteKind.GROUP) {
+            return formats.group;
+        }
+        if (message.routeKind() == RouteKind.BROADCAST) {
+            return formats.broadcast;
+        }
+        return channels.find(message.channelId())
+                .map(ChannelDefinition::format)
+                .orElse("<message>");
+    }
+
+    private Component renderSpy(
+            ApprovedMessage message,
+            Player viewer,
+            PreparedMessage prepared,
+            Map<String, Component> rendered
+    ) {
+        return renderTemplate(formats.socialSpy, message, viewer, prepared, rendered);
+    }
+
+    private PreparedMessage prepare(ApprovedMessage message) {
+        MessagePlaceholders placeholders = new MessagePlaceholders(message.resolvedPlaceholders());
+        Component content = playerFormatting.render(message.content(), message.formatting());
+        content = linkItems(content, message.itemLink());
+        content = linkCoordinates(
+                content, message.findCoordinates().orElse(null), message.senderServerId());
+        content = linkify(content);
+        content = placeholders.replaceInPlayerChat(content);
+        MentionSettings mentionSettings = mentions;
+        List<Integer> nameStarts = mentionSettings.config().enabled
+                ? mentionSettings.matcher().findNameStarts(message.content()) : List.of();
+        return new PreparedMessage(
+                content, trustedMeta(message.senderPrefix()), trustedMeta(message.senderSuffix()), placeholders,
+                mentionSettings, nameStarts);
+    }
+
+    private Component renderTemplate(
+            String template,
+            ApprovedMessage message,
+            Player viewer,
+            PreparedMessage prepared,
+            Map<String, Component> rendered
+    ) {
+        Component baseContent = prepared.content();
+        Component content = !prepared.mentionNameStarts().isEmpty()
+                ? mention(message, viewer, prepared)
+                : baseContent;
+        if (content == baseContent) {
+            return rendered.computeIfAbsent(template,
+                    ignored -> deserializeTemplate(template, message, baseContent, prepared));
+        }
+        return deserializeTemplate(template, message, content, prepared);
+    }
+
+    private Component deserializeTemplate(
+            String template,
+            ApprovedMessage message,
+            Component content,
+            PreparedMessage prepared
+    ) {
+        TagResolver.Builder placeholders = TagResolver.builder()
+                .resolver(Placeholder.component("apolune_prefix", apolunePrefix))
+                .resolver(Placeholder.component("prefix", prepared.prefix()))
+                .resolver(Placeholder.unparsed("name", message.senderName()))
+                .resolver(Placeholder.unparsed("user", message.senderName()))
+                .resolver(Placeholder.component("suffix", prepared.suffix()))
+                .resolver(Placeholder.unparsed("target", message.routeDisplayName()))
+                .resolver(Placeholder.unparsed("channel", message.routeDisplayName()))
+                .resolver(Placeholder.unparsed("server", message.senderServerId()))
+                .resolver(Placeholder.unparsed("old_server", message.routeId()))
+                .resolver(Placeholder.unparsed("new_server", message.routeDisplayName()))
+                .resolver(Placeholder.component("message", content));
+        try {
+            String resolved = prepared.placeholders().insertInTemplate(template, placeholders);
+            return miniMessage.deserialize(resolved, placeholders.build());
+        } catch (RuntimeException malformedTemplate) {
+            if (isLifecycleMessage(message)) {
+                return Component.text(message.content(), NamedTextColor.YELLOW);
+            }
+            if (message.hasActionMarker()) {
+                return Component.text("* ", NamedTextColor.GRAY)
+                        .append(Component.text(message.senderName() + " ", NamedTextColor.WHITE))
+                        .append(content);
+            }
+            return Component.text("[Apolune] ", NamedTextColor.DARK_GRAY)
+                    .append(Component.text(message.senderName() + ": ", NamedTextColor.WHITE))
+                    .append(content);
+        }
+    }
+
+    private static String lifecycleTemplate(
+            ApprovedMessage message,
+            AppConfig.Formats formats
+    ) {
+        if (message.hasServerSwitchMarker()) {
+            return formats.serverSwitch;
+        }
+        if (message.hasGlobalJoinMarker()) {
+            return formats.globalJoin;
+        }
+        if (message.hasGlobalLeaveMarker()) {
+            return formats.globalLeave;
+        }
+        if (message.hasJoinMarker()) {
+            return formats.join;
+        }
+        if (message.hasLeaveMarker()) {
+            return formats.leave;
+        }
+        return null;
+    }
+
+    private static boolean isLifecycleMessage(ApprovedMessage message) {
+        return message.hasServerSwitchMarker()
+                || message.hasGlobalJoinMarker() || message.hasGlobalLeaveMarker()
+                || message.hasJoinMarker() || message.hasLeaveMarker();
+    }
+
+    private static boolean localNotificationEnabled(
+            ApprovedMessage message,
+            AppConfig.Notifications notifications
+    ) {
+        if (message.hasJoinMarker()) {
+            return notifications.localJoin;
+        }
+        if (message.hasLeaveMarker()) {
+            return notifications.localLeave;
+        }
+        return true;
+    }
+
+    private static boolean isOnServer(Player player, String serverId) {
+        return player.getCurrentServer()
+                .map(connection -> connection.getServerInfo().getName().equals(serverId))
+                .orElse(false);
+    }
+
+    private Component mention(ApprovedMessage message, Player viewer, PreparedMessage prepared) {
+        if (viewer.getUniqueId().equals(message.senderId())) {
+            return prepared.content();
+        }
+        String username = viewer.getUsername();
+        if (!MentionMatcher.matchesName(message.content(), prepared.mentionNameStarts(), username)) {
+            return prepared.content();
+        }
+        AppConfig.Mentions mentions = prepared.mentions().config();
+        if (mentions.playSound) {
+            try {
+                viewer.playSound(Sound.sound(
+                        Key.key(mentions.sound), Sound.Source.PLAYER,
+                        mentions.soundVolume, mentions.soundPitch));
+            } catch (RuntimeException ignored) {
+                // Invalid sound identifiers are handled as a silent mention.
+            }
+        }
+        return prepared.content().replaceText(TextReplacementConfig.builder()
+                .match(prepared.mentions().matcher().highlightPattern(username))
+                .replacement((match, builder) -> {
+                    try {
+                        return miniMessage.deserialize(mentions.highlightFormat,
+                                Placeholder.unparsed("mention", match.group()));
+                    } catch (RuntimeException malformedFormat) {
+                        return Component.text(match.group(), NamedTextColor.YELLOW);
+                    }
+                })
+                .build());
+    }
+
+    private Component trustedMeta(String input) {
+        if (input.isEmpty()) {
+            return Component.empty();
+        }
+        try {
+            return miniMessage.deserialize(input);
+        } catch (RuntimeException malformedMeta) {
+            return Component.text(input);
+        }
+    }
+
+    private Component linkItems(Component input, ItemLink item) {
+        if (item == null) {
+            return input;
+        }
+        Component display;
+        try {
+            display = miniMessage.deserialize(itemLinks.format,
+                    Placeholder.unparsed("amount", Integer.toString(item.amount())),
+                    Placeholder.unparsed("item_name", item.displayName()));
+        } catch (RuntimeException malformedFormat) {
+            display = Component.text("[" + item.amount() + "x " + item.displayName() + "]",
+                    NamedTextColor.AQUA);
+        }
+        try {
+            display = display.hoverEvent(HoverEvent.showItem(Key.key(item.itemId()), item.amount()));
+        } catch (RuntimeException invalidItemIdentifier) {
+            display = display.hoverEvent(HoverEvent.showText(Component.text(item.displayName())));
+        }
+        Component replacement = display;
+        Component result = input;
+        for (String placeholder : itemLinks.placeholders) {
+            result = result.replaceText(TextReplacementConfig.builder()
+                    .matchLiteral(placeholder)
+                    .replacement(replacement)
+                    .build());
+        }
+        return result;
+    }
+
+    private Component linkCoordinates(Component input, Coordinates value, String serverId) {
+        if (value == null) {
+            return input;
+        }
+        Component display;
+        try {
+            display = miniMessage.deserialize(coordinates.format,
+                    Placeholder.unparsed("x", Integer.toString(value.x())),
+                    Placeholder.unparsed("y", Integer.toString(value.y())),
+                    Placeholder.unparsed("z", Integer.toString(value.z())),
+                    Placeholder.unparsed("world", value.world()),
+                    Placeholder.unparsed("server", serverId));
+        } catch (RuntimeException malformedFormat) {
+            display = Component.text(
+                    "[" + value.x() + ", " + value.y() + ", " + value.z() + "]",
+                    NamedTextColor.AQUA);
+        }
+        Component replacement = display;
+        Component result = input;
+        for (String placeholder : coordinates.placeholders) {
+            result = result.replaceText(TextReplacementConfig.builder()
+                    .matchLiteral(placeholder)
+                    .replacement(replacement)
+                    .build());
+        }
+        return result;
+    }
+
+    private static Component linkify(Component input) {
+        return input.replaceText(TextReplacementConfig.builder()
+                .match(URL)
+                .replacement((match, builder) -> {
+                    String visible = match.group();
+                    String url = visible.regionMatches(true, 0, "www.", 0, 4)
+                            ? "https://" + visible
+                            : visible;
+                    return builder.color(NamedTextColor.AQUA)
+                            .clickEvent(ClickEvent.openUrl(url))
+                            .hoverEvent(HoverEvent.showText(Component.text("Open link")));
+                })
+                .build());
+    }
+}

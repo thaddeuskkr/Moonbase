@@ -1,0 +1,14 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "dev.tkkr.apolune.fabric.mixin",
+  "mixins": [
+    "PlayerListMixin",
+    "ForwardedProfile",
+    "ForwardedConnection",
+    "VanillaCommandRequirement"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "id": "apolune",
+  "version": "${version}",
+  "name": "Apolune",
+  "description": "Fabric backend bridge for the Velocity-led Apolune network chat system",
+  "authors": ["tkkr"],
+  "license": "GPL-3.0-or-later",
+  "environment": "server",
+  "mixins": [
+    "apolune-fabric.mixins.json",
+    "apolune-signed.mixins.json"
+  ],
+  "entrypoints": {
+    "server": [
+      "dev.tkkr.apolune.fabric.ApoluneFabricMod"
+    ]
+  },
+  "depends": {
+    "fabricloader": ">=${fabricLoaderVersion}",
+    "fabric-api": ">=${fabricApiVersion}",
+    "java": ">=${javaVersion}",
+    "minecraft": "${minecraftVersion}"
+  },
+  "suggests": {
+    "placeholder-api": "*",
+    "miniplaceholders": "*"
+  }
+}

@@ -1,0 +1,189 @@
+package dev.tkkr.apolune.core.model;
+
+import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.util.Base64;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+
+public record ApprovedMessage(
+        UUID messageId,
+        Instant createdAt,
+        RouteKind routeKind,
+        String routeId,
+        String routeDisplayName,
+        String channelId,
+        ChannelScope channelScope,
+        UUID senderId,
+        String senderName,
+        String senderServerId,
+        String senderPrefix,
+        String senderSuffix,
+        String content,
+        Set<String> formatting,
+        ItemLink itemLink,
+        Set<UUID> recipients
+) {
+    /**
+     * Stored in the existing formatting collection so presentation variants remain wire-compatible
+     * with 0.3.x proxies during a rolling upgrade. Older proxies safely ignore unknown keys.
+     */
+    private static final String ACTION_MARKER = "apolune:action";
+    private static final String JOIN_MARKER = "apolune:join";
+    private static final String LEAVE_MARKER = "apolune:leave";
+    private static final String GLOBAL_JOIN_MARKER = "apolune:global_join";
+    private static final String GLOBAL_LEAVE_MARKER = "apolune:global_leave";
+    private static final String SERVER_SWITCH_MARKER = "apolune:server_switch";
+    private static final String COORDINATES_MARKER_PREFIX = "apolune:coords:";
+
+    public ApprovedMessage {
+        messageId = Objects.requireNonNull(messageId, "messageId");
+        createdAt = Objects.requireNonNull(createdAt, "createdAt");
+        routeKind = Objects.requireNonNull(routeKind, "routeKind");
+        routeId = Objects.requireNonNull(routeId, "routeId");
+        routeDisplayName = Objects.requireNonNull(routeDisplayName, "routeDisplayName");
+        channelId = Objects.requireNonNull(channelId, "channelId");
+        channelScope = Objects.requireNonNull(channelScope, "channelScope");
+        senderId = Objects.requireNonNull(senderId, "senderId");
+        senderName = Objects.requireNonNull(senderName, "senderName");
+        senderServerId = Objects.requireNonNull(senderServerId, "senderServerId");
+        senderPrefix = senderPrefix == null ? "" : senderPrefix;
+        senderSuffix = senderSuffix == null ? "" : senderSuffix;
+        content = Objects.requireNonNull(content, "content");
+        formatting = Set.copyOf(formatting == null ? Set.of() : formatting);
+        recipients = Set.copyOf(recipients == null ? Set.of() : recipients);
+    }
+
+    public ApprovedMessage withItemLink(ItemLink replacement) {
+        return new ApprovedMessage(
+                messageId, createdAt, routeKind, routeId, routeDisplayName, channelId, channelScope,
+                senderId, senderName, senderServerId, senderPrefix, senderSuffix, content,
+                formatting, replacement, recipients);
+    }
+
+    public ApprovedMessage withResolvedPlaceholders(List<ResolvedPlaceholder> resolved) {
+        if (resolved.isEmpty()) {
+            return this;
+        }
+        // Carry snapshots through the existing presentation field for rolling proxy upgrades.
+        HashSet<String> replacement = new HashSet<>(formatting);
+        replacement.removeIf(value -> value.startsWith(ResolvedPlaceholder.MARKER_PREFIX));
+        resolved.forEach(value -> replacement.add(value.marker()));
+        return withFormatting(replacement);
+    }
+
+    public List<ResolvedPlaceholder> resolvedPlaceholders() {
+        return formatting.stream()
+                .filter(value -> value.startsWith(ResolvedPlaceholder.MARKER_PREFIX))
+                .map(ResolvedPlaceholder::fromMarker)
+                .filter(Objects::nonNull)
+                .toList();
+    }
+
+    /**
+     * Coordinates use the existing formatting collection rather than a new record component. This
+     * keeps the JSON wire shape readable by older proxies during a rolling upgrade; they ignore the
+     * marker and leave the visible placeholder unchanged.
+     */
+    public ApprovedMessage withCoordinates(Coordinates coordinates) {
+        Objects.requireNonNull(coordinates, "coordinates");
+        HashSet<String> replacement = new HashSet<>(formatting);
+        replacement.removeIf(value -> value.startsWith(COORDINATES_MARKER_PREFIX));
+        String encodedWorld = Base64.getUrlEncoder().withoutPadding().encodeToString(
+                coordinates.world().getBytes(StandardCharsets.UTF_8));
+        replacement.add(COORDINATES_MARKER_PREFIX
+                + coordinates.x() + ":" + coordinates.y() + ":" + coordinates.z()
+                + ":" + encodedWorld);
+        return withFormatting(replacement);
+    }
+
+    public Optional<Coordinates> findCoordinates() {
+        for (String marker : formatting) {
+            if (!marker.startsWith(COORDINATES_MARKER_PREFIX)) {
+                continue;
+            }
+            String[] values = marker.substring(COORDINATES_MARKER_PREFIX.length()).split(":", 4);
+            if (values.length != 4) {
+                continue;
+            }
+            try {
+                String world = new String(
+                        Base64.getUrlDecoder().decode(values[3]), StandardCharsets.UTF_8);
+                return Optional.of(new Coordinates(
+                        Integer.parseInt(values[0]), Integer.parseInt(values[1]),
+                        Integer.parseInt(values[2]), world));
+            } catch (IllegalArgumentException malformedMarker) {
+                // Unknown or damaged compatibility markers must not stop message delivery.
+            }
+        }
+        return Optional.empty();
+    }
+
+    public ApprovedMessage withFormatting(Set<String> replacement) {
+        return new ApprovedMessage(
+                messageId, createdAt, routeKind, routeId, routeDisplayName, channelId, channelScope,
+                senderId, senderName, senderServerId, senderPrefix, senderSuffix, content,
+                replacement, itemLink, recipients);
+    }
+
+    public ApprovedMessage asAction() {
+        return withMarker(ACTION_MARKER);
+    }
+
+    public boolean hasActionMarker() {
+        return formatting.contains(ACTION_MARKER);
+    }
+
+    public ApprovedMessage asJoinMessage() {
+        return withMarker(JOIN_MARKER);
+    }
+
+    public boolean hasJoinMarker() {
+        return formatting.contains(JOIN_MARKER);
+    }
+
+    public ApprovedMessage asLeaveMessage() {
+        return withMarker(LEAVE_MARKER);
+    }
+
+    public boolean hasLeaveMarker() {
+        return formatting.contains(LEAVE_MARKER);
+    }
+
+    public ApprovedMessage asGlobalJoinMessage() {
+        return withMarker(GLOBAL_JOIN_MARKER);
+    }
+
+    public boolean hasGlobalJoinMarker() {
+        return formatting.contains(GLOBAL_JOIN_MARKER);
+    }
+
+    public ApprovedMessage asGlobalLeaveMessage() {
+        return withMarker(GLOBAL_LEAVE_MARKER);
+    }
+
+    public boolean hasGlobalLeaveMarker() {
+        return formatting.contains(GLOBAL_LEAVE_MARKER);
+    }
+
+    public ApprovedMessage asServerSwitchMessage() {
+        return withMarker(SERVER_SWITCH_MARKER);
+    }
+
+    public boolean hasServerSwitchMarker() {
+        return formatting.contains(SERVER_SWITCH_MARKER);
+    }
+
+    private ApprovedMessage withMarker(String marker) {
+        if (formatting.contains(marker)) {
+            return this;
+        }
+        HashSet<String> replacement = new HashSet<>(formatting);
+        replacement.add(marker);
+        return withFormatting(replacement);
+    }
+}

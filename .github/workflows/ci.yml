@@ -1,0 +1,97 @@
+name: Apolune CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  plan:
+    name: Plan platform builds
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.targets.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Generate the build matrix
+        id: targets
+        run: python3 .github/scripts/release_matrix.py
+
+  build:
+    name: Build and test ${{ matrix.name }}
+    needs: plan
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Set up Java 25
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
+      - name: Run checks and stage the runtime jar
+        env:
+          BUILD_PROJECTS: ${{ matrix.projects }}
+        run: ./gradlew check releaseArtifacts "-PreleaseBuildProjects=$BUILD_PROJECTS" --no-daemon
+      - name: Upload the runtime jar
+        uses: actions/upload-artifact@v7
+        with:
+          name: apolune-target-${{ matrix.name }}
+          path: build/releases/Apolune-*.jar
+          if-no-files-found: error
+          compression-level: 0
+
+  assemble:
+    name: Assemble tested jars
+    needs: [plan, build]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: apolune-target-*
+          path: build/ci-release
+      - name: Collect one runtime jar per matrix target
+        env:
+          BUILD_MATRIX: ${{ needs.plan.outputs.matrix }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import shutil
+          from pathlib import Path
+
+          destination = Path("build/releases")
+          destination.mkdir(parents=True)
+          for entry in json.loads(os.environ["BUILD_MATRIX"])["include"]:
+              directory = Path("build/ci-release") / f"apolune-target-{entry['name']}"
+              jars = list(directory.glob("Apolune-*.jar"))
+              if len(jars) != 1:
+                  raise SystemExit(f"Expected one runtime jar in {directory}, found {len(jars)}")
+              target = destination / jars[0].name
+              if target.exists():
+                  raise SystemExit(f"Duplicate runtime jar: {target.name}")
+              shutil.copy2(jars[0], target)
+          PY
+      - name: Upload all tested jars
+        uses: actions/upload-artifact@v7
+        with:
+          name: Apolune
+          path: build/releases/Apolune-*.jar
+          if-no-files-found: error
+          compression-level: 0

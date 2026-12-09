@@ -1,0 +1,239 @@
+package dev.tkkr.apolune.velocity.config;
+
+import dev.tkkr.apolune.velocity.Permissions;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class ConfigLoaderTest {
+    @TempDir
+    Path directory;
+
+    @Test
+    void defaultConfigUsesFreshSchemaAndDerivedPermissions() throws Exception {
+        AppConfig config = new ConfigLoader().load(directory);
+        String yaml = Files.readString(directory.resolve("config.yml"));
+        String messages = Files.readString(directory.resolve("messages.yml"));
+
+        assertTrue(yaml.contains("mariadb:"));
+        assertTrue(yaml.contains("rabbitmq:"));
+        assertEquals("local", config.defaultChannel);
+        assertFalse(config.mariadb.enabled);
+        assertFalse(config.rabbitmq.enabled);
+        assertEquals("apolune.channel.global.send",
+                config.channelDefinitions().getFirst().sendPermission());
+        assertEquals("global", config.channelDefinitions().getFirst().id());
+        assertTrue(config.channelDefinitions().getFirst().aliases().contains("g"));
+        assertEquals("<green><bold>G</bold></green> <prefix><name><suffix> "
+                        + "<color:#767676><bold>»</bold></color> <message>",
+                config.channelDefinitions().getFirst().format());
+        assertEquals("<prefix><name><suffix> <color:#767676><bold>»</bold></color> <message>",
+                config.channelDefinitions().get(1).format());
+        assertEquals("jdbc:mariadb://127.0.0.1:3306/apolune", config.mariadb.jdbcUrl);
+        assertEquals(8, config.mariadb.maximumPoolSize);
+        assertEquals(2, config.mariadb.minimumIdle);
+        assertEquals(10_000, config.mariadb.connectionTimeoutMillis);
+        assertEquals(15_000, config.mariadb.socketTimeoutMillis);
+        assertEquals(8, config.mariadb.workerThreads);
+        assertEquals(1_024, config.mariadb.maxQueuedOperations);
+        assertEquals(8, config.chat.maxPendingMessagesPerSender);
+        assertEquals(5_000, config.chat.maxMessageAgeMillis);
+        assertEquals(30_000, config.chat.maxDeliveryAgeMillis);
+        assertTrue(yaml.contains("socket-timeout-millis: 15000"));
+        assertTrue(yaml.contains("max-queued-operations: 1024"));
+        assertEquals(new AppConfig.Formats().responsePrefix,
+                config.formats.responsePrefix);
+        assertEquals("<color:#767676>* </color><prefix><name><suffix> <message>",
+                config.formats.me);
+        assertEquals("<color:#e5c890><bold><mention></bold></color>",
+                config.mentions.highlightFormat);
+        assertEquals("<color:#8caaee>[<amount>x <item_name>]</color>",
+                config.itemLinks.format);
+        assertTrue(yaml.contains("notifications:"));
+        assertTrue(yaml.contains("local-join: true"));
+        assertTrue(yaml.contains("global-join: false"));
+        assertTrue(yaml.contains("global-join: '<yellow><name> joined <server></yellow>'"));
+        assertTrue(yaml.contains("join: '<yellow><name> joined the game</yellow>'"));
+        assertTrue(yaml.contains("server-switch: '<yellow><user> left <old_server> and joined <new_server>.</yellow>'"));
+        assertTrue(yaml.contains("coordinates:"));
+        assertTrue(yaml.contains("placeholders: ['<coords>', '[coords]']"));
+        assertEquals("<color:#8caaee>[<x>, <y>, <z>]</color>", config.coordinates.format);
+        assertTrue(config.notifications.localJoin);
+        assertTrue(config.notifications.localLeave);
+        assertFalse(config.notifications.globalJoin);
+        assertFalse(config.notifications.globalLeave);
+        assertEquals("<yellow><name> left <server></yellow>", config.formats.globalLeave);
+        assertEquals("<yellow><name> left the game</yellow>", config.formats.leave);
+        assertEquals("<yellow><user> left <old_server> and joined <new_server>.</yellow>",
+                config.formats.serverSwitch);
+        assertTrue(messages.contains("no-permission:"));
+        assertTrue(messages.contains("Usage: /me <action>"));
+        assertTrue(messages.contains("invite-received:"));
+        assertTrue(messages.contains("invite-members:"));
+        assertTrue(messages.contains("coordinate-failed:"));
+        assertEquals("<red>Invalid command</red>",
+                config.messages.template(ResponseKey.ROOT_UNKNOWN));
+    }
+
+    @Test
+    void bundledDefaultsMatchInCodeFallbacks() throws Exception {
+        AppConfig bundled = new ConfigLoader().load(directory);
+        AppConfig fallback = new AppConfig();
+
+        assertEquals(fallback.defaultChannel, bundled.defaultChannel);
+        assertEquals(fallback.notifications.globalJoin, bundled.notifications.globalJoin);
+        assertEquals(fallback.notifications.globalLeave, bundled.notifications.globalLeave);
+        assertEquals(fallback.mentions.highlightFormat, bundled.mentions.highlightFormat);
+        assertEquals(fallback.itemLinks.format, bundled.itemLinks.format);
+        assertEquals(fallback.coordinates.format, bundled.coordinates.format);
+        assertEquals(fallback.mariadb.enabled, bundled.mariadb.enabled);
+        assertEquals(fallback.rabbitmq.enabled, bundled.rabbitmq.enabled);
+        assertEquals(fallback.formats.responsePrefix, bundled.formats.responsePrefix);
+        assertEquals(fallback.formats.me, bundled.formats.me);
+        assertEquals(fallback.formats.directIncoming, bundled.formats.directIncoming);
+        assertEquals(fallback.formats.directOutgoing, bundled.formats.directOutgoing);
+        assertEquals(fallback.formats.group, bundled.formats.group);
+        assertEquals(fallback.formats.broadcast, bundled.formats.broadcast);
+        assertEquals(fallback.formats.socialSpy, bundled.formats.socialSpy);
+        assertEquals(fallback.formats.globalJoin, bundled.formats.globalJoin);
+        assertEquals(fallback.formats.globalLeave, bundled.formats.globalLeave);
+        assertEquals(fallback.formats.join, bundled.formats.join);
+        assertEquals(fallback.formats.leave, bundled.formats.leave);
+        assertEquals(fallback.formats.serverSwitch, bundled.formats.serverSwitch);
+    }
+
+    @Test
+    void existingConfigsAndMessagesReceiveMissingKeysWithoutOverwritingValues() throws Exception {
+        new ConfigLoader().load(directory);
+        Path configPath = directory.resolve("config.yml");
+        String oldSocialSpy = "<color:#767676><bold>SS</bold> [<target>]</color> "
+                + "<prefix><name><suffix><color:#767676><bold>»</bold></color> <message>";
+        String oldConfig = Files.readString(configPath).replace(
+                "notifications:\n"
+                        + "  # Viewers with apolune.bypass.global_player_notifications always receive global\n"
+                        + "  # network join/leave notices and server-switch notices from every server.\n"
+                        + "  local-join: true\n"
+                        + "  local-leave: true\n"
+                        + "  global-join: false\n"
+                        + "  global-leave: false\n\n", "")
+                .replace("coordinates:\n"
+                        + "  enabled: true\n"
+                        + "  placeholders: ['<coords>', '[coords]']\n"
+                        + "  # Available format placeholders: <x>, <y>, <z>, <world>, and <server>.\n"
+                        + "  format: '<color:#8caaee>[<x>, <y>, <z>]</color>'\n"
+                        + "  response-timeout-millis: 1500\n\n", "")
+                .replace("  me: '<color:#767676>* </color><prefix><name><suffix> <message>'\n", "")
+                .replaceFirst("(?m)^  social-spy: .*$", "  social-spy: '" + oldSocialSpy + "'")
+                .replace("  global-join: '<yellow><name> joined <server></yellow>'\n",
+                        "  global-join: ''\n")
+                .replace("  global-leave: '<yellow><name> left <server></yellow>'\n",
+                        "  global-leave: ''\n")
+                .replace("  join: '<yellow><name> joined the game</yellow>'\n", "")
+                .replace("  leave: '<yellow><name> left the game</yellow>'\n", "")
+                .replace("  # Sent once per server switch, only to viewers with\n"
+                        + "  # apolune.bypass.global_player_notifications. Placeholders: <user> (or <name>),\n"
+                        + "  # <old_server>, and <new_server>.\n"
+                        + "  server-switch: '<yellow><user> left <old_server> and joined <new_server>.</yellow>'\n",
+                        "");
+        Files.writeString(configPath, oldConfig);
+        Path messagesPath = directory.resolve("messages.yml");
+        String oldMessages = Files.readString(messagesPath).replace(
+                "me:\n"
+                        + "  player-only: '<red>Only players can use /me.</red>'\n"
+                        + "  usage: '<red>Usage: /me <action> (maximum <max_length> characters)</red>'\n\n",
+                "")
+                .replace("  active-set-other: '<green>Set <player>''s active channel to <channel>.</green>'\n", "")
+                .replace("  active-set-forced: '<green>Your active channel was set to <channel>.</green>'\n", "")
+                .replace("  target-offline: '<red>That player is not online.</red>'\n", "")
+                .replace("  target-not-ready: '<red>That player''s chat data is not ready.</red>'\n", "")
+                .replace("  status-owner: '<gray>Owner: <owner></gray>'\n", "")
+                .replace("  status-members: '<gray>Members: <members></gray>'\n", "")
+                .replace("  status-invited-tag: '<dark_gray> [invited]</dark_gray>'\n", "")
+                .replace("  status-offline-tag: '<dark_gray> (offline)</dark_gray>'\n", "")
+                .replace("  list-public-entry: '<dark_gray> • </dark_gray><aqua><group></aqua> <button>'\n", "")
+                .replace("  list-owner: '<dark_gray>· Owner:</dark_gray> <owner> '\n", "")
+                .replace("  invite-members: '<gray>Current members: <members></gray>'\n", "")
+                .replace("  invite-members-unavailable: '<gray>Current members are temporarily unavailable.</gray>'\n", "")
+                .replace("  member-joined: '<green><player> joined <group>.</green>'\n", "")
+                .replace("  coordinate-failed: '<red>Your coordinates could not be shared. Please try again.</red>'\n", "");
+        Files.writeString(messagesPath, oldMessages);
+
+        AppConfig upgraded = new ConfigLoader().load(directory);
+
+        assertEquals("<color:#767676>* </color><prefix><name><suffix> <message>",
+                upgraded.formats.me);
+        assertEquals(oldSocialSpy, upgraded.formats.socialSpy);
+        assertEquals("<yellow><name> joined <server></yellow>",
+                upgraded.formats.globalJoin);
+        assertEquals("<yellow><name> left <server></yellow>",
+                upgraded.formats.globalLeave);
+        assertEquals("<yellow><name> joined the game</yellow>", upgraded.formats.join);
+        assertEquals("<yellow><name> left the game</yellow>", upgraded.formats.leave);
+        assertEquals("<yellow><user> left <old_server> and joined <new_server>.</yellow>",
+                upgraded.formats.serverSwitch);
+        assertTrue(upgraded.notifications.localJoin);
+        assertTrue(upgraded.notifications.localLeave);
+        assertFalse(upgraded.notifications.globalJoin);
+        assertFalse(upgraded.notifications.globalLeave);
+        assertTrue(upgraded.coordinates.enabled);
+        assertEquals(java.util.List.of("<coords>", "[coords]"),
+                upgraded.coordinates.placeholders);
+        assertEquals("<color:#8caaee>[<x>, <y>, <z>]</color>",
+                upgraded.coordinates.format);
+        assertEquals("<red>Usage: /me <action> (maximum <max_length> characters)</red>",
+                upgraded.messages.template(ResponseKey.ME_USAGE));
+        assertEquals("<red>Your coordinates could not be shared. Please try again.</red>",
+                upgraded.messages.template(ResponseKey.FEEDBACK_COORDINATE_FAILED));
+        assertEquals("<green>Set <player>'s active channel to <channel>.</green>",
+                upgraded.messages.template(ResponseKey.CHANNEL_ACTIVE_SET_OTHER));
+        assertEquals("<gray>Owner: <owner></gray>",
+                upgraded.messages.template(ResponseKey.GROUP_STATUS_OWNER));
+        assertEquals("<dark_gray> [invited]</dark_gray>",
+                upgraded.messages.template(ResponseKey.GROUP_STATUS_INVITED_TAG));
+        assertEquals("<dark_gray> (offline)</dark_gray>",
+                upgraded.messages.template(ResponseKey.GROUP_STATUS_OFFLINE_TAG));
+        assertEquals("<dark_gray> • </dark_gray><aqua><group></aqua> <button>",
+                upgraded.messages.template(ResponseKey.GROUP_LIST_PUBLIC_ENTRY));
+        assertEquals("<gray>Groups:</gray>",
+                upgraded.messages.template(ResponseKey.GROUP_LIST_HEADING_ALL));
+        assertEquals("<dark_gray> • </dark_gray><aqua><group></aqua> "
+                        + "<dark_gray>(<visibility>)</dark_gray> <button>",
+                upgraded.messages.template(ResponseKey.GROUP_LIST_ENTRY));
+        assertEquals("<dark_gray>· Owner:</dark_gray> <owner> ",
+                upgraded.messages.template(ResponseKey.GROUP_LIST_OWNER));
+        assertEquals("<gray>Current members: <members></gray>",
+                upgraded.messages.template(ResponseKey.GROUP_INVITE_MEMBERS));
+        assertEquals("<gray>Current members are temporarily unavailable.</gray>",
+                upgraded.messages.template(ResponseKey.GROUP_INVITE_MEMBERS_UNAVAILABLE));
+        assertEquals("<green><player> joined <group>.</green>",
+                upgraded.messages.template(ResponseKey.GROUP_MEMBER_JOINED));
+        String updatedConfig = Files.readString(configPath);
+        String updatedMessages = Files.readString(messagesPath);
+        assertTrue(updatedConfig.contains("notifications:"));
+        assertTrue(updatedConfig.contains("# Available format placeholders"));
+        assertTrue(updatedConfig.contains(oldSocialSpy));
+        assertTrue(updatedMessages.contains("coordinate-failed:"));
+        new ConfigLoader().load(directory);
+        assertEquals(updatedConfig, Files.readString(configPath));
+        assertEquals(updatedMessages, Files.readString(messagesPath));
+    }
+
+    @Test
+    void permissionNodesFollowFixedScheme() {
+        assertEquals("apolune.command.broadcast", Permissions.command("Broadcast"));
+        assertEquals("apolune.command.channel.others", Permissions.CHANNEL_OTHERS);
+        assertEquals("apolune.channel.staff_chat.receive", Permissions.channelReceive("Staff-Chat"));
+        assertEquals("apolune.bypass.private_groups", Permissions.BYPASS_PRIVATE_GROUPS);
+        assertEquals("apolune.bypass.group_join_notifications",
+                Permissions.BYPASS_GROUP_JOIN_NOTIFICATIONS);
+        assertEquals("apolune.bypass.global_player_notifications",
+                Permissions.BYPASS_GLOBAL_PLAYER_NOTIFICATIONS);
+        assertEquals("apolune.format.dark_blue", Permissions.format("dark-blue"));
+    }
+}

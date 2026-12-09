@@ -1,0 +1,10 @@
+.gradle/
+**/build/
+run/
+.idea/
+*.iml
+.DS_Store
+__pycache__/
+.env
+.env.*
+!.env.example

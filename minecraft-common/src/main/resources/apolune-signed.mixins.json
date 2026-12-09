@@ -1,0 +1,7 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "dev.tkkr.apolune.minecraft.mixin",
+  "mixins": ["SignedCommandMixin", "VanishTrackerMixin", "UnlimitedBlocksMixin", "UtilityTeleportMixin"],
+  "injectors": { "defaultRequire": 1 }
+}

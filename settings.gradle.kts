@@ -1,0 +1,54 @@
+import groovy.json.JsonSlurper
+
+pluginManagement {
+    repositories {
+        gradlePluginPortal()
+        mavenCentral()
+        maven("https://maven.fabricmc.net/")
+        maven("https://maven.minecraftforge.net/")
+        maven("https://maven.neoforged.net/releases/")
+    }
+}
+
+dependencyResolutionManagement {
+    repositories {
+        mavenCentral()
+        maven("https://repo.papermc.io/repository/maven-public/")
+        maven("https://maven.fabricmc.net/")
+        maven("https://maven.neoforged.net/releases/")
+        maven("https://mvn-repo.arim.space/affero-gpl3/")
+        maven("https://mvn-repo.arim.space/lesser-gpl3/")
+        maven("https://repo.extendedclip.com/releases/") { content { includeGroup("me.clip") } }
+        maven("https://api.modrinth.com/maven") { content { includeModule("maven.modrinth", "placeholder-api") } }
+    }
+}
+
+plugins {
+    id("fabric-loom") version "1.19.7"
+}
+
+rootProject.name = "Apolune"
+
+val targetManifest = providers.fileContents(layout.settingsDirectory.file("gradle/platform-targets.json")).asText.get()
+val platformTargets = (JsonSlurper().parseText(targetManifest) as Map<*, *>).map { (platform, targets) ->
+    (platform as String) to (targets as List<*>).map { it as String }
+}
+val backendTargets = platformTargets.flatMap { (_, targets) -> targets }
+val projectNames = listOf("core", "velocity") + backendTargets
+require(projectNames.size == projectNames.toSet().size) { "Duplicate project in the platform target manifest" }
+
+val buildProjects = providers.gradleProperty("releaseBuildProjects").orNull?.let { projects ->
+    val selected = projects.trim().split(Regex("\\s+")).map { it.removePrefix(":") }.toSet()
+    require(selected.all { it in projectNames }) { "Unknown build projects: ${selected - projectNames.toSet()}" }
+    if ("velocity" in selected) selected + "core" else selected
+} ?: projectNames.toSet()
+
+include(listOf("core", "velocity").filter { it in buildProjects })
+for ((platform, targets) in platformTargets) {
+    for (target in targets.filter { it in buildProjects }) {
+        include(target)
+        if (platform == "fabric") {
+            project(":$target").buildFileName = "../fabric-platform/build.gradle.kts"
+        }
+    }
+}

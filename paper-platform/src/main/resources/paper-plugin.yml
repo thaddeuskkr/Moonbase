@@ -1,0 +1,16 @@
+name: Apolune
+version: '${version}'
+main: dev.tkkr.apolune.paper.ApolunePaperPlugin
+description: Paper backend bridge for Apolune
+api-version: '${apiVersion}'
+authors: [tkkr]
+dependencies:
+  server:
+    PlaceholderAPI:
+      load: BEFORE
+      required: false
+      join-classpath: true
+    MiniPlaceholders:
+      load: BEFORE
+      required: false
+      join-classpath: true

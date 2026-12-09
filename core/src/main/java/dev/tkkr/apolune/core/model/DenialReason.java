@@ -1,0 +1,18 @@
+package dev.tkkr.apolune.core.model;
+
+public enum DenialReason {
+    NOT_READY,
+    UNKNOWN_CHANNEL,
+    NO_PERMISSION,
+    MUTED,
+    LINKS_NOT_ALLOWED,
+    RATE_LIMITED,
+    CHAT_BACKLOG_FULL,
+    MESSAGE_EXPIRED,
+    INVALID_MESSAGE,
+    DIRECT_MESSAGES_DISABLED,
+    IGNORED,
+    NOT_IN_GROUP,
+    STORAGE_UNAVAILABLE,
+    INTERNAL_ERROR
+}

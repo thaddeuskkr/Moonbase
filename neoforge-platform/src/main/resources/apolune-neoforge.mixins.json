@@ -1,0 +1,8 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "dev.tkkr.apolune.neoforge.mixin",
+  "mixins": ["ForwardingAnswerMixin", "ForwardingLoginMixin", "ForwardingConnectionAccessor",
+    "ProxyPayloadCodecMixin", "ProxyPayloadHandlerMixin", "PlayerListMixin"],
+  "injectors": { "defaultRequire": 1 }
+}

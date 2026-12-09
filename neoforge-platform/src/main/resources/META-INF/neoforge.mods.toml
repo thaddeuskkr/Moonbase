@@ -1,0 +1,29 @@
+modLoader = "javafml"
+loaderVersion = "[10,)"
+license = "GPL-3.0-or-later"
+
+[[mods]]
+modId = "apolune"
+version = "${version}"
+displayName = "Apolune"
+description = "Apolune backend for NeoForge."
+
+[[dependencies.apolune]]
+modId = "neoforge"
+type = "required"
+versionRange = "[26.3,26.4)"
+ordering = "NONE"
+side = "SERVER"
+
+[[dependencies.apolune]]
+modId = "minecraft"
+type = "required"
+versionRange = "[26.3,26.4)"
+ordering = "NONE"
+side = "SERVER"
+
+[[mixins]]
+config = "apolune-signed.mixins.json"
+
+[[mixins]]
+config = "apolune-neoforge.mixins.json"

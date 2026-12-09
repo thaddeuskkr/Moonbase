@@ -1,0 +1,27 @@
+modLoader="javafml"
+loaderVersion="${forgeVersionRange}"
+license="GPL-3.0-or-later"
+issueTrackerURL="https://github.com/thaddeuskkr/Apolune/issues"
+
+[[mods]]
+modId="apolune"
+version="${version}"
+displayName="Apolune"
+description='''Forge backend bridge for the Velocity-led Apolune network chat system.'''
+authors="tkkr"
+displayTest="IGNORE_SERVER_VERSION"
+features={java_version="[${javaVersion},)"}
+
+[[dependencies.apolune]]
+modId="forge"
+mandatory=true
+versionRange="${forgeVersionRange}"
+ordering="NONE"
+side="SERVER"
+
+[[dependencies.apolune]]
+modId="minecraft"
+mandatory=true
+versionRange="${minecraftVersionRange}"
+ordering="NONE"
+side="SERVER"

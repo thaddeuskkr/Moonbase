@@ -1,0 +1,118 @@
+package dev.tkkr.apolune.link;
+
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.DataInputStream;
+import java.io.DataOutputStream;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.BiFunction;
+import java.util.function.BiPredicate;
+
+public final class BackendActions {
+    public static final String CHANNEL = "apolune:action";
+    public static final int MAX_BYTES = 8192;
+    private static final long MAX_AGE_MILLIS = 10_000;
+
+    public enum Type {
+        TELEPORT, TELEPORT_POSITION, TELEPORT_COORDINATES, TELEPORT_OFFLINE, POSITION, PREVIOUS, BACK,
+        VANISH, COMMAND, SIGNED_INPUT, SUCCESS, FAILURE
+    }
+
+    public record Action(UUID request, Type type, String value) {
+        public Action(Type type, String value) {
+            this(UUID.randomUUID(), type, value);
+        }
+    }
+
+    private final byte[] secret;
+    private final ConcurrentHashMap<UUID, Long> accepted = new ConcurrentHashMap<>();
+
+    public BackendActions(byte[] secret) {
+        this.secret = secret.clone();
+    }
+
+    public byte[] encode(UUID carrier, Action action) {
+        try {
+            ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+            try (var writer = new DataOutputStream(bytes)) {
+                writer.writeLong(action.request().getMostSignificantBits());
+                writer.writeLong(action.request().getLeastSignificantBits());
+                writer.writeLong(System.currentTimeMillis());
+                writer.writeUTF(action.type().name());
+                writer.writeUTF(action.value());
+                writer.write(LinkAuthentication.sign(secret, direction(action.type()), carrier.toString(),
+                        action.request().toString(), bytes.toByteArray()).getBytes(StandardCharsets.US_ASCII));
+            }
+            if (bytes.size() > MAX_BYTES) {
+                throw new IllegalArgumentException("Action exceeds the network payload limit");
+            }
+            return bytes.toByteArray();
+        } catch (IOException error) {
+            throw new IllegalArgumentException("Could not encode action", error);
+        }
+    }
+
+    public Action decode(UUID carrier, byte[] frame, boolean expectReply) {
+        if (frame.length <= 43 || frame.length > MAX_BYTES) {
+            return null;
+        }
+        int length = frame.length - 43;
+        try (var reader = new DataInputStream(new ByteArrayInputStream(frame, 0, length))) {
+            UUID request = new UUID(reader.readLong(), reader.readLong());
+            long timestamp = reader.readLong();
+            Type type = Type.valueOf(reader.readUTF());
+            String value = reader.readUTF();
+            long now = System.currentTimeMillis();
+            if (reader.available() != 0 || reply(type) != expectReply
+                    || timestamp < now - MAX_AGE_MILLIS || timestamp > now + MAX_AGE_MILLIS) {
+                return null;
+            }
+            String signature = new String(frame, length, 43, StandardCharsets.US_ASCII);
+            if (!LinkAuthentication.verify(secret, direction(type), carrier.toString(), request.toString(),
+                    Arrays.copyOf(frame, length), signature)) {
+                return null;
+            }
+            return new Action(request, type, value);
+        } catch (IOException | IllegalArgumentException malformed) {
+            return null;
+        }
+    }
+
+    public byte[] execute(UUID carrier, byte[] frame, BiPredicate<Type, String> executor) {
+        return executeWithReply(carrier, frame, (type, value) -> executor.test(type, value) ? "" : null);
+    }
+
+    public byte[] executeWithReply(UUID carrier, byte[] frame, BiFunction<Type, String, String> executor) {
+        Action action = decode(carrier, frame, false);
+        if (action == null) {
+            return null;
+        }
+        long now = System.currentTimeMillis();
+        if (accepted.size() >= 256) {
+            accepted.values().removeIf(expires -> expires < now);
+        }
+        if (accepted.putIfAbsent(action.request(), now + MAX_AGE_MILLIS * 2) != null) {
+            return null;
+        }
+        String result;
+        try {
+            result = executor.apply(action.type(), action.value());
+        } catch (IllegalArgumentException malformed) {
+            result = null;
+        }
+        return encode(carrier, new Action(action.request(), result == null ? Type.FAILURE : Type.SUCCESS,
+                result == null ? "" : result));
+    }
+
+    private static String direction(Type type) {
+        return CHANNEL + (reply(type) ? "/reply" : "/request");
+    }
+
+    private static boolean reply(Type type) {
+        return type == Type.SUCCESS || type == Type.FAILURE;
+    }
+}

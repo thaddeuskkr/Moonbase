@@ -1,0 +1,478 @@
+package dev.tkkr.apolune.velocity;
+
+import com.google.inject.Inject;
+import com.velocitypowered.api.event.Subscribe;
+import com.velocitypowered.api.event.proxy.ProxyInitializeEvent;
+import com.velocitypowered.api.event.proxy.ProxyShutdownEvent;
+import com.velocitypowered.api.plugin.Dependency;
+import com.velocitypowered.api.plugin.Plugin;
+import com.velocitypowered.api.plugin.PluginDescription;
+import com.velocitypowered.api.plugin.PluginContainer;
+import com.velocitypowered.api.plugin.annotation.DataDirectory;
+import com.velocitypowered.api.proxy.ProxyServer;
+import dev.tkkr.apolune.core.service.ChannelRegistry;
+import dev.tkkr.apolune.core.service.ChatRouter;
+import dev.tkkr.apolune.core.service.InMemorySocialRepository;
+import dev.tkkr.apolune.core.service.LocalMessageTransport;
+import dev.tkkr.apolune.core.service.MessageTransport;
+import dev.tkkr.apolune.core.service.SocialRepository;
+import dev.tkkr.apolune.placeholder.MiniPlaceholderResolver;
+import dev.tkkr.apolune.velocity.command.CommandRegistrar;
+import dev.tkkr.apolune.velocity.config.AppConfig;
+import dev.tkkr.apolune.velocity.config.ConfigLoader;
+import dev.tkkr.apolune.velocity.config.ConfigReloadResult;
+import dev.tkkr.apolune.velocity.delivery.VelocityDeliveryService;
+import dev.tkkr.apolune.velocity.integration.VelocityAccessController;
+import dev.tkkr.apolune.velocity.listener.ChatListener;
+import dev.tkkr.apolune.velocity.link.ConfigAuthority;
+import dev.tkkr.apolune.velocity.link.SignedInputBridge;
+import dev.tkkr.apolune.utility.PlayerActivity;
+import dev.tkkr.apolune.utility.TeleportPreferences;
+import dev.tkkr.apolune.velocity.link.NetworkActivity;
+import dev.tkkr.apolune.velocity.link.NetworkUtilities;
+import dev.tkkr.apolune.velocity.listener.PlayerLifecycleListener;
+import dev.tkkr.apolune.velocity.listener.VanillaCommandBypassListener;
+import dev.tkkr.apolune.velocity.service.VelocityChatService;
+import dev.tkkr.apolune.velocity.service.CoordinateService;
+import dev.tkkr.apolune.velocity.service.ExternalPlaceholderService;
+import dev.tkkr.apolune.velocity.service.ItemLinkService;
+import dev.tkkr.apolune.velocity.service.PlayerFormattingService;
+import dev.tkkr.apolune.velocity.service.ResponseService;
+import dev.tkkr.apolune.velocity.service.NetworkMessageService;
+import dev.tkkr.apolune.velocity.state.ConversationTracker;
+import dev.tkkr.apolune.velocity.state.PlayerStateService;
+import dev.tkkr.apolune.velocity.state.SocialSpyService;
+import dev.tkkr.apolune.velocity.storage.MariaDbSocialRepository;
+import dev.tkkr.apolune.velocity.storage.FileSocialRepository;
+import dev.tkkr.apolune.velocity.transport.RabbitMessageTransport;
+import org.slf4j.Logger;
+
+import java.nio.file.Path;
+import java.time.Clock;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+@Plugin(
+        id = "apolune",
+        name = "Apolune",
+        version = BuildInfo.VERSION,
+        description = "Velocity-led, cross-server channel chat",
+        authors = {"tkkr"},
+        dependencies = {
+                @Dependency(id = "luckperms"),
+                @Dependency(id = "libertybans"),
+                @Dependency(id = "miniplaceholders", optional = true)
+        }
+)
+public final class ApolunePlugin {
+    private record InfrastructureSnapshot(
+            String instanceId,
+            boolean backendLinkEnabled,
+            String backendLinkBindHost,
+            int backendLinkPort,
+            boolean mariadbEnabled,
+            boolean mariadbFallbackToMemory,
+            String mariadbJdbcUrl,
+            String mariadbUsername,
+            String mariadbPassword,
+            String mariadbTablePrefix,
+            int mariadbMaximumPoolSize,
+            int mariadbMinimumIdle,
+            long mariadbConnectionTimeoutMillis,
+            long mariadbValidationTimeoutMillis,
+            long mariadbIdleTimeoutMillis,
+            long mariadbMaxLifetimeMillis,
+            long mariadbConnectTimeoutMillis,
+            long mariadbSocketTimeoutMillis,
+            int mariadbWorkerThreads,
+            int mariadbMaxQueuedOperations,
+            boolean rabbitmqEnabled,
+            boolean rabbitmqFallbackToLocal,
+            String rabbitmqUri,
+            String rabbitmqExchange,
+            String rabbitmqQueuePrefix,
+            long rabbitmqPublishConfirmTimeoutMillis
+    ) {
+        private static InfrastructureSnapshot from(AppConfig config) {
+            return new InfrastructureSnapshot(
+                    config.instanceId,
+                    config.backendLink.enabled,
+                    config.backendLink.bindHost,
+                    config.backendLink.port,
+                    config.mariadb.enabled,
+                    config.mariadb.fallbackToMemory,
+                    config.mariadb.jdbcUrl,
+                    config.mariadb.username,
+                    config.mariadb.password,
+                    config.mariadb.tablePrefix,
+                    config.mariadb.maximumPoolSize,
+                    config.mariadb.minimumIdle,
+                    config.mariadb.connectionTimeoutMillis,
+                    config.mariadb.validationTimeoutMillis,
+                    config.mariadb.idleTimeoutMillis,
+                    config.mariadb.maxLifetimeMillis,
+                    config.mariadb.connectTimeoutMillis,
+                    config.mariadb.socketTimeoutMillis,
+                    config.mariadb.workerThreads,
+                    config.mariadb.maxQueuedOperations,
+                    config.rabbitmq.enabled,
+                    config.rabbitmq.fallbackToLocal,
+                    config.rabbitmq.uri,
+                    config.rabbitmq.exchange,
+                    config.rabbitmq.queuePrefix,
+                    config.rabbitmq.publishConfirmTimeoutMillis);
+        }
+
+        private List<String> changed(AppConfig config) {
+            InfrastructureSnapshot next = from(config);
+            ArrayList<String> changed = new ArrayList<>();
+            if (!Objects.equals(instanceId, next.instanceId)) {
+                changed.add("instance-id");
+            }
+            if (backendLinkEnabled != next.backendLinkEnabled || backendLinkPort != next.backendLinkPort
+                    || !Objects.equals(backendLinkBindHost, next.backendLinkBindHost)) {
+                changed.add("backend-link");
+            }
+            if (mariadbEnabled != next.mariadbEnabled
+                    || mariadbFallbackToMemory != next.mariadbFallbackToMemory
+                    || !Objects.equals(mariadbJdbcUrl, next.mariadbJdbcUrl)
+                    || !Objects.equals(mariadbUsername, next.mariadbUsername)
+                    || !Objects.equals(mariadbPassword, next.mariadbPassword)
+                    || !Objects.equals(mariadbTablePrefix, next.mariadbTablePrefix)
+                    || mariadbMaximumPoolSize != next.mariadbMaximumPoolSize
+                    || mariadbMinimumIdle != next.mariadbMinimumIdle
+                    || mariadbConnectionTimeoutMillis != next.mariadbConnectionTimeoutMillis
+                    || mariadbValidationTimeoutMillis != next.mariadbValidationTimeoutMillis
+                    || mariadbIdleTimeoutMillis != next.mariadbIdleTimeoutMillis
+                    || mariadbMaxLifetimeMillis != next.mariadbMaxLifetimeMillis
+                    || mariadbConnectTimeoutMillis != next.mariadbConnectTimeoutMillis
+                    || mariadbSocketTimeoutMillis != next.mariadbSocketTimeoutMillis
+                    || mariadbWorkerThreads != next.mariadbWorkerThreads
+                    || mariadbMaxQueuedOperations != next.mariadbMaxQueuedOperations) {
+                changed.add("mariadb");
+            }
+            if (rabbitmqEnabled != next.rabbitmqEnabled
+                    || rabbitmqFallbackToLocal != next.rabbitmqFallbackToLocal
+                    || !Objects.equals(rabbitmqUri, next.rabbitmqUri)
+                    || !Objects.equals(rabbitmqExchange, next.rabbitmqExchange)
+                    || !Objects.equals(rabbitmqQueuePrefix, next.rabbitmqQueuePrefix)
+                    || rabbitmqPublishConfirmTimeoutMillis != next.rabbitmqPublishConfirmTimeoutMillis) {
+                changed.add("rabbitmq");
+            }
+            return List.copyOf(changed);
+        }
+    }
+
+    private final ProxyServer proxy;
+    private final Logger logger;
+    private final Path dataDirectory;
+    private final ExecutorService executor;
+    private final String version;
+
+    private ConfigAuthority configAuthority;
+    private NetworkUtilities networkUtilities;
+    private NetworkActivity networkActivity;
+    private SocialRepository repository;
+    private MessageTransport transport;
+    private ItemLinkService itemLinks;
+    private CoordinateService coordinates;
+    private ExternalPlaceholderService placeholders;
+    private ChannelRegistry channels;
+    private VelocityAccessController access;
+    private PlayerStateService states;
+    private VelocityDeliveryService delivery;
+    private VelocityChatService chat;
+    private NetworkMessageService networkMessages;
+    private ResponseService responses;
+    private SocialSpyService spies;
+    private CommandRegistrar commandRegistrar;
+    private InfrastructureSnapshot infrastructure;
+    private final List<Object> registeredRuntimeListeners = new ArrayList<>();
+    private final AtomicBoolean reloading = new AtomicBoolean();
+    private volatile boolean ready;
+
+    @Inject
+    public ApolunePlugin(
+            ProxyServer proxy,
+            Logger logger,
+            @DataDirectory Path dataDirectory,
+            ExecutorService executor,
+            PluginDescription pluginDescription
+    ) {
+        this.proxy = proxy;
+        this.logger = logger;
+        this.dataDirectory = dataDirectory;
+        this.executor = executor;
+        this.version = pluginDescription.getVersion().orElseThrow(() ->
+                new IllegalStateException("Apolune plugin metadata does not contain a version"));
+    }
+
+    @Subscribe
+    public void onInitialize(ProxyInitializeEvent event) {
+        try {
+            AppConfig config = new ConfigLoader().load(dataDirectory);
+            if (config.backendLink.enabled) {
+                configAuthority = new ConfigAuthority(proxy, config);
+            }
+            channels = new ChannelRegistry(config.channelDefinitions());
+            repository = createRepository(config);
+            responses = new ResponseService(
+                    config.formats.responsePrefix, config.messages);
+            access = new VelocityAccessController(config.libertyBans.failClosed);
+            states = new PlayerStateService(repository, channels, config.defaultChannel);
+            ChatRouter router = new ChatRouter(
+                    channels, access, states, config.policy(), Clock.systemUTC(),
+                    Permissions.BYPASS_CHANNEL_RESTRICTIONS);
+            transport = new LoggingMessageTransport(createTransport(config), logger);
+            spies = new SocialSpyService();
+            PlayerFormattingService formatting = new PlayerFormattingService();
+            delivery = new VelocityDeliveryService(
+                    proxy, channels, access::hasPermission, config.formats, config.notifications,
+                    config.mentions, config.itemLinks, config.coordinates,
+                    formatting, states, spies,
+                    java.time.Duration.ofMillis(config.chat.maxDeliveryAgeMillis));
+            transport.start(delivery::deliver);
+
+            ConversationTracker conversations = new ConversationTracker();
+            itemLinks = new ItemLinkService(proxy, config.itemLinks);
+            coordinates = new CoordinateService(proxy, config.coordinates);
+            placeholders = new ExternalPlaceholderService(config.externalPlaceholders,
+                    delivery::placeholderTemplates, loadMiniPlaceholders(), executor);
+            chat = new VelocityChatService(
+                    proxy, router, transport, conversations, itemLinks, coordinates, placeholders, formatting,
+                    responses,
+                    config.chat.maxPendingMessagesPerSender,
+                    java.time.Duration.ofMillis(config.chat.maxMessageAgeMillis));
+            networkMessages = new NetworkMessageService(
+                    transport, itemLinks, coordinates, placeholders, formatting);
+
+            commandRegistrar = new CommandRegistrar(this, proxy, version);
+            commandRegistrar.register(
+                    proxy, channels, states, repository, chat, access, networkMessages, spies,
+                    responses, config, this::reloadConfig);
+
+            registerRuntimeListener(itemLinks);
+            registerRuntimeListener(coordinates);
+            registerRuntimeListener(placeholders);
+            registerRuntimeListener(new ChatListener(chat, states, responses));
+            PlayerActivity activity = new PlayerActivity(dataDirectory.resolve("player-activity.properties"), Clock.systemUTC());
+            if (configAuthority != null) {
+                networkUtilities = new NetworkUtilities(proxy, this, access, responses, config.utilities, activity,
+                        new TeleportPreferences(dataDirectory.resolve("teleport-preferences.properties")));
+                registerRuntimeListener(networkUtilities);
+                registerRuntimeListener(new SignedInputBridge(proxy, networkUtilities));
+                chat.visibility(networkUtilities::canSee);
+            }
+            networkActivity = new NetworkActivity(proxy, this, activity, access, responses,
+                    (viewer, target) -> networkUtilities == null || networkUtilities.canSee(viewer, target),
+                    logger, config.utilities.enabled);
+            registerRuntimeListener(networkActivity);
+            PlayerLifecycleListener lifecycle = new PlayerLifecycleListener(
+                    this, proxy, logger, states, conversations, spies, chat,
+                    networkMessages, responses, player -> networkUtilities != null && networkUtilities.hidden(player));
+            registerRuntimeListener(lifecycle);
+            registerRuntimeListener(new VanillaCommandBypassListener(
+                    proxy, chat, states, responses));
+            proxy.getAllPlayers().forEach(lifecycle::loadExisting);
+
+            infrastructure = InfrastructureSnapshot.from(config);
+            ready = true;
+            logger.info("Apolune started with {} channels, {} storage, and {} transport",
+                    channels.all().size(), repository.getClass().getSimpleName(), transport.getClass().getSimpleName());
+        } catch (Exception error) {
+            cleanupRuntime();
+            logger.error("Apolune could not start. Any partially initialized runtime was rolled back.", error);
+        }
+    }
+
+    private void registerRuntimeListener(Object listener) {
+        registeredRuntimeListeners.add(listener);
+        proxy.getEventManager().register(this, listener);
+    }
+
+    private MiniPlaceholderResolver loadMiniPlaceholders() {
+        Object plugin = proxy.getPluginManager().getPlugin("miniplaceholders")
+                .flatMap(PluginContainer::getInstance).orElse(null);
+        if (plugin != null) {
+            try {
+                return new MiniPlaceholderResolver(plugin.getClass().getClassLoader());
+            } catch (ReflectiveOperationException | LinkageError unavailable) {
+                logger.warn("Apolune could not load the MiniPlaceholders API", unavailable);
+            }
+        }
+        return null;
+    }
+
+    private CompletionStage<ConfigReloadResult> reloadConfig() {
+        if (!ready) {
+            return CompletableFuture.failedFuture(
+                    new IllegalStateException("Apolune is not ready"));
+        }
+        if (!reloading.compareAndSet(false, true)) {
+            return CompletableFuture.failedFuture(
+                    new IllegalStateException("A Apolune config reload is already running"));
+        }
+        try {
+            AppConfig config = new ConfigLoader().load(dataDirectory);
+            byte[] backendConfig = ConfigAuthority.encode(config);
+            ChannelRegistry replacementChannels = new ChannelRegistry(config.channelDefinitions());
+            ChatRouter replacementRouter = new ChatRouter(
+                    replacementChannels, access, states, config.policy(), Clock.systemUTC(),
+                    Permissions.BYPASS_CHANNEL_RESTRICTIONS);
+            List<String> restartRequired = infrastructure.changed(config);
+
+            commandRegistrar.register(
+                    proxy, replacementChannels, states, repository, chat, access,
+                    networkMessages, spies, responses, config, this::reloadConfig);
+            access.reconfigure(config.libertyBans.failClosed);
+            itemLinks.reconfigure(config.itemLinks);
+            coordinates.reconfigure(config.coordinates);
+            placeholders.reconfigure(config.externalPlaceholders);
+            delivery.reconfigure(
+                    replacementChannels, config.formats, config.notifications, config.mentions,
+                    config.itemLinks, config.coordinates,
+                    java.time.Duration.ofMillis(config.chat.maxDeliveryAgeMillis));
+            chat.reconfigure(
+                    replacementRouter,
+                    config.chat.maxPendingMessagesPerSender,
+                    java.time.Duration.ofMillis(config.chat.maxMessageAgeMillis));
+            channels = replacementChannels;
+            responses.reconfigure(config.formats.responsePrefix, config.messages);
+            networkActivity.enabled(config.utilities.enabled);
+            if (configAuthority != null) {
+                configAuthority.update(backendConfig);
+                networkUtilities.reconfigure(config.utilities);
+            }
+
+            CompletionStage<Void> repairs = states.reconfigure(
+                    replacementChannels, config.defaultChannel);
+            ConfigReloadResult result = new ConfigReloadResult(restartRequired);
+            return repairs.handle((ignored, repairError) -> {
+                if (repairError != null) {
+                    logger.error("Apolune reloaded, but some active channels could not be repaired", repairError);
+                }
+                logger.info("Apolune config reloaded with {} channels{}",
+                        replacementChannels.all().size(),
+                        restartRequired.isEmpty()
+                                ? ""
+                                : "; restart required for " + String.join(", ", restartRequired));
+                return result;
+            }).whenComplete((ignored, error) -> reloading.set(false));
+        } catch (Exception error) {
+            reloading.set(false);
+            logger.error("Apolune config reload failed; the previous config remains active", error);
+            return CompletableFuture.failedFuture(error);
+        }
+    }
+
+    private SocialRepository createRepository(AppConfig config) throws Exception {
+        if (!config.mariadb.enabled) {
+            return new FileSocialRepository(dataDirectory.resolve("social-state.json"), config.defaultChannel, logger);
+        }
+        try {
+            return new MariaDbSocialRepository(config.mariadb, config.defaultChannel);
+        } catch (Exception error) {
+            if (!config.mariadb.fallbackToMemory) {
+                throw error;
+            }
+            logger.error("MariaDB is unavailable; using volatile in-memory storage as configured.", error);
+            return new InMemorySocialRepository(config.defaultChannel);
+        }
+    }
+
+    private MessageTransport createTransport(AppConfig config) {
+        if (!config.rabbitmq.enabled) {
+            logger.warn("RabbitMQ is disabled; chat is limited to this Velocity process.");
+            return new LocalMessageTransport();
+        }
+        RabbitMessageTransport rabbit = new RabbitMessageTransport(config.rabbitmq, config.instanceId, executor);
+        if (!config.rabbitmq.fallbackToLocal) {
+            return rabbit;
+        }
+        return new FallbackMessageTransport(rabbit, logger);
+    }
+
+    @Subscribe
+    public void onShutdown(ProxyShutdownEvent event) {
+        cleanupRuntime();
+    }
+
+    private void cleanupRuntime() {
+        ready = false;
+        if (configAuthority != null) {
+            configAuthority.close();
+            configAuthority = null;
+        }
+        if (networkUtilities != null) {
+            networkUtilities.close();
+            networkUtilities = null;
+        }
+        if (networkActivity != null) {
+            networkActivity.close();
+            networkActivity = null;
+        }
+        reloading.set(false);
+        for (Object listener : List.copyOf(registeredRuntimeListeners)) {
+            try {
+                proxy.getEventManager().unregisterListener(this, listener);
+            } catch (RuntimeException error) {
+                logger.warn("Could not unregister a Apolune runtime listener", error);
+            }
+        }
+        registeredRuntimeListeners.clear();
+        if (commandRegistrar != null) {
+            try {
+                commandRegistrar.unregister();
+            } catch (RuntimeException error) {
+                logger.warn("Could not unregister Apolune commands", error);
+            }
+            commandRegistrar = null;
+        }
+        if (transport != null) {
+            try {
+                transport.close();
+            } catch (RuntimeException error) {
+                logger.warn("Could not close the Apolune transport", error);
+            }
+            transport = null;
+        }
+        if (itemLinks != null) {
+            try {
+                itemLinks.close();
+            } catch (RuntimeException error) {
+                logger.warn("Could not close the Apolune item-link bridge", error);
+            }
+            itemLinks = null;
+        }
+        if (coordinates != null) {
+            try {
+                coordinates.close();
+            } catch (RuntimeException error) {
+                logger.warn("Could not close the Apolune coordinate bridge", error);
+            }
+            coordinates = null;
+        }
+        if (placeholders != null) {
+            placeholders.close();
+            placeholders = null;
+        }
+        if (repository != null) {
+            try {
+                repository.close();
+            } catch (RuntimeException error) {
+                logger.warn("Could not close Apolune storage", error);
+            }
+            repository = null;
+        }
+        responses = null;
+    }
+
+    public boolean isReady() {
+        return ready;
+    }
+}
