@@ -238,7 +238,7 @@ class GroupCommandTest {
 
         command.execute(invocation(inviter.player(), "group", "invite", "Target"));
 
-        assertEquals(List.of("Apolune » Invited Target."), plain(inviter.messages()));
+        assertEquals(List.of("Apolune » Invited Target to your group."), plain(inviter.messages()));
         assertEquals(List.of(
                 "Apolune » Member invited you to Builders. [Accept]",
                 "Apolune » Current members: Owner (offline), Member"),

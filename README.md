@@ -55,7 +55,7 @@ Fabric includes Vanilla Permissions. Install a compatible Fabric Permissions API
 - Velocity handles `/vanish` across server switches and `/sudo` on the target's current backend. `/sudo` uses the target's backend permissions and honors `apolune.sudo.exempt`. `apolune.vanish.see` grants visibility.
 - Apolune uses LibertyBans for custom chat delivery checks. Manage server discipline in LibertyBans.
 
-Player utility permissions are named `apolune.command.<command>`. Use `apolune.command.playtime.others` to inspect another player's playtime, `apolune.command.tp.others` to move one player to another, and `apolune.command.back.death` to record death locations. Every player command has a consistent `/apolune:<command>` form across platforms. Use it when another plugin or vanilla owns the short name, such as `/apolune:tp` or `/apolune:give`. `/gc` is an alias for group chat. Use `/serverinfo` for Java heap information. Utility commands are available to in-game players. Linked server utility replies use the `backend` section of the proxy's `messages.yml`.
+Player utility permissions are named `apolune.command.<command>`. Use `apolune.command.playtime.others` to inspect another player's playtime, `apolune.command.tp.others` to move one player to another, and `apolune.command.back.death` to record death locations. Every player command has a consistent `/apolune:<command>` form across platforms. Use it when another plugin or vanilla owns the short name, such as `/apolune:tp` or `/apolune:give`. `/gc` is an alias for group chat. Use `/serverinfo` for Java heap information. Utility commands are available to in-game players. Linked server utility replies use the `backend` section of the proxy's `messages.yml`. Each utility command has its own success and failure keys in that section. Teleport arrivals accept `<coords>` and `<world>`, and messages for changed settings accept `<old>` and `<new>`.
 
 ## Standalone servers
 
@@ -75,7 +75,7 @@ Apolune is GPL-3.0-or-later. See [LICENSE](LICENSE).
 - FabricProxy-Lite supplies the modern forwarding implementation pattern. [FabricProxy-Lite](https://github.com/OKTW-Network/FabricProxy-Lite)
 - Vanilla Permissions supplies the Fabric permissions implementation. [Vanilla Permissions](https://github.com/DrexHD/VanillaPermissions)
 - [SignedVelocity](https://github.com/4drian3d/SignedVelocity) supplies the approach for forwarding signed-input decisions while processing the original packet on the backend.
-- [Essential Commands](https://github.com/John-Paul-R/Essential-Commands) and [EssentialsX](https://github.com/EssentialsX/Essentials) are behavioral references for the utility commands.
+- [Essential Commands](https://github.com/John-Paul-R/Essential-Commands) and [EssentialsX](https://github.com/EssentialsX/Essentials) are behavioral references for the utility commands. Default replies for commands shared with EssentialsX adapt the wording of its GPL-3.0 `messages.properties`.
 
 ### Third-party MIT notices
 

@@ -450,6 +450,36 @@ final class PaperUtilities implements UtilityCommands.Platform<Player>, Listener
         return true;
     }
 
+    @Override
+    public boolean ability(Player player, String ability) {
+        return ability.equals("fly") ? player.getAllowFlight() : player.isInvulnerable();
+    }
+
+    @Override
+    public String current(Player player, String setting) {
+        ItemStack held = player.getInventory().getItemInMainHand();
+        var meta = held.getItemMeta();
+        var plain = net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer.plainText();
+        if (setting.startsWith("itemlore:")) {
+            var lore = meta == null ? null : meta.lore();
+            int line = lore == null ? -1 : UtilityArguments.boundedInt(setting.substring("itemlore:".length()), 1, lore.size());
+            return line < 1 ? null : plain.serialize(lore.get(line - 1));
+        }
+        if (setting.startsWith("enchant:")) {
+            var key = NamespacedKey.fromString(setting.substring("enchant:".length()));
+            var enchantment = key == null ? null : org.bukkit.Registry.ENCHANTMENT.get(key);
+            return enchantment == null ? null : Integer.toString(held.getEnchantmentLevel(enchantment));
+        }
+        return switch (setting) {
+            case "walkspeed" -> UtilityArguments.speed(player.getWalkSpeed() * 10);
+            case "flyspeed" -> UtilityArguments.speed(player.getFlySpeed() * 10);
+            case "gamemode" -> player.getGameMode().name().toLowerCase(java.util.Locale.ROOT);
+            case "weather" -> player.getWorld().isThundering() ? "thunder" : player.getWorld().hasStorm() ? "rain" : "clear";
+            case "itemname" -> meta == null || meta.customName() == null ? null : plain.serialize(meta.customName());
+            default -> null;
+        };
+    }
+
     @Override public boolean command(Player player, String command) { return player.performCommand(command); }
 
     String action(Player player, BackendActions.Type type, String value) {

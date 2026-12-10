@@ -29,6 +29,7 @@ import dev.tkkr.apolune.velocity.service.ResponseService;
 import java.io.IOException;
 import java.time.Clock;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -126,33 +127,34 @@ public final class NetworkUtilities implements AutoCloseable {
 
     void dispatch(Player player, String name, String[] args) {
         if (!settings.enabled) {
-            tell(player, "disabled", "<red>Apolune utilities are unavailable.</red>");
+            tell(player, "disabled", "<red>Apolune utilities are currently unavailable on this server.</red>");
             return;
         }
         if (!allowed(player, name)) {
-            tell(player, "no-permission", "<red>You do not have permission.</red>");
+            tell(player, "no-permission", "<red>You do not have permission to do that.</red>");
             return;
         }
         String first = args.length == 0 ? "" : args[0];
         String command = UtilityCommands.canonical(name);
         switch (command) {
             case "vanish" -> setVanish(player);
-            case "tpa", "tpahere" -> request(player, first, command.equals("tpahere"));
+            case "tpa", "tpahere" -> request(player, first, command.equals("tpahere"), true);
             case "tpaccept", "tpdeny" -> answer(player, first, command.equals("tpaccept"));
             case "tpacancel" -> cancel(player, first);
             case "tpaall" -> {
                 if (!first.isEmpty() && !access.hasPermission(player, "apolune.command.tpaall.others")) {
-                    tell(player, "no-permission", "<red>You do not have permission.</red>");
+                    tell(player, "no-permission", "<red>You do not have permission to do that.</red>");
                     return;
                 }
                 Player destination = first.isEmpty() ? player : target(player, first);
                 if (destination == null) {
-                    tell(player, "target-unavailable", "<red>That player is unavailable.</red>");
+                    tell(player, "target-unavailable", "<red>That player is not online or cannot be targeted.</red>");
                     return;
                 }
                 proxy.getAllPlayers().stream().filter(other -> other != destination && canSee(player, other)
                         && canSee(other, destination) && !teleportDisabled(other))
-                        .forEach(other -> request(destination, other.getUsername(), true));
+                        .forEach(other -> request(destination, other.getUsername(), true, false));
+                tell(player, "request-sent-all", "<green>Teleport request sent to all players...</green>");
             }
             case "tpauto", "tptoggle" -> toggle(player, args, command);
             case "tp", "tpo", "tphere", "tpohere", "tpall" -> direct(player, command, args);
@@ -163,24 +165,36 @@ public final class NetworkUtilities implements AutoCloseable {
         }
     }
 
-    private void request(Player player, String targetName, boolean here) {
+    private void request(Player player, String targetName, boolean here, boolean confirm) {
         Player target = target(player, targetName);
-        if (target == null || target == player || teleportDisabled(target)) {
-            tell(player, "target-unavailable", "<red>That player is unavailable.</red>");
+        if (target == null || target == player) {
+            tell(player, "target-unavailable", "<red>That player is not online or cannot be targeted.</red>");
             return;
         }
-        Request request = requests.create(player.getUniqueId(), target.getUniqueId(), here,
-                settings.teleportRequestTimeoutSeconds);
+        if (teleportDisabled(target)) {
+            tell(player, "teleport-disabled", "<red><player> has teleportation disabled.</red>",
+                    ResponseService.text("player", target.getUsername()));
+            return;
+        }
+        int timeout = settings.teleportRequestTimeoutSeconds;
+        Request request = requests.create(player.getUniqueId(), target.getUniqueId(), here, timeout);
         if (preferences.autoAccept(target.getUniqueId())) {
-            completeRequest(target, request, true);
+            completeRequest(target, request, true, true, true);
             return;
         }
-        tell(player, "request-sent", "<green>Teleport request sent to <player>.</green>",
-                ResponseService.text("player", target.getUsername()));
+        if (confirm) {
+            tell(player, "request-sent", "<green>Request sent to <player>.</green>",
+                    ResponseService.text("player", target.getUsername()));
+            tell(player, "request-cancel-hint", "<gray>To cancel this request, type /tpacancel.</gray>");
+        }
         tell(target, here ? "request-received-here" : "request-received",
-                here ? "<yellow><player> asks you to teleport to them. Use /tpaccept or /tpdeny.</yellow>"
-                        : "<yellow><player> asks to teleport to you. Use /tpaccept or /tpdeny.</yellow>",
+                here ? "<yellow><player> has requested that you teleport to them.</yellow>"
+                        : "<yellow><player> has requested to teleport to you.</yellow>",
                 ResponseService.text("player", player.getUsername()));
+        tell(target, "request-accept-hint", "<gray>To teleport, type /tpaccept.</gray>");
+        tell(target, "request-deny-hint", "<gray>To deny this request, type /tpdeny.</gray>");
+        tell(target, "request-timeout", "<gray>This request will timeout after <seconds> seconds.</gray>",
+                ResponseService.text("seconds", Integer.toString(timeout)));
     }
 
     private void answer(Player player, String sender, boolean accept) {
@@ -189,37 +203,95 @@ public final class NetworkUtilities implements AutoCloseable {
                         sender.isBlank() || sender.equals("*") || candidate.getUsername().equalsIgnoreCase(sender)).isPresent())
                 .toList();
         if (matches.isEmpty()) {
-            tell(player, "no-request", "<red>You have no matching teleport request.</red>");
+            tell(player, "no-request", "<red>You do not have a pending request.</red>");
             return;
         }
-        for (Request request : sender.equals("*") ? matches : matches.subList(0, 1)) {
-            completeRequest(player, request, accept);
+        if (!sender.equals("*")) {
+            completeRequest(player, matches.getFirst(), accept, false, true);
+            return;
+        }
+        long answered = matches.stream().filter(request -> completeRequest(player, request, accept, false, false)).count();
+        var count = ResponseService.text("count", Long.toString(answered));
+        if (accept) {
+            tell(player, "request-accepted-all", "<green>Accepted <count> pending teleport request(s).</green>", count);
+        } else {
+            tell(player, "request-denied-all", "<yellow>Denied <count> pending teleport request(s).</yellow>", count);
         }
     }
 
-    private void completeRequest(Player recipient, Request request, boolean accept) {
+    /**
+     * Answers a request, telling the requester and, when {@code confirm} is set, the recipient. Returns whether
+     * the request was still pending and its requester still available.
+     */
+    private boolean completeRequest(Player recipient, Request request, boolean accept, boolean automatic,
+                                    boolean confirm) {
         if (!requests.take(request)) {
-            return;
+            return false;
         }
         Player requester = proxy.getPlayer(request.sender()).orElse(null);
         if (requester == null || !canSee(requester, recipient)) {
-            tell(recipient, "target-unavailable", "<red>That player is unavailable.</red>");
-            return;
+            tell(recipient, "target-unavailable", "<red>That player is not online or cannot be targeted.</red>");
+            return false;
         }
+        var from = ResponseService.text("player", requester.getUsername());
+        var by = ResponseService.text("player", recipient.getUsername());
         if (!accept || teleportDisabled(recipient)) {
-            tell(requester, "request-denied", "<yellow>Your teleport request was denied.</yellow>");
-            tell(recipient, "request-denied-receiver", "<yellow>Teleport request denied.</yellow>");
-            return;
+            if (confirm) {
+                tell(recipient, "request-denied", "<yellow>Teleport request denied.</yellow>");
+            }
+            tell(requester, "request-denied-sender", "<yellow><player> denied your teleport request.</yellow>", by);
+            return true;
+        }
+        if (automatic) {
+            tell(recipient, "request-accepted-auto",
+                    "<green>Automatically accepted a teleport request from <player>.</green>", from);
+            tell(requester, "request-accepted-sender-auto",
+                    "<green><player> accepted your teleport request automatically.</green>", by);
+        } else {
+            if (confirm) {
+                tell(recipient, "request-accepted", "<green>Teleport request accepted.</green>");
+            }
+            tell(requester, "request-accepted-sender", "<green><player> accepted your teleport request.</green>", by);
         }
         Player moving = request.here() ? recipient : requester;
         Player destination = request.here() ? requester : recipient;
         teleport(moving, destination).whenComplete((success, error) -> {
             if (error == null && Boolean.TRUE.equals(success)) {
-                tell(moving, "teleported", "<green>Teleported.</green>");
+                arrived(moving, toPlayer(destination));
             } else {
                 tell(recipient, "teleport-failed", "<red>Unable to teleport to that destination.</red>");
                 tell(requester, "teleport-failed", "<red>Unable to teleport to that destination.</red>");
             }
+        });
+        return true;
+    }
+
+    /** A configurable {@code backend} response with its fallback and placeholders. */
+    private record Notice(String key, String fallback, Map<String, String> values) {
+    }
+
+    private static Notice toPlayer(Player destination) {
+        return new Notice("teleported-to-player", "<green>Teleported you to <player>.</green>",
+                Map.of("player", destination.getUsername()));
+    }
+
+    /** Tells a player where they arrived, adding {@code <coords>} and {@code <world>} from their new backend. */
+    private CompletableFuture<Void> arrived(Player moving, Notice notice) {
+        CompletableFuture<String> position = moving.getCurrentServer()
+                .map(connection -> request(connection, new Action(Type.POSITION, "")))
+                .orElse(CompletableFuture.completedFuture(null));
+        return position.handle((encoded, error) -> {
+            Map<String, String> values = new HashMap<>(Map.of("coords", "an unknown position", "world", "an unknown world"));
+            if (error == null && encoded != null) {
+                try {
+                    values.putAll(UtilityCommands.place(Position.decode(encoded)));
+                } catch (IllegalArgumentException malformed) {
+                    // Keep the unknown-position placeholders.
+                }
+            }
+            values.putAll(notice.values());
+            tell(moving, notice.key(), notice.fallback(), values);
+            return null;
         });
     }
 
@@ -283,7 +355,7 @@ public final class NetworkUtilities implements AutoCloseable {
     private void direct(Player player, String command, String[] args) {
         if (command.equals("tp") && args.length >= 3) {
             if (!allowed(player, "tppos")) {
-                tell(player, "no-permission", "<red>You do not have permission.</red>");
+                tell(player, "no-permission", "<red>You do not have permission to do that.</red>");
                 return;
             }
             if (args.length > 6 || Arrays.stream(args).anyMatch(argument -> argument.length() > 128)) {
@@ -303,33 +375,40 @@ public final class NetworkUtilities implements AutoCloseable {
             offline(player, args);
             return;
         }
+        if (command.equals("tpall")) {
+            tell(player, "teleporting-all", "<green>Teleporting all players...</green>");
+        }
         DirectTeleports.execute(player, command, args, proxy.getAllPlayers(), name -> target(player, name),
                 this::canSee, this::teleportDisabled,
                 access.hasPermission(player, "apolune.command." + command + ".others"),
-                (moving, destination) -> finishTeleport(player, moving, teleport(moving, destination)),
+                (moving, destination) -> finishTeleport(player, moving, teleport(moving, destination), toPlayer(destination),
+                        command.equals("tpall") ? null
+                                : new Notice("teleported-other-to-player", "<green>Teleported <player> to <target>.</green>",
+                                        Map.of("player", moving.getUsername(), "target", destination.getUsername()))),
                 reason -> {
                     switch (reason) {
                         case USAGE -> tell(player, "direct-teleport-usage",
-                                "<red>Supply a destination player and, where applicable, a player to move.</red>");
-                        case NO_PERMISSION -> tell(player, "no-permission", "<red>You do not have permission.</red>");
-                        case UNAVAILABLE -> tell(player, "target-unavailable", "<red>That player is unavailable.</red>");
+                                "<red>Name the destination player and, for commands that move someone else, the player to move.</red>");
+                        case NO_PERMISSION -> tell(player, "no-permission", "<red>You do not have permission to do that.</red>");
+                        case UNAVAILABLE -> tell(player, "target-unavailable", "<red>That player is not online or cannot be targeted.</red>");
                     }
                 });
     }
 
     private void offline(Player player, String[] args) {
         PlayerActivity.View target = args.length == 1 ? activity.find(args[0]) : null;
-        if (target == null || target.online() || proxy.getPlayer(target.id()).isPresent()) {
-            tell(player, "offline-location-missing", "<red>No logout location was found for that offline player.</red>");
-            return;
-        }
-        RegisteredServer server = proxy.getServer(target.server()).orElse(null);
+        RegisteredServer server = target == null || target.online() || proxy.getPlayer(target.id()).isPresent()
+                ? null : proxy.getServer(target.server()).orElse(null);
         if (server == null) {
-            tell(player, "offline-location-missing", "<red>No logout location was found for that offline player.</red>");
+            tell(player, "offline-location-missing", "<red>Unable to find the last known position of <player>.</red>",
+                    ResponseService.text("player", target == null ? (args.length == 0 ? "" : args[0]) : target.name()));
             return;
         }
         finishTeleport(player, player, exclusive(player, () -> transfer(player, server,
-                new Action(Type.TELEPORT_OFFLINE, target.id().toString()), () -> proxy.getPlayer(target.id()).isEmpty())));
+                new Action(Type.TELEPORT_OFFLINE, target.id().toString()), () -> proxy.getPlayer(target.id()).isEmpty())),
+                new Notice("teleported-offline",
+                        "<green>Teleported you to <player>'s logout location at <coords> in <world>.</green>",
+                        Map.of("player", target.name())), null);
     }
 
     private void back(Player player) {
@@ -349,16 +428,17 @@ public final class NetworkUtilities implements AutoCloseable {
                 }
                 return send(player, new Action(Type.BACK, token));
             });
-        }));
+        }), new Notice("teleported-back",
+                "<green>Teleported you back to your previous location at <coords> in <world>.</green>", Map.of()), null);
     }
 
-    private void finishTeleport(Player sender, Player moving, CompletableFuture<Boolean> result) {
+    private void finishTeleport(Player sender, Player moving, CompletableFuture<Boolean> result, Notice arrived,
+                                Notice other) {
         result.whenComplete((success, error) -> {
             if (error == null && Boolean.TRUE.equals(success)) {
-                tell(moving, "teleported", "<green>Teleported.</green>");
-                if (sender != moving) {
-                    tell(sender, "teleported-player", "<green>Teleported <player>.</green>",
-                            ResponseService.text("player", moving.getUsername()));
+                arrived(moving, arrived);
+                if (sender != moving && other != null) {
+                    tell(sender, other.key(), other.fallback(), other.values());
                 }
             } else {
                 tell(sender, "teleport-failed", "<red>Unable to teleport to that destination.</red>");
@@ -378,19 +458,22 @@ public final class NetworkUtilities implements AutoCloseable {
         }
         String root = command.split(" ", 2)[0].toLowerCase(Locale.ROOT);
         if (root.isBlank() || root.equals("sudo") || root.endsWith(":sudo") || root.startsWith("c:")) {
-            tell(player, "sudo-invalid", "<red>Enter a backend command.</red>");
+            tell(player, "sudo-invalid", "<red>Enter a command that the player's current server can run.</red>");
             return;
         }
         if (access.hasPermission(target, "apolune.sudo.exempt")) {
-            tell(player, "sudo-exempt", "<red>You cannot run a command as that player.</red>");
+            tell(player, "sudo-exempt", "<red>You cannot sudo <player>.</red>",
+                    ResponseService.text("player", target.getUsername()));
             return;
         }
+        String dispatched = command;
         send(target, new Action(Type.COMMAND, command)).whenComplete((success, error) -> {
             if (error == null && Boolean.TRUE.equals(success)) {
-                tell(player, "sudo-dispatched", "<green>Dispatched the command as <player>.</green>",
-                        ResponseService.text("player", target.getUsername()));
+                tell(player, "sudo-dispatched", "<green>Forcing <player> to run: /<command></green>",
+                        ResponseService.text("player", target.getUsername()), ResponseService.text("command", dispatched));
             } else {
-                tell(player, "sudo-invalid", "<red>The backend rejected the command.</red>");
+                tell(player, "sudo-failed", "<red><player>'s server could not run that command.</red>",
+                        ResponseService.text("player", target.getUsername()));
             }
         });
     }
@@ -417,7 +500,7 @@ public final class NetworkUtilities implements AutoCloseable {
                 }
                 tell(player, "vanish-error", "<red>The backend could not update visibility.</red>");
             } else {
-                state(player, next);
+                toggled(player, "vanish", next);
             }
         });
     }
@@ -489,18 +572,24 @@ public final class NetworkUtilities implements AutoCloseable {
     private void cancel(Player player, String name) {
         Player target = name.isEmpty() ? null : target(player, name);
         if (!name.isEmpty() && target == null) {
-            tell(player, "target-unavailable", "<red>That player is unavailable.</red>");
+            tell(player, "target-unavailable", "<red>That player is not online or cannot be targeted.</red>");
             return;
         }
         List<Request> cancelled = requests.cancel(player.getUniqueId(), target == null ? null : target.getUniqueId());
         if (cancelled.isEmpty()) {
-            tell(player, "no-request", "<red>You have no matching teleport request.</red>");
+            tell(player, "no-request", "<red>You do not have a pending request.</red>");
             return;
         }
-        tell(player, "request-cancelled", "<yellow>Teleport request cancelled.</yellow>");
+        if (target == null) {
+            tell(player, "request-cancelled-all", "<yellow>All outstanding teleport requests cancelled.</yellow>");
+        } else {
+            tell(player, "request-cancelled-specific", "<yellow>Outstanding teleport request with <player> cancelled.</yellow>",
+                    ResponseService.text("player", target.getUsername()));
+        }
         for (Request request : cancelled) {
-            proxy.getPlayer(request.target()).ifPresent(recipient ->
-                    tell(recipient, "request-cancelled", "<yellow>Teleport request cancelled.</yellow>"));
+            proxy.getPlayer(request.target()).ifPresent(recipient -> tell(recipient, "request-cancelled-receiver",
+                    "<yellow><player> cancelled their teleport request.</yellow>",
+                    ResponseService.text("player", player.getUsername())));
         }
     }
 
@@ -513,34 +602,42 @@ public final class NetworkUtilities implements AutoCloseable {
         Player target = player;
         if (!value.isEmpty() && !"on".equalsIgnoreCase(value) && !"off".equalsIgnoreCase(value)) {
             if (!access.hasPermission(player, "apolune.command." + command + ".others")) {
-                tell(player, "no-permission", "<red>You do not have permission.</red>");
+                tell(player, "no-permission", "<red>You do not have permission to do that.</red>");
                 return;
             }
             target = target(player, value);
             if (target == null) {
-                tell(player, "target-unavailable", "<red>That player is unavailable.</red>");
+                tell(player, "target-unavailable", "<red>That player is not online or cannot be targeted.</red>");
                 return;
             }
             value = args.length < 2 ? "" : args[1];
         }
         if (!value.isEmpty() && !value.equalsIgnoreCase("on") && !value.equalsIgnoreCase("off")) {
-            tell(player, "toggle-usage", "<red>Use on or off.</red>");
+            tell(player, "toggle-usage", "<red>Add on or off, or leave it out to toggle the current setting.</red>");
             return;
         }
         Boolean requested = value.isEmpty() ? null : Boolean.valueOf(value.equalsIgnoreCase("on"));
         try {
             boolean next = preferences.update(target.getUniqueId(), command.equals("tpauto"), requested);
-            state(target, next);
+            toggled(target, command, next);
             if (target != player) {
-                state(player, next);
+                String key = command + (next ? "-enabled" : "-disabled") + "-other";
+                tell(player, key, UtilityCommands.toggleFallback(key), Map.of("player", target.getUsername()));
             }
         } catch (IOException error) {
-            tell(player, "storage-error", "<red>Apolune could not save that change.</red>");
+            tell(player, "storage-error", "<red>Apolune could not save that change. Please try again or contact an administrator.</red>");
         }
     }
 
-    private void state(Player player, boolean enabled) {
-        tell(player, enabled ? "enabled" : "off", enabled ? "<green>Enabled.</green>" : "<yellow>Disabled.</yellow>");
+    private void toggled(Player player, String name, boolean enabled) {
+        String key = name + (enabled ? "-enabled" : "-disabled");
+        tell(player, key, UtilityCommands.toggleFallback(key), ResponseService.text("player", player.getUsername()));
+    }
+
+    private void tell(Player player, String key, String fallback, Map<String, String> values) {
+        tell(player, key, fallback, values.entrySet().stream()
+                .map(value -> ResponseService.text(value.getKey(), value.getValue()))
+                .toArray(net.kyori.adventure.text.minimessage.tag.resolver.TagResolver[]::new));
     }
 
     private void tell(Player player, String key, String fallback, net.kyori.adventure.text.minimessage.tag.resolver.TagResolver... tags) {

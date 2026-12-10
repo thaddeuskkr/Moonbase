@@ -91,7 +91,7 @@ public final class StandaloneChat<P> {
     public void execute(P sender, String alias, String[] args, java.util.List<String> utilities) {
         String command = ChatCommandNames.canonical(alias);
         if (!platform.allowed(sender, permission(command))) {
-            tell(sender, "no-permission", "<red>You do not have permission.</red>", Map.of());
+            tell(sender, "no-permission", "<red>You do not have permission to do that.</red>", Map.of());
             return;
         }
         if (command.equals("apolune")) {
@@ -99,7 +99,7 @@ public final class StandaloneChat<P> {
             return;
         }
         if (!link.settings().utilitiesEnabled()) {
-            tell(sender, "disabled", "<red>Apolune utilities are unavailable.</red>", Map.of());
+            tell(sender, "disabled", "<red>Apolune utilities are currently unavailable on this server.</red>", Map.of());
             return;
         }
         try {
@@ -120,7 +120,13 @@ public final class StandaloneChat<P> {
                 case "dmtoggle" -> {
                     boolean enabled = !settings(sender).directMessagesEnabled();
                     done(state.setDirectMessagesEnabled(platform.id(sender), enabled));
-                    toggle(sender, enabled);
+                    if (enabled) {
+                        tell(sender, "dmtoggle-enabled",
+                                "<green>Direct messages are now enabled. Other players can message you.</green>", Map.of());
+                    } else {
+                        tell(sender, "dmtoggle-disabled",
+                                "<yellow>Direct messages are now disabled. Use /dmtoggle to turn them back on.</yellow>", Map.of());
+                    }
                 }
                 case "socialspy" -> spy(sender, args);
                 case "broadcast" -> send(sender, "global", "standalone-broadcast", words(args, 0), true);
@@ -163,7 +169,7 @@ public final class StandaloneChat<P> {
     private void root(P sender, String[] args, java.util.List<String> utilities) {
         if (args.length == 1 && args[0].equalsIgnoreCase("reload")) {
             if (!platform.allowed(sender, PREFIX + "reload")) {
-                tell(sender, "no-permission", "<red>You do not have permission.</red>", Map.of());
+                tell(sender, "no-permission", "<red>You do not have permission to do that.</red>", Map.of());
                 return;
             }
             try {
@@ -171,7 +177,8 @@ public final class StandaloneChat<P> {
                 tell(sender, "standalone-reload", "<green>Apolune configuration reloaded.</green>", Map.of());
             } catch (IOException | RuntimeException failure) {
                 logger.accept("Could not reload standalone Apolune configuration: " + failure.getMessage());
-                tell(sender, "storage-error", "<red>Apolune could not reload the configuration.</red>", Map.of());
+                tell(sender, "standalone-reload-failed",
+                        "<red>Apolune could not reload config.properties. Check the server console for details.</red>", Map.of());
             }
             return;
         }
@@ -276,7 +283,13 @@ public final class StandaloneChat<P> {
         }
         boolean next = !ignored(sender, target);
         done(state.setIgnoring(platform.id(sender), platform.id(target), next));
-        toggle(sender, next);
+        Map<String, String> values = Map.of("player", platform.name(target));
+        if (next) {
+            tell(sender, "ignore-enabled",
+                    "<green>You are now ignoring <player>. Their chat and direct messages will be hidden from you.</green>", values);
+        } else {
+            tell(sender, "ignore-disabled", "<green>You are no longer ignoring <player>.</green>", values);
+        }
     }
 
     private void spy(P sender, String[] args) {
@@ -291,7 +304,12 @@ public final class StandaloneChat<P> {
         } else {
             spies.remove(id);
         }
-        toggle(sender, enabled);
+        if (enabled) {
+            tell(sender, "socialspy-enabled",
+                    "<green>Social spy is now on. You will see eligible messages you would otherwise miss.</green>", Map.of());
+        } else {
+            tell(sender, "socialspy-disabled", "<yellow>Social spy is now off.</yellow>", Map.of());
+        }
     }
 
     private void group(P sender, String[] args) {
@@ -366,7 +384,7 @@ public final class StandaloneChat<P> {
         var groupId = GroupChannels.groupId(channel);
         String route = channelName(channel);
         if (!broadcast && !channelAllowed(sender, route, "send")) {
-            tell(sender, "no-permission", "<red>You do not have permission.</red>", Map.of());
+            tell(sender, "no-permission", "<red>You do not have permission to do that.</red>", Map.of());
             return;
         }
         Set<UUID> members = groupId.map(id -> done(state.groupMembers(id))).orElse(Set.of());
@@ -431,16 +449,13 @@ public final class StandaloneChat<P> {
         tell(player, "standalone-group", "<gray><message></gray>", Map.of("message", message));
     }
 
-    private void toggle(P player, boolean enabled) {
-        tell(player, enabled ? "enabled" : "off", enabled ? "<green>Enabled.</green>" : "<yellow>Disabled.</yellow>", Map.of());
-    }
 
     private void usage(P player, String command) {
         tell(player, "standalone-usage", "<gray>Usage: <command></gray>", Map.of("command", command));
     }
 
     private void unavailable(P player) {
-        tell(player, "target-unavailable", "<red>That player or destination is unavailable.</red>", Map.of());
+        tell(player, "target-unavailable", "<red>That player is not online or cannot be targeted.</red>", Map.of());
     }
 
     private void tell(P player, String key, String fallback, Map<String, String> values) {

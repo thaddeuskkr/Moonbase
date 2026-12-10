@@ -599,6 +599,38 @@ public final class MinecraftUtilities implements UtilityCommands.Platform<Server
     }
 
     @Override
+    public boolean ability(ServerPlayer player, String ability) {
+        return ability.equals("fly") ? player.getAbilities().mayfly : player.isPermanentlyInvulnerable();
+    }
+
+    @Override
+    public String current(ServerPlayer player, String setting) {
+        ItemStack held = player.getMainHandItem();
+        if (setting.startsWith("itemlore:")) {
+            var lines = held.getOrDefault(DataComponents.LORE, ItemLore.EMPTY).lines();
+            int line = UtilityArguments.boundedInt(setting.substring("itemlore:".length()), 1, lines.size());
+            return line < 1 ? null : lines.get(line - 1).getString();
+        }
+        if (setting.startsWith("enchant:")) {
+            var id = Identifier.tryParse(setting.substring("enchant:".length()));
+            var enchantment = id == null ? null : server.registryAccess().lookupOrThrow(Registries.ENCHANTMENT).get(id).orElse(null);
+            return enchantment == null ? null : Integer.toString(held.getEnchantments().getLevel(enchantment));
+        }
+        return switch (setting) {
+            // Abilities store half the command value; see gameplay().
+            case "walkspeed" -> UtilityArguments.speed(player.getAbilities().getWalkingSpeed() * 20);
+            case "flyspeed" -> UtilityArguments.speed(player.getAbilities().getFlyingSpeed() * 20);
+            case "gamemode" -> player.gameMode.getGameModeForPlayer().getName();
+            case "weather" -> player.level().isThundering() ? "thunder" : player.level().isRaining() ? "rain" : "clear";
+            case "itemname" -> {
+                Component name = held.get(DataComponents.CUSTOM_NAME);
+                yield name == null ? null : name.getString();
+            }
+            default -> null;
+        };
+    }
+
+    @Override
     public boolean command(ServerPlayer player, String command) {
         server.getCommands().performPrefixedCommand(player.createCommandSourceStack(), command);
         return true;

@@ -77,7 +77,7 @@ class ConfigLoaderTest {
         assertTrue(messages.contains("invite-received:"));
         assertTrue(messages.contains("invite-members:"));
         assertTrue(messages.contains("coordinate-failed:"));
-        assertEquals("<red>Invalid command</red>",
+        assertEquals("<red>Invalid command. Use /apolune help to see the commands available to you.</red>",
                 config.messages.template(ResponseKey.ROOT_UNKNOWN));
     }
 

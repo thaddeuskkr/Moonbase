@@ -22,17 +22,17 @@ public final class ActivityCommands {
                                Predicate<UUID> visible, boolean readOthers, Messages messages) {
         boolean summary = command.equals("seen") || command.equals("whois");
         if ((summary && args.length != 1) || args.length > 2) {
-            messages.send("activity-usage", "<gray>/seen <player> or /playtime [player] [server]</gray>");
+            messages.send("activity-usage", "<red>Usage: /seen <player> or /playtime [player] [server]</red>");
             return;
         }
         PlayerActivity.View view = args.length == 0 ? activity.find(self) : activity.find(args[0]);
         if (command.equals("playtime") && args.length > 0 && !readOthers
                 && (view == null || !view.id().equals(self))) {
-            messages.send("no-permission", "<red>You do not have permission.</red>");
+            messages.send("no-permission", "<red>You do not have permission to do that.</red>");
             return;
         }
         if (view == null || (view.online() && !visible.test(view.id()))) {
-            messages.send("activity-unknown", "<red>No activity found for that player.</red>");
+            messages.send("activity-unknown", "<red>No activity has been recorded for that player yet.</red>");
             return;
         }
         if (summary) {
@@ -46,8 +46,8 @@ public final class ActivityCommands {
                         values);
             } else {
                 messages.send(view.online() ? "seen-online" : "seen-offline",
-                        view.online() ? "<gray><player> is online on <server>.</gray>"
-                                : "<gray><player> was last seen on <server> at <date> (UTC).</gray>", values);
+                        view.online() ? "<gray>Player <player> is online on <server>.</gray>"
+                                : "<gray>Player <player> has been offline since <date> (UTC), last seen on <server>.</gray>", values);
             }
             return;
         }
@@ -55,14 +55,14 @@ public final class ActivityCommands {
             var match = view.serverMillis().entrySet().stream()
                     .filter(entry -> entry.getKey().equalsIgnoreCase(args[1])).findFirst().orElse(null);
             if (match == null) {
-                messages.send("playtime-unknown-server", "<red>No playtime recorded on <server>.</red>",
+                messages.send("playtime-unknown-server", "<red>No playtime has been recorded on <server> yet.</red>",
                         Map.of("server", args[1]));
             } else {
                 serverTime(view.name(), match, messages);
             }
             return;
         }
-        messages.send("playtime-total", "<gray><player>'s total playtime: <duration>.</gray>",
+        messages.send("playtime-total", "<gray>Playtime of <player>: <duration></gray>",
                 Map.of("player", view.name(), "duration", format(view.totalMillis())));
         view.serverMillis().entrySet().stream().sorted(Map.Entry.comparingByKey())
                 .forEach(entry -> serverTime(view.name(), entry, messages));
