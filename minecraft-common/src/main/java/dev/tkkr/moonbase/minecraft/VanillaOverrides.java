@@ -72,7 +72,8 @@ final class VanillaOverrides {
                         || source.getEntity() instanceof ServerPlayer player && moonbaseHandles.test(player, name)))
                 .executes(context -> route(dispatcher, context, name, "", moonbaseHandles, moonbase))
                 .then(Commands.argument("args", argsType)
-                        .suggests((context, builder) -> vanillaSuggestions(dispatcher, context, name, builder))
+                        .suggests(ServerSuggestions.of((source, builder) ->
+                                vanillaSuggestions(dispatcher, source, name, builder)))
                         .executes(context -> route(dispatcher, context, name,
                                 StringArgumentType.getString(context, "args").strip(), moonbaseHandles, moonbase))));
         return true;
@@ -91,12 +92,12 @@ final class VanillaOverrides {
     }
 
     private static CompletableFuture<Suggestions> vanillaSuggestions(CommandDispatcher<CommandSourceStack> dispatcher,
-                                                                     CommandContext<CommandSourceStack> context,
-                                                                     String name, SuggestionsBuilder builder) {
+                                                                     CommandSourceStack source, String name,
+                                                                     SuggestionsBuilder builder) {
         String prefix = "minecraft:" + name + " ";
         int offset = builder.getStart() - prefix.length();
         try {
-            var parsed = dispatcher.parse(prefix + builder.getRemaining(), context.getSource());
+            var parsed = dispatcher.parse(prefix + builder.getRemaining(), source);
             return dispatcher.getCompletionSuggestions(parsed).thenApply(suggestions -> Suggestions.create(
                     builder.getInput(), suggestions.getList().stream().map(suggestion -> new Suggestion(
                             StringRange.between(suggestion.getRange().getStart() + offset,
