@@ -3,12 +3,13 @@ package dev.tkkr.moonbase.paper;
 import dev.tkkr.moonbase.link.BackendLink;
 import dev.tkkr.moonbase.link.BackendActions;
 import dev.tkkr.moonbase.utility.UtilityCommands;
+import dev.tkkr.moonbase.utility.CommandSyntax;
+import dev.tkkr.moonbase.utility.CommandTree;
 import dev.tkkr.moonbase.utility.StandaloneChat;
 import dev.tkkr.moonbase.utility.ChatCommandNames;
 import dev.tkkr.moonbase.utility.UtilityCommands.Position;
 import dev.tkkr.moonbase.utility.UtilityDefaults;
 import dev.tkkr.moonbase.utility.UtilityArguments;
-import io.papermc.paper.command.brigadier.BasicCommand;
 import io.papermc.paper.command.brigadier.CommandSourceStack;
 import io.papermc.paper.plugin.lifecycle.event.types.LifecycleEvents;
 import net.kyori.adventure.text.Component;
@@ -96,27 +97,82 @@ final class PaperUtilities implements UtilityCommands.Platform<Player>, Listener
                     event.registrar().register(vanillaOverride(alias));
                     continue;
                 }
-                event.registrar().register(alias, new BasicCommand() {
-                    @Override
-                    public void execute(CommandSourceStack source, String[] args) {
-                        if (source.getSender() instanceof Player player) {
-                            if (chat != null && ChatCommandNames.COMMANDS.contains(alias)) {
-                                chat.execute(player, alias, args, UtilityCommands.COMMANDS);
-                            } else {
-                                commands.execute(player, alias, args);
-                            }
-                        }
-                    }
-
-                    @Override
-                    public boolean canUse(CommandSender sender) {
-                        return sender instanceof Player player && link.settings().available(alias)
-                                && allowed(player, PaperUtilities.permission(alias));
-                    }
-                });
+                event.registrar().register(command(alias));
             }
         });
         plugin.getServer().getPluginManager().registerEvents(this, plugin);
+    }
+
+    /**
+     * Reads every slot but the last with the player profile argument, which the client accepts for any word without
+     * spaces, so {@code *}, {@code @s}, namespaced IDs, and relative coordinates all parse.
+     */
+    private static final CommandTree.Arguments<CommandSourceStack> ARGUMENTS = new CommandTree.Arguments<>() {
+        @Override
+        public com.mojang.brigadier.arguments.ArgumentType<?> word(CommandSyntax.Slot slot) {
+            return io.papermc.paper.command.brigadier.argument.ArgumentTypes.playerProfiles();
+        }
+
+        @Override
+        public com.mojang.brigadier.arguments.ArgumentType<?> greedy() {
+            return com.mojang.brigadier.arguments.StringArgumentType.greedyString();
+        }
+
+        @Override
+        public com.mojang.brigadier.suggestion.SuggestionProvider<CommandSourceStack> suggestions(
+                java.util.function.BiFunction<CommandSourceStack, com.mojang.brigadier.suggestion.SuggestionsBuilder,
+                        java.util.concurrent.CompletableFuture<com.mojang.brigadier.suggestion.Suggestions>> provider) {
+            return (context, builder) -> provider.apply(context.getSource(), builder);
+        }
+    };
+
+    /** Moonbase's command {@code alias}, with its named arguments and suggestions. */
+    private com.mojang.brigadier.tree.LiteralCommandNode<CommandSourceStack> command(String alias) {
+        var literal = io.papermc.paper.command.brigadier.Commands.literal(alias)
+                .requires(source -> source.getSender() instanceof Player player && link.settings().available(alias)
+                        && allowed(player, PaperUtilities.permission(alias)))
+                .executes(context -> run(context.getSource(), alias, new String[0]));
+        CommandTree.attach(literal, alias, ARGUMENTS, null, values(alias),
+                (context, args) -> run(context.getSource(), alias, args));
+        return literal.build();
+    }
+
+    private int run(CommandSourceStack source, String alias, String[] args) {
+        if (source.getSender() instanceof Player player) {
+            if (chat != null && ChatCommandNames.COMMANDS.contains(alias)) {
+                chat.execute(player, alias, args, UtilityCommands.COMMANDS);
+            } else {
+                commands.execute(player, alias, args);
+            }
+        }
+        return com.mojang.brigadier.Command.SINGLE_SUCCESS;
+    }
+
+    /** Suggests values for {@code alias}'s arguments, adding registry entries for item, enchantment, and world slots. */
+    private CommandTree.Values<CommandSourceStack> values(String alias) {
+        return (source, typed, partial) -> {
+            if (!(source.getSender() instanceof Player player)) {
+                return java.util.List.of();
+            }
+            CommandSyntax.Slot slot = CommandSyntax.slot(alias, typed);
+            if (slot == null) {
+                return java.util.List.of();
+            }
+            var values = new java.util.ArrayList<>(commands.suggestions(player, alias, typed));
+            switch (slot.kind()) {
+                case ITEM -> org.bukkit.Registry.ITEM.forEach(type -> {
+                    if (!type.getKey().getKey().equals("air")) {
+                        values.add(type.getKey().toString());
+                    }
+                });
+                case ENCHANTMENT -> org.bukkit.Registry.ENCHANTMENT.forEach(enchantment ->
+                        values.add(enchantment.getKey().toString()));
+                case WORLD -> Bukkit.getWorlds().forEach(world -> values.add(world.getName()));
+                default -> {
+                }
+            }
+            return values;
+        };
     }
 
     private static final Set<String> VANILLA_NAMES = java.util.stream.Stream.concat(
@@ -127,10 +183,11 @@ final class PaperUtilities implements UtilityCommands.Platform<Player>, Listener
      * Moonbase's version of a vanilla command name. {@code /moonbase:<name>} always runs Moonbase's command. The bare
      * name runs it only for players on a server that overrides it; every other source runs
      * {@code /minecraft:<name>} unchanged, so console, command blocks, and functions keep vanilla behavior.
-     * Brigadier is used directly because only the parse input tells the two names apart.
+     * Brigadier is used directly because only the parse input tells the two names apart. Players who may run
+     * Moonbase's version see its arguments; players who get vanilla on the bare name see vanilla's.
      */
     private com.mojang.brigadier.tree.LiteralCommandNode<CommandSourceStack> vanillaOverride(String alias) {
-        return io.papermc.paper.command.brigadier.Commands.literal(alias)
+        var literal = io.papermc.paper.command.brigadier.Commands.literal(alias)
                 .requires(source -> canUseVanillaName(source.getSender(), alias))
                 .executes(context -> {
                     runVanillaName(context.getSource(), alias, namespaced(context.getInput()), new String[0]);
@@ -138,6 +195,7 @@ final class PaperUtilities implements UtilityCommands.Platform<Player>, Listener
                 })
                 .then(io.papermc.paper.command.brigadier.Commands.argument("args",
                                 com.mojang.brigadier.arguments.StringArgumentType.greedyString())
+                        .requires(source -> !(source.getSender() instanceof Player player && overrides(player, alias)))
                         .suggests((context, builder) -> {
                             String remaining = builder.getRemaining();
                             String[] args = remaining.split(" ", -1);
@@ -152,8 +210,14 @@ final class PaperUtilities implements UtilityCommands.Platform<Player>, Listener
                                     .toArray(String[]::new);
                             runVanillaName(context.getSource(), alias, namespaced(context.getInput()), args);
                             return com.mojang.brigadier.Command.SINGLE_SUCCESS;
-                        }))
-                .build();
+                        }));
+        CommandTree.attach(literal, alias, ARGUMENTS,
+                source -> source.getSender() instanceof Player player && allowed(player, PaperUtilities.permission(alias)),
+                values(alias), (context, args) -> {
+                    runVanillaName(context.getSource(), alias, namespaced(context.getInput()), args);
+                    return com.mojang.brigadier.Command.SINGLE_SUCCESS;
+                });
+        return literal.build();
     }
 
     static boolean namespaced(String input) {
@@ -555,21 +619,8 @@ final class PaperUtilities implements UtilityCommands.Platform<Player>, Listener
         ItemStack held = player.getInventory().getItemInMainHand();
         var meta = held.getItemMeta();
         var plain = net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer.plainText();
-        if (setting.startsWith("itemlore:")) {
-            var lore = meta == null ? null : meta.lore();
-            int line = lore == null ? -1 : UtilityArguments.boundedInt(setting.substring("itemlore:".length()), 1, lore.size());
-            return line < 1 ? null : plain.serialize(lore.get(line - 1));
-        }
-        if (setting.startsWith("enchant:")) {
-            var key = NamespacedKey.fromString(setting.substring("enchant:".length()));
-            var enchantment = key == null ? null : org.bukkit.Registry.ENCHANTMENT.get(key);
-            return enchantment == null ? null : Integer.toString(held.getEnchantmentLevel(enchantment));
-        }
         return switch (setting) {
-            case "walkspeed" -> UtilityArguments.speed(player.getWalkSpeed() * 10);
-            case "flyspeed" -> UtilityArguments.speed(player.getFlySpeed() * 10);
             case "gamemode" -> player.getGameMode().name().toLowerCase(java.util.Locale.ROOT);
-            case "weather" -> player.getWorld().isThundering() ? "thunder" : player.getWorld().hasStorm() ? "rain" : "clear";
             case "itemname" -> meta == null || meta.customName() == null ? null : plain.serialize(meta.customName());
             case "enchanted" -> Boolean.toString(!held.getEnchantments().isEmpty());
             default -> null;

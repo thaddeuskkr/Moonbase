@@ -6,6 +6,8 @@ import dev.tkkr.moonbase.link.MoonbaseLog;
 import dev.tkkr.moonbase.link.BackendLink;
 import dev.tkkr.moonbase.link.BackendActions;
 import dev.tkkr.moonbase.utility.UtilityCommands;
+import dev.tkkr.moonbase.utility.CommandSyntax;
+import dev.tkkr.moonbase.utility.CommandTree;
 import dev.tkkr.moonbase.utility.StandaloneChat;
 import dev.tkkr.moonbase.utility.ChatCommandNames;
 import dev.tkkr.moonbase.utility.UtilityCommands.Position;
@@ -59,6 +61,7 @@ import net.minecraft.world.level.Level;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.time.Clock;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -149,27 +152,59 @@ public final class MinecraftUtilities implements UtilityCommands.Platform<Server
 
     public static void register(CommandDispatcher<CommandSourceStack> dispatcher,
                                 java.util.function.UnaryOperator<java.util.function.Predicate<CommandSourceStack>> wrap,
-                                com.mojang.brigadier.arguments.ArgumentType<String> argsType) {
-        register(dispatcher, wrap, argsType, BackendLink.configured());
+                                com.mojang.brigadier.arguments.ArgumentType<String> greedy) {
+        register(dispatcher, wrap, greedy, BackendLink.configured());
     }
 
+    /**
+     * Registers every backend command. {@code greedy} is the platform's rest-of-line string type and {@code wrap}
+     * adapts each node requirement to the platform.
+     */
     public static void register(CommandDispatcher<CommandSourceStack> dispatcher,
                                 java.util.function.UnaryOperator<java.util.function.Predicate<CommandSourceStack>> wrap,
-                                com.mojang.brigadier.arguments.ArgumentType<String> argsType,
+                                com.mojang.brigadier.arguments.ArgumentType<String> greedy,
                                 boolean linked) {
+        var arguments = arguments(greedy);
         VanillaOverrides.namespace(dispatcher);
         for (String name : UtilityCommands.backendCommands(linked)) {
-            registerCommand(dispatcher, wrap, argsType, name, "moonbase:" + name);
+            registerCommand(dispatcher, wrap, arguments, name, "moonbase:" + name);
             if (dispatcher.getRoot().getChild(name) == null) {
-                registerCommand(dispatcher, wrap, argsType, name, name);
+                registerCommand(dispatcher, wrap, arguments, name, name);
             } else if (VanillaOverrides.NAMES.contains(name)) {
-                VanillaOverrides.replace(dispatcher, name, wrap, argsType, MinecraftUtilities::overrides,
+                VanillaOverrides.replace(dispatcher, name, wrap, arguments, MinecraftUtilities::overrides,
+                        values(name),
                         (player, command, args) -> {
                             runtime.commands.execute(player, command, args);
                             return 1;
                         });
             }
         }
+    }
+
+    /**
+     * Reads every slot but the last with the game profile argument, which the client accepts for any word without
+     * spaces, so {@code *}, {@code @s}, namespaced IDs, and relative coordinates all parse.
+     */
+    private static CommandTree.Arguments<CommandSourceStack> arguments(
+            com.mojang.brigadier.arguments.ArgumentType<String> greedy) {
+        return new CommandTree.Arguments<>() {
+            @Override
+            public com.mojang.brigadier.arguments.ArgumentType<?> word(CommandSyntax.Slot slot) {
+                return net.minecraft.commands.arguments.GameProfileArgument.gameProfile();
+            }
+
+            @Override
+            public com.mojang.brigadier.arguments.ArgumentType<?> greedy() {
+                return greedy;
+            }
+
+            @Override
+            public com.mojang.brigadier.suggestion.SuggestionProvider<CommandSourceStack> suggestions(
+                    java.util.function.BiFunction<CommandSourceStack, com.mojang.brigadier.suggestion.SuggestionsBuilder,
+                            java.util.concurrent.CompletableFuture<com.mojang.brigadier.suggestion.Suggestions>> provider) {
+                return ServerSuggestions.of(provider);
+            }
+        };
     }
 
     /** Reports whether {@code player} gets Moonbase's version of the vanilla command {@code name} on this server. */
@@ -181,16 +216,43 @@ public final class MinecraftUtilities implements UtilityCommands.Platform<Server
 
     private static void registerCommand(CommandDispatcher<CommandSourceStack> dispatcher,
                                         java.util.function.UnaryOperator<java.util.function.Predicate<CommandSourceStack>> wrap,
-                                        com.mojang.brigadier.arguments.ArgumentType<String> argsType,
-                                        String name, String label) {
-        dispatcher.register(Commands.literal(label)
+                                        CommandTree.Arguments<CommandSourceStack> arguments, String name, String label) {
+        var literal = Commands.literal(label)
                 .requires(wrap.apply(source -> source.getEntity() instanceof ServerPlayer player && runtime != null
                         && runtime.link.settings().available(name) && runtime.allowed(player, ChatCommandNames.COMMANDS.contains(name) ? StandaloneChat.permission(name)
                         : "moonbase.command." + UtilityCommands.canonical(name))))
-                .executes(context -> execute(context.getSource(), name, new String[0]))
-                .then(Commands.argument("args", argsType)
-                        .executes(context -> execute(context.getSource(), name,
-                                StringArgumentType.getString(context, "args").strip().split("\\s+")))));
+                .executes(context -> execute(context.getSource(), name, new String[0]));
+        CommandTree.attach(literal, name, arguments, null, values(name),
+                (context, args) -> execute(context.getSource(), name, args));
+        dispatcher.register(literal);
+    }
+
+    /** Suggests values for {@code alias}'s arguments, adding registry entries for item, enchantment, and world slots. */
+    private static CommandTree.Values<CommandSourceStack> values(String alias) {
+        return (source, typed, partial) -> source.getEntity() instanceof ServerPlayer player
+                ? suggestions(player, alias, typed) : List.of();
+    }
+
+    private static List<String> suggestions(ServerPlayer player, String alias, List<String> typed) {
+        MinecraftUtilities game = runtime;
+        if (game == null) {
+            return List.of();
+        }
+        var slot = CommandSyntax.slot(alias, typed);
+        if (slot == null) {
+            return List.of();
+        }
+        var values = new java.util.ArrayList<>(game.commands.suggestions(player, alias, typed));
+        switch (slot.kind()) {
+            case ITEM -> BuiltInRegistries.ITEM.keySet().stream().filter(id -> !id.getPath().equals("air"))
+                    .map(Identifier::toString).sorted().forEach(values::add);
+            case ENCHANTMENT -> game.server.registryAccess().lookupOrThrow(Registries.ENCHANTMENT).keySet().stream()
+                    .map(Identifier::toString).sorted().forEach(values::add);
+            case WORLD -> game.server.getAllLevels().forEach(level -> values.add(level.dimension().identifier().toString()));
+            default -> {
+            }
+        }
+        return values;
     }
 
     private static int execute(CommandSourceStack source, String name, String[] args) {
@@ -621,26 +683,8 @@ public final class MinecraftUtilities implements UtilityCommands.Platform<Server
     @Override
     public String current(ServerPlayer player, String setting) {
         ItemStack held = player.getMainHandItem();
-        if (setting.startsWith("itemlore:")) {
-            var lines = held.getOrDefault(DataComponents.LORE, ItemLore.EMPTY).lines();
-            int line = UtilityArguments.boundedInt(setting.substring("itemlore:".length()), 1, lines.size());
-            return line < 1 ? null : lines.get(line - 1).getString();
-        }
-        if (setting.startsWith("enchant:")) {
-            var id = Identifier.tryParse(setting.substring("enchant:".length()));
-            var enchantment = id == null ? null : server.registryAccess().lookupOrThrow(Registries.ENCHANTMENT).get(id).orElse(null);
-            return enchantment == null ? null : Integer.toString(held.getEnchantments().getLevel(enchantment));
-        }
         return switch (setting) {
-            // Abilities store half the command value; see gameplay().
-            case "walkspeed" -> UtilityArguments.speed(player.getAbilities().getWalkingSpeed() * 20);
-            case "flyspeed" -> UtilityArguments.speed(player.getAbilities().getFlyingSpeed() * 20);
             case "gamemode" -> player.gameMode.getGameModeForPlayer().getName();
-            case "weather" -> {
-                // Level#isRaining follows the rain level, which lags behind a change for several seconds.
-                var weather = player.level().getWeatherData();
-                yield weather.isThundering() && weather.isRaining() ? "thunder" : weather.isRaining() ? "rain" : "clear";
-            }
             case "itemname" -> {
                 Component name = held.get(DataComponents.CUSTOM_NAME);
                 yield name == null ? null : name.getString();

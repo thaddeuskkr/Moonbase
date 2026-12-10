@@ -1,8 +1,7 @@
 package dev.tkkr.moonbase.minecraft;
 
 import com.mojang.brigadier.CommandDispatcher;
-import com.mojang.brigadier.arguments.ArgumentType;
-import com.mojang.brigadier.arguments.StringArgumentType;
+import com.mojang.brigadier.builder.RequiredArgumentBuilder;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.context.StringRange;
@@ -11,6 +10,7 @@ import com.mojang.brigadier.suggestion.Suggestions;
 import com.mojang.brigadier.suggestion.SuggestionsBuilder;
 import com.mojang.brigadier.tree.CommandNode;
 import com.mojang.brigadier.tree.RootCommandNode;
+import dev.tkkr.moonbase.utility.CommandTree;
 import dev.tkkr.moonbase.utility.UtilityCommands;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
@@ -30,7 +30,8 @@ import java.util.stream.Stream;
  * Lets Moonbase take vanilla command names. Each vanilla command Moonbase can replace is copied to
  * {@code /minecraft:<name>} first. The short name then becomes a switch: players on a server whose settings override
  * that command run Moonbase's version, and every other source (console, command blocks, functions, or players when
- * the override is off) runs the vanilla copy unchanged.
+ * the override is off) runs the vanilla copy unchanged. Each side has its own argument branch, so a player sees the
+ * argument names and suggestions of the version they will run.
  */
 final class VanillaOverrides {
     static final List<String> NAMES = Stream.concat(UtilityCommands.VANILLA_OVERRIDES.stream(), Stream.of("teleport"))
@@ -59,29 +60,47 @@ final class VanillaOverrides {
      * false, leaving vanilla in place, when there is no vanilla root or Brigadier cannot be modified.
      */
     static boolean replace(CommandDispatcher<CommandSourceStack> dispatcher, String name,
-                           UnaryOperator<Predicate<CommandSourceStack>> wrap, ArgumentType<String> argsType,
-                           BiPredicate<ServerPlayer, String> moonbaseHandles, Moonbase moonbase) {
+                           UnaryOperator<Predicate<CommandSourceStack>> wrap,
+                           CommandTree.Arguments<CommandSourceStack> arguments,
+                           BiPredicate<ServerPlayer, String> moonbaseHandles, CommandTree.Values<CommandSourceStack> values,
+                           Moonbase moonbase) {
         RootCommandNode<CommandSourceStack> root = dispatcher.getRoot();
         CommandNode<CommandSourceStack> vanilla = root.getChild(name);
         if (vanilla == null || root.getChild("minecraft:" + name) == null || !remove(root, name)) {
             return false;
         }
         Predicate<CommandSourceStack> vanillaAllowed = vanilla.getRequirement();
-        dispatcher.register(Commands.literal(name)
-                .requires(wrap.apply(source -> vanillaAllowed.test(source)
-                        || source.getEntity() instanceof ServerPlayer player && moonbaseHandles.test(player, name)))
+        Predicate<CommandSourceStack> moonbaseRuns = source ->
+                source.getEntity() instanceof ServerPlayer player && moonbaseHandles.test(player, name);
+        var literal = Commands.literal(name)
+                .requires(wrap.apply(source -> vanillaAllowed.test(source) || moonbaseRuns.test(source)))
                 .executes(context -> route(dispatcher, context, name, "", moonbaseHandles, moonbase))
-                .then(Commands.argument("args", argsType)
+                .then(RequiredArgumentBuilder.<CommandSourceStack, Object>argument("args", greedy(arguments))
+                        .requires(wrap.apply(moonbaseRuns.negate()))
                         .suggests(ServerSuggestions.of((source, builder) ->
                                 vanillaSuggestions(dispatcher, source, name, builder)))
                         .executes(context -> route(dispatcher, context, name,
-                                StringArgumentType.getString(context, "args").strip(), moonbaseHandles, moonbase))));
+                                String.join(" ", CommandTree.arguments(context)), moonbaseHandles, moonbase)));
+        CommandTree.attach(literal, name, arguments, wrap.apply(moonbaseRuns), values,
+                (context, args) -> route(dispatcher, context.getSource(), name, String.join(" ", args),
+                        moonbaseHandles, moonbase));
+        dispatcher.register(literal);
         return true;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static com.mojang.brigadier.arguments.ArgumentType<Object> greedy(
+            CommandTree.Arguments<CommandSourceStack> arguments) {
+        return (com.mojang.brigadier.arguments.ArgumentType<Object>) arguments.greedy();
     }
 
     private static int route(CommandDispatcher<CommandSourceStack> dispatcher, CommandContext<CommandSourceStack> context,
                              String name, String args, BiPredicate<ServerPlayer, String> moonbaseHandles, Moonbase moonbase) {
-        CommandSourceStack source = context.getSource();
+        return route(dispatcher, context.getSource(), name, args, moonbaseHandles, moonbase);
+    }
+
+    private static int route(CommandDispatcher<CommandSourceStack> dispatcher, CommandSourceStack source,
+                             String name, String args, BiPredicate<ServerPlayer, String> moonbaseHandles, Moonbase moonbase) {
         if (source.getEntity() instanceof ServerPlayer player && moonbaseHandles.test(player, name)) {
             return moonbase.run(player, name, args.isEmpty() ? new String[0] : args.split("\\s+"));
         }

@@ -64,12 +64,6 @@ public final class UtilityArguments {
         };
     }
 
-    /** Formats a speed on the 0–10 command scale with at most one decimal place. */
-    public static String speed(double scaled) {
-        double rounded = Math.round(scaled * 10) / 10.0;
-        return rounded == Math.rint(rounded) ? Long.toString((long) rounded) : Double.toString(rounded);
-    }
-
     public static int boundedInt(String input, int min, int max) {
         try {
             int value = Integer.parseInt(input);

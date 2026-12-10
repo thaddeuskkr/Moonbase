@@ -112,11 +112,8 @@ public final class UtilityCommands<P> {
         /** Reports whether a toggled ability, {@code fly} or {@code invuln}, is currently active. */
         boolean ability(P player, String ability);
         /**
-         * Returns the current display value of a setting a command is about to change, or null when it has none:
-         * {@code walkspeed} and {@code flyspeed} on the 0–10 command scale, {@code gamemode}, {@code weather}
-         * ({@code clear}, {@code rain}, or {@code thunder}), the held item's custom {@code itemname},
-         * {@code itemlore:<line>}, {@code enchant:<id>} as the held item's level, and {@code enchanted} as
-         * {@code true} when the held item has any enchantment.
+         * Returns the current value of a player setting, or null when it has none: {@code gamemode}, the held item's
+         * custom {@code itemname}, and {@code enchanted} as {@code true} when the held item has any enchantment.
          */
         String current(P player, String setting);
         boolean command(P player, String command);
@@ -983,7 +980,7 @@ public final class UtilityCommands<P> {
 
     /**
      * Saves the player's position under {@code key}. When it replaces an existing destination, the
-     * {@code -moved} variant of the feedback key reports the previous location as {@code <old>}.
+     * {@code -moved} variant of the feedback key reports the new location.
      */
     private void save(P player, String key, Feedback saved) throws IOException {
         Position previous = locations.get(key);
@@ -999,9 +996,8 @@ public final class UtilityCommands<P> {
             case "warp" -> "Warp <warp>";
             default -> "Spawn location";
         };
-        Map<String, String> old = place(previous);
-        respond(player, kind + "-moved", "<green>" + subject + " moved from <old> to <coords> in <world>.</green>",
-                with(saved.values(), with(place(current), Map.of("old", old.get("coords") + " in " + old.get("world")))));
+        respond(player, kind + "-moved", "<green>" + subject + " moved to <coords> in <world>.</green>",
+                with(saved.values(), place(current)));
     }
 
     /** Teleports the player and reports the destination, or the {@code missing} feedback when there is none. */
@@ -1054,14 +1050,12 @@ public final class UtilityCommands<P> {
                     return;
                 }
                 if (speed >= 0 && speed <= 10) {
-                    String previous = platform.current(player, kind);
-                    Map<String, String> values = Map.of("player", platform.name(player),
-                            "old", previous == null ? "unknown" : previous, "new", Integer.toString(speed));
+                    Map<String, String> values = Map.of("player", platform.name(player), "new", Integer.toString(speed));
                     boolean changed = platform.gameplay(player, kind, speed / 10.0F);
                     String fallback = kind.equals("flyspeed")
-                            ? changed ? "<green>Set flying speed from <old> to <new> for <player>.</green>"
+                            ? changed ? "<green>Set flying speed to <new> for <player>.</green>"
                             : "<red>Flying speed could not be changed for <player>.</red>"
-                            : changed ? "<green>Set walking speed from <old> to <new> for <player>.</green>"
+                            : changed ? "<green>Set walking speed to <new> for <player>.</green>"
                             : "<red>Walking speed could not be changed for <player>.</red>";
                     String key = kind + (changed ? "-complete" : "-failed");
                     if (!changed) {
@@ -1375,13 +1369,11 @@ public final class UtilityCommands<P> {
                 failure = "<red>Your time since last rest could not be reset.</red>";
             }
             case "gamemode" -> {
-                values.put("old", current(player, "gamemode"));
                 values.put("new", UtilityArguments.mode(args));
-                success = "<green>Set game mode from <old> to <new> for <player>.</green>";
+                success = "<green>Set game mode to <new> for <player>.</green>";
                 failure = "<red>You need to specify a valid player/mode.</red>";
             }
             case "time", "day", "night" -> {
-                values.put("old", Long.toString(Math.floorMod(platform.time(player), 24000)));
                 values.put("new", Long.toString(Math.floorMod(UtilityArguments.time(command, args), 24000)));
                 success = switch (command) {
                     case "day" -> "<green>The time was set to day (<new> ticks) in <world>.</green>";
@@ -1395,10 +1387,9 @@ public final class UtilityCommands<P> {
             }
             case "weather" -> {
                 var weather = UtilityArguments.Weather.parse(args);
-                values.put("old", current(player, "weather"));
                 values.put("new", weather == null ? "" : weather.thunder() ? "thunder" : weather.rain() ? "rain" : "clear");
                 values.put("duration", weather == null ? "" : Integer.toString(weather.ticks() / 20));
-                success = "<green>You set the weather from <old> to <new> in <world> for <duration> seconds.</green>";
+                success = "<green>You set the weather to <new> in <world> for <duration> seconds.</green>";
                 failure = "<red>Use /weather with clear, rain, or thunder, optionally followed by a duration "
                         + "from 1 to 1000000 seconds.</red>";
             }
@@ -1410,7 +1401,7 @@ public final class UtilityCommands<P> {
                     key = "itemname-cleared";
                     success = "<green>You have cleared this item's name (was \"<old>\").</green>";
                 } else {
-                    success = "<green>You have renamed your held item from \"<old>\" to \"<new>\".</green>";
+                    success = "<green>You have renamed your held item to \"<new>\".</green>";
                 }
                 failure = "<red>You need to hold an item to rename it.</red>";
             }
@@ -1427,10 +1418,8 @@ public final class UtilityCommands<P> {
                     case "set" -> {
                         key = "itemlore-set";
                         values.put("line", args.length < 2 ? "" : args[1]);
-                        String previous = args.length < 2 ? null : platform.current(player, "itemlore:" + args[1]);
-                        values.put("old", previous == null ? "" : previous);
                         values.put("new", args.length < 3 ? "" : String.join(" ", Arrays.copyOfRange(args, 2, args.length)));
-                        success = "<green>You have set line <line> of your held item's lore from \"<old>\" to \"<new>\".</green>";
+                        success = "<green>You have set line <line> of your held item's lore to \"<new>\".</green>";
                     }
                     default -> {
                         key = "itemlore-cleared";
@@ -1440,15 +1429,13 @@ public final class UtilityCommands<P> {
             }
             case "enchant" -> {
                 String enchantment = args.length == 0 ? "" : args[0];
-                String previous = args.length == 0 ? null : platform.current(player, "enchant:" + enchantment);
                 values.put("enchantment", enchantment);
-                values.put("old", previous == null ? "0" : previous);
                 values.put("new", args.length < 2 ? "1" : args[1]);
                 if ("0".equals(values.get("new"))) {
                     key = "enchant-removed";
                     success = "<green>The enchantment <enchantment> has been removed from your item in hand.</green>";
                 } else {
-                    success = "<green>The enchantment <enchantment> on your item in hand has been changed from level <old> to <new>.</green>";
+                    success = "<green>The enchantment <enchantment> on your item in hand has been set to level <new>.</green>";
                 }
                 failure = "<red>That enchantment cannot be applied. Hold a compatible item and use a valid enchantment "
                         + "ID and level.</red>";
@@ -1471,11 +1458,6 @@ public final class UtilityCommands<P> {
                 respond(sender, key, success, values);
             }
         }
-    }
-
-    private String current(P player, String setting) {
-        String value = platform.current(player, setting);
-        return value == null ? "unknown" : value;
     }
 
     private void experience(P player, String[] args) {
@@ -1511,15 +1493,15 @@ public final class UtilityCommands<P> {
                 respond(player, "exp-failed", "<red>Experience levels must be a whole number from 0 to 10000.</red>");
                 return;
             }
-            Map<String, String> values = Map.of("player", platform.name(subject), "amount", amount, "old", level,
+            Map<String, String> values = Map.of("player", platform.name(subject), "amount", amount,
                     "new", Integer.toString(platform.experienceLevel(subject)));
             switch (action) {
                 case "give" -> respond(player, "exp-given",
-                        "<green><player> now has level <new> (was <old>) after receiving <amount> levels.</green>", values);
+                        "<green><player> now has level <new> after receiving <amount> levels.</green>", values);
                 case "set" -> respond(player, "exp-set",
-                        "<green><player> now has level <new> (was <old>).</green>", values);
+                        "<green><player> now has level <new>.</green>", values);
                 default -> respond(player, "exp-reset",
-                        "<green><player> now has level 0 (was <old>).</green>", values);
+                        "<green><player> now has level 0.</green>", values);
             }
         }
     }
@@ -1721,6 +1703,41 @@ public final class UtilityCommands<P> {
         expanded[0] = value;
         System.arraycopy(args, 0, expanded, 1, args.length);
         return expanded;
+    }
+
+    /**
+     * Suggests values for the argument after {@code typed} in {@code alias}: players the sender can see, homes,
+     * permitted warps, and fixed choices. Registry slots ({@link CommandSyntax.Kind#ITEM ITEM},
+     * {@link CommandSyntax.Kind#ENCHANTMENT ENCHANTMENT}, and {@link CommandSyntax.Kind#WORLD WORLD}) return only
+     * their fixed choices; the platform adds the registry entries. Players are offered for a
+     * {@link CommandSyntax.Kind#TARGET TARGET} slot only with the command's {@code .others} permission, and {@code *}
+     * only for commands that accept it, with their {@code .all} permission.
+     */
+    public List<String> suggestions(P player, String alias, List<String> typed) {
+        CommandSyntax.Slot slot = CommandSyntax.slot(alias, typed);
+        if (slot == null) {
+            return List.of();
+        }
+        String command = CommandSyntax.command(alias);
+        java.util.ArrayList<String> values = new java.util.ArrayList<>(slot.choices());
+        switch (slot.kind()) {
+            case PLAYER, TARGET -> {
+                if (slot.kind() == CommandSyntax.Kind.PLAYER
+                        || platform.allowed(player, "moonbase.command." + command + ".others")) {
+                    platform.players().stream().filter(other -> platform.canSee(player, other))
+                            .map(platform::name).sorted(String.CASE_INSENSITIVE_ORDER).forEach(values::add);
+                    if ((TARGETED.contains(command) || command.equals("exp") || command.equals("give"))
+                            && platform.allowed(player, "moonbase.command." + command + ".all")) {
+                        values.add("*");
+                    }
+                }
+            }
+            case HOME -> values.addAll(locations.list("home/" + platform.id(player) + "/"));
+            case WARP -> locations.list("warp/").stream().filter(warp -> warpAllowed(player, warp)).forEach(values::add);
+            default -> {
+            }
+        }
+        return values;
     }
 
     public boolean allowed(P player, String command) {

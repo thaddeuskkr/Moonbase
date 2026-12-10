@@ -16,6 +16,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class CommandRegistrationTest {
     @BeforeAll
@@ -40,6 +41,19 @@ class CommandRegistrationTest {
             assertNotNull(dispatcher.getRoot().getChild("moonbase:" + name), name);
             assertNotNull(dispatcher.getRoot().getChild(name), name);
         }
+    }
+
+    @Test
+    void commandsNameTheirArgumentsAndKeepTheVanillaBranch() {
+        var dispatcher = new CommandDispatcher<CommandSourceStack>();
+        dispatcher.register(Commands.literal("weather").executes(context -> 1));
+        MinecraftUtilities.register(dispatcher, FabricCommandChecks::wrap, FabricCommandChecks.arguments(), false);
+
+        assertNotNull(dispatcher.getRoot().getChild("god").getChild("player"));
+        assertNotNull(dispatcher.getRoot().getChild("moonbase:gamemode").getChild("mode").getChild("player"));
+        assertNotNull(dispatcher.getRoot().getChild("weather").getChild("type").getChild("seconds"));
+        assertNotNull(dispatcher.getRoot().getChild("weather").getChild("args"));
+        assertTrue(dispatcher.getRoot().getChild("hat").getChildren().isEmpty());
     }
 
     @Test

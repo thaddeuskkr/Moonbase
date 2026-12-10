@@ -19,6 +19,7 @@ import dev.tkkr.moonbase.link.BackendActions.Type;
 import dev.tkkr.moonbase.link.MoonbaseLog;
 import dev.tkkr.moonbase.link.BackendActions;
 import dev.tkkr.moonbase.link.LinkAuthentication;
+import dev.tkkr.moonbase.utility.CommandSyntax;
 import dev.tkkr.moonbase.utility.DirectTeleports;
 import dev.tkkr.moonbase.utility.PlayerActivity;
 import dev.tkkr.moonbase.utility.TeleportRequests.Request;
@@ -26,6 +27,7 @@ import dev.tkkr.moonbase.utility.TeleportRequests;
 import dev.tkkr.moonbase.utility.UtilityCommands.Position;
 import dev.tkkr.moonbase.utility.UtilityCommands;
 import dev.tkkr.moonbase.utility.UtilityDefaults;
+import dev.tkkr.moonbase.velocity.command.SyntaxCommands;
 import dev.tkkr.moonbase.velocity.config.AppConfig;
 import dev.tkkr.moonbase.velocity.integration.VelocityAccessController;
 import dev.tkkr.moonbase.velocity.service.ResponseService;
@@ -102,8 +104,7 @@ public final class NetworkUtilities implements AutoCloseable {
         proxy.getChannelRegistrar().register(channel);
         proxy.getAllPlayers().forEach(player -> preferences.load(player.getUniqueId()));
         for (String name : COMMANDS) {
-            var command = proxy.getCommandManager().metaBuilder(name).aliases("moonbase:" + name).plugin(plugin).build();
-            proxy.getCommandManager().register(command, new SimpleCommand() {
+            SimpleCommand command = new SimpleCommand() {
                 @Override
                 public void execute(Invocation invocation) {
                     if (invocation.source() instanceof Player player) {
@@ -119,19 +120,33 @@ public final class NetworkUtilities implements AutoCloseable {
 
                 @Override
                 public List<String> suggest(Invocation invocation) {
-                    String canonical = UtilityCommands.canonical(name);
-                    if (!(invocation.source() instanceof Player player) || invocation.arguments().length > 1
-                            || !(DirectTeleports.COMMANDS.contains(canonical)
-                            || Set.of("tpa", "tpahere", "sudo").contains(canonical))) {
-                        return List.of();
-                    }
-                    String prefix = invocation.arguments().length == 0 ? "" : invocation.arguments()[0].toLowerCase(Locale.ROOT);
-                    return proxy.getAllPlayers().stream().filter(other -> other != player && canSee(player, other))
-                            .map(Player::getUsername).filter(username -> username.toLowerCase(Locale.ROOT).startsWith(prefix))
-                            .sorted().toList();
+                    return invocation.source() instanceof Player player
+                            ? suggestions(player, name, invocation.arguments()) : List.of();
                 }
-            });
+            };
+            SyntaxCommands.register(proxy.getCommandManager(), plugin, name, name, command);
+            SyntaxCommands.register(proxy.getCommandManager(), plugin, "moonbase:" + name, name, command);
         }
+    }
+
+    /**
+     * Suggests the last of {@code args} for {@code name}: players {@code player} can see and the slot's fixed
+     * choices. Players for a slot that targets someone else need {@code moonbase.command.<command>.others}.
+     */
+    private List<String> suggestions(Player player, String name, String[] args) {
+        List<String> typed = args.length == 0 ? List.of() : Arrays.asList(args).subList(0, args.length - 1);
+        String prefix = args.length == 0 ? "" : args[args.length - 1].toLowerCase(Locale.ROOT);
+        CommandSyntax.Slot slot = CommandSyntax.slot(name, typed);
+        if (slot == null) {
+            return List.of();
+        }
+        ArrayList<String> values = new ArrayList<>(slot.choices());
+        if (slot.kind() == CommandSyntax.Kind.PLAYER || slot.kind() == CommandSyntax.Kind.TARGET
+                && access.hasPermission(player, "moonbase.command." + UtilityCommands.canonical(name) + ".others")) {
+            proxy.getAllPlayers().stream().filter(other -> other != player && canSee(player, other))
+                    .map(Player::getUsername).sorted(String.CASE_INSENSITIVE_ORDER).forEach(values::add);
+        }
+        return values.stream().filter(value -> value.toLowerCase(Locale.ROOT).startsWith(prefix)).toList();
     }
 
     public void reconfigure(AppConfig.Utilities settings) {

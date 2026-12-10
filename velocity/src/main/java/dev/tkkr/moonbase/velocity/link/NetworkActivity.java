@@ -11,7 +11,9 @@ import com.velocitypowered.api.scheduler.ScheduledTask;
 import dev.tkkr.moonbase.utility.ActivityCommands;
 import dev.tkkr.moonbase.utility.UtilityDefaults;
 import dev.tkkr.moonbase.velocity.config.AppConfig;
+import dev.tkkr.moonbase.utility.CommandSyntax;
 import dev.tkkr.moonbase.utility.UtilityCommands;
+import dev.tkkr.moonbase.velocity.command.SyntaxCommands;
 import dev.tkkr.moonbase.velocity.integration.VelocityAccessController;
 import dev.tkkr.moonbase.velocity.service.ResponseService;
 import dev.tkkr.moonbase.velocity.storage.ActivityStore;
@@ -19,6 +21,7 @@ import net.kyori.adventure.text.minimessage.tag.resolver.TagResolver;
 import org.slf4j.Logger;
 
 import java.time.Duration;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.BiPredicate;
@@ -48,23 +51,30 @@ public final class NetworkActivity implements AutoCloseable {
         this.logger = logger;
         this.enabled = enabled;
         for (String command : COMMANDS) {
-            proxy.getCommandManager().register(proxy.getCommandManager().metaBuilder(command).aliases("moonbase:" + command).plugin(plugin).build(),
-                    new SimpleCommand() {
-                        @Override
-                        public void execute(Invocation invocation) {
-                            if (invocation.source() instanceof Player player
-                                    && permitted(player, command, NetworkUtilities.namespaced(invocation.alias()))) {
-                                NetworkActivity.this.execute(player, UtilityCommands.canonical(command),
-                                        invocation.arguments());
-                            }
-                        }
+            SimpleCommand handler = new SimpleCommand() {
+                @Override
+                public void execute(Invocation invocation) {
+                    if (invocation.source() instanceof Player player
+                            && permitted(player, command, NetworkUtilities.namespaced(invocation.alias()))) {
+                        NetworkActivity.this.execute(player, UtilityCommands.canonical(command),
+                                invocation.arguments());
+                    }
+                }
 
-                        @Override
-                        public boolean hasPermission(Invocation invocation) {
-                            return invocation.source() instanceof Player player
-                                    && permitted(player, command, NetworkUtilities.namespaced(invocation.alias()));
-                        }
-                    });
+                @Override
+                public boolean hasPermission(Invocation invocation) {
+                    return invocation.source() instanceof Player player
+                            && permitted(player, command, NetworkUtilities.namespaced(invocation.alias()));
+                }
+
+                @Override
+                public List<String> suggest(Invocation invocation) {
+                    return invocation.source() instanceof Player player
+                            ? suggestions(player, command, invocation.arguments()) : List.of();
+                }
+            };
+            SyntaxCommands.register(proxy.getCommandManager(), plugin, command, command, handler);
+            SyntaxCommands.register(proxy.getCommandManager(), plugin, "moonbase:" + command, command, handler);
         }
         proxy.getAllPlayers().forEach(this::connected);
         checkpoint = proxy.getScheduler().buildTask(plugin, this::flush).delay(Duration.ofSeconds(30))
@@ -80,6 +90,25 @@ public final class NetworkActivity implements AutoCloseable {
         return enabled && !utilities.settings().disabled(command)
                 && (namespaced || NetworkUtilities.overridden(utilities, player, command))
                 && access.hasPermission(player, permission, UtilityDefaults.isPublic(permission));
+    }
+
+    /** Suggests players {@code player} can see for a player slot, and server names for {@code /playtime}'s second slot. */
+    private List<String> suggestions(Player player, String command, String[] args) {
+        List<String> typed = args.length == 0 ? List.of() : java.util.Arrays.asList(args).subList(0, args.length - 1);
+        String prefix = args.length == 0 ? "" : args[args.length - 1].toLowerCase(java.util.Locale.ROOT);
+        CommandSyntax.Slot slot = CommandSyntax.slot(command, typed);
+        java.util.stream.Stream<String> values;
+        if (slot == null) {
+            return List.of();
+        } else if (slot.kind() == CommandSyntax.Kind.PLAYER || slot.kind() == CommandSyntax.Kind.TARGET) {
+            values = proxy.getAllPlayers().stream().filter(other -> canSee.test(player, other)).map(Player::getUsername)
+                    .sorted(String.CASE_INSENSITIVE_ORDER);
+        } else if (slot.name().equals("server")) {
+            values = proxy.getAllServers().stream().map(server -> server.getServerInfo().getName()).sorted();
+        } else {
+            values = slot.choices().stream();
+        }
+        return values.filter(value -> value.toLowerCase(java.util.Locale.ROOT).startsWith(prefix)).toList();
     }
 
     /** Hands {@code /list} to the player's server when Moonbase does not run it there. */

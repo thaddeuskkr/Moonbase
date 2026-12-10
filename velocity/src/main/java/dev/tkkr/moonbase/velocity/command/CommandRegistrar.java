@@ -1,5 +1,7 @@
 package dev.tkkr.moonbase.velocity.command;
 
+import com.velocitypowered.api.command.BrigadierCommand;
+import com.velocitypowered.api.command.Command;
 import com.velocitypowered.api.command.CommandManager;
 import com.velocitypowered.api.command.CommandMeta;
 import com.velocitypowered.api.command.SimpleCommand;
@@ -27,15 +29,17 @@ import java.util.concurrent.CompletionStage;
 import java.util.function.Supplier;
 
 public final class CommandRegistrar {
+    /** A command, its aliases, and the {@link dev.tkkr.moonbase.utility.CommandSyntax} alias naming its arguments. */
     private record CommandSpec(
             String name,
             String permission,
             SimpleCommand command,
-            List<String> aliases
+            List<String> aliases,
+            String syntax
     ) {
     }
 
-    private record RegisteredCommand(CommandMeta meta, SimpleCommand command) {
+    private record RegisteredCommand(CommandMeta meta, Command command) {
     }
 
     private final Object plugin;
@@ -71,13 +75,14 @@ public final class CommandRegistrar {
         ArrayList<RegisteredCommand> replacement = new ArrayList<>();
         try {
             for (CommandSpec spec : specs) {
-                CommandMeta meta = commands.metaBuilder(spec.name())
-                        .aliases(namespacedAliases(spec))
-                        .plugin(plugin)
-                        .build();
                 SimpleCommand command = permission(spec.permission(), spec.command(), responses);
-                commands.register(meta, command);
-                replacement.add(new RegisteredCommand(meta, command));
+                // Each label is its own Brigadier command so the command still learns which alias was used.
+                for (String label : labels(spec)) {
+                    BrigadierCommand brigadier = SyntaxCommands.brigadier(label, spec.syntax(), command);
+                    CommandMeta meta = commands.metaBuilder(brigadier).plugin(plugin).build();
+                    commands.register(meta, brigadier);
+                    replacement.add(new RegisteredCommand(meta, brigadier));
+                }
             }
             registered = List.copyOf(replacement);
         } catch (RuntimeException error) {
@@ -198,7 +203,7 @@ public final class CommandRegistrar {
                 throw new IllegalArgumentException("Configured channel " + channel.id()
                         + " conflicts with an Moonbase utility command");
             }
-            add(specs, rootChildren, channel.id(), channel.id(), Permissions.command("channel"),
+            add(specs, rootChildren, "global", channel.id(), channel.id(), Permissions.command("channel"),
                     new QuickChannelCommand(channel, channelCommand, chat, responses),
                     "/moonbase " + channel.id() + " [message]",
                     "Switch to the " + channel.displayName()
@@ -215,15 +220,17 @@ public final class CommandRegistrar {
                         "Reload Moonbase's runtime configuration.",
                         List.of())));
         specs.add(new CommandSpec("moonbase", "", new MoonbaseCommand(
-                List.copyOf(rootChildren.values()), version, responses), List.of()));
+                List.copyOf(rootChildren.values()), version, responses), List.of(), "moonbase"));
         return List.copyOf(specs);
     }
 
-    private static String[] namespacedAliases(CommandSpec spec) {
-        var aliases = new ArrayList<>(spec.aliases());
+    private static List<String> labels(CommandSpec spec) {
+        var aliases = new ArrayList<String>();
+        aliases.add(spec.name());
+        aliases.addAll(spec.aliases());
         aliases.add("moonbase:" + spec.name());
         spec.aliases().forEach(alias -> aliases.add("moonbase:" + alias));
-        return aliases.toArray(String[]::new);
+        return aliases;
     }
 
     private static void add(
@@ -237,7 +244,23 @@ public final class CommandRegistrar {
             String description,
             String... aliases
     ) {
-        specs.add(new CommandSpec(standaloneName, permission, command, List.of(aliases)));
+        add(specs, rootChildren, standaloneName, standaloneName, rootName, permission, command, usage, description,
+                aliases);
+    }
+
+    private static void add(
+            List<CommandSpec> specs,
+            Map<String, MoonbaseCommand.Child> rootChildren,
+            String syntax,
+            String standaloneName,
+            String rootName,
+            String permission,
+            SimpleCommand command,
+            String usage,
+            String description,
+            String... aliases
+    ) {
+        specs.add(new CommandSpec(standaloneName, permission, command, List.of(aliases), syntax));
         ArrayList<String> helpAliases = new ArrayList<>();
         helpAliases.add(standaloneName);
         helpAliases.addAll(List.of(aliases));

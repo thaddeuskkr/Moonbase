@@ -126,7 +126,7 @@ class UtilityCommandsFeedbackTest {
         commands.execute(alice, "sethome", new String[]{"two"});
         assertEquals("You can only set 1 home(s). Remove one with /delhome or replace an existing one.", output.getLast());
         commands.execute(alice, "sethome", new String[]{"one"});
-        assertEquals("Home one moved from 1.0, 64.0, 2.0 in world to 1.0, 64.0, 2.0 in world.", output.getLast());
+        assertEquals("Home one moved to 1.0, 64.0, 2.0 in world.", output.getLast());
         denied.remove("moonbase.homes.vip");
         commands.execute(alice, "sethome", new String[]{"two"});
         commands.execute(alice, "sethome", new String[]{"three"});
@@ -195,14 +195,14 @@ class UtilityCommandsFeedbackTest {
     }
 
     @Test
-    void changedSettingsReportTheOldAndNewValues() throws Exception {
+    void changedSettingsReportTheNewValue() throws Exception {
         var commands = commands();
 
         commands.execute(alice, "speed", new String[]{"5"});
         commands.execute(alice, "gamemode", new String[]{"c"});
 
-        assertEquals(List.of("Set walking speed from 2 to 5 for Alice.",
-                "Set game mode from survival to creative for Alice."), output);
+        assertEquals(List.of("Set walking speed to 5 for Alice.",
+                "Set game mode to creative for Alice."), output);
     }
 
     @Test
@@ -215,7 +215,7 @@ class UtilityCommandsFeedbackTest {
         commands.execute(alice, "tppos", new String[]{"10", "64", "-3"});
 
         assertEquals(List.of("Home base set to your current location at 1.0, 64.0, 2.0 in world.",
-                "Home base moved from 1.0, 64.0, 2.0 in world to 5.0, 70.0, 6.0 in world.",
+                "Home base moved to 5.0, 70.0, 6.0 in world.",
                 "Teleported you to 10.0, 64.0, -3.0 in world."), output);
     }
 
@@ -251,11 +251,45 @@ class UtilityCommandsFeedbackTest {
         commands.execute(alice, "gmt", new String[0]);
         commands.execute(alice, "fix", new String[0]);
 
-        assertEquals(List.of("Set game mode from survival to creative for Alice.",
-                "Set game mode from survival to creative for Alice.",
+        assertEquals(List.of("Set game mode to creative for Alice.",
+                "Set game mode to creative for Alice.",
                 "You have successfully repaired your: minecraft:stick."), output);
         assertEquals("clearinventory", UtilityCommands.canonical("clear"));
         assertEquals("list", UtilityCommands.canonical("who"));
+    }
+
+    @Test
+    void suggestionsFollowTheArgumentBeingTyped() throws Exception {
+        var commands = commands();
+        commands.execute(alice, "sethome", new String[]{"base"});
+
+        assertEquals(List.of("Alice", "Bob", "*"), commands.suggestions(alice, "god", List.of()));
+        assertEquals(List.of("survival", "creative", "adventure", "spectator"),
+                commands.suggestions(alice, "gamemode", List.of()));
+        assertEquals(List.of("Alice", "Bob", "*"), commands.suggestions(alice, "gmc", List.of()));
+        assertEquals(List.of("clear", "rain", "thunder"), commands.suggestions(alice, "weather", List.of()));
+        assertEquals(List.of(), commands.suggestions(alice, "weather", List.of("rain")));
+        assertEquals(List.of("base"), commands.suggestions(alice, "home", List.of()));
+        assertEquals(List.of("Alice", "Bob", "*"), commands.suggestions(alice, "exp", List.of("give")));
+        assertEquals(List.of(), commands.suggestions(alice, "exp", List.of("show", "Bob")));
+        assertEquals(List.of("Alice", "Bob"), commands.suggestions(alice, "msg", List.of()));
+        assertEquals(List.of(), commands.suggestions(alice, "msg", List.of("Bob", "hello")));
+
+        denied.add("moonbase.command.heal.others");
+        assertEquals(List.of(), commands.suggestions(alice, "heal", List.of()));
+    }
+
+    @Test
+    void syntaxNamesEachArgument() {
+        assertEquals(List.of("player"), CommandSyntax.slots("god").stream().map(CommandSyntax.Slot::name).toList());
+        assertEquals(List.of("type", "seconds"),
+                CommandSyntax.slots("weather").stream().map(CommandSyntax.Slot::name).toList());
+        assertEquals(List.of("seconds"), CommandSyntax.slots("sun").stream().map(CommandSyntax.Slot::name).toList());
+        assertEquals(List.of(), CommandSyntax.slots("hat"));
+        assertEquals(CommandSyntax.Kind.ITEM, CommandSyntax.slot("give", List.of("Bob")).kind());
+        assertEquals(CommandSyntax.Kind.WORLD, CommandSyntax.slot("tppos", List.of("1", "2", "3")).kind());
+        assertEquals(CommandSyntax.Kind.PLAYER, CommandSyntax.slot("tp", List.of("Bob")).kind());
+        assertEquals("y", CommandSyntax.slot("tp", List.of("10")).name());
     }
 
     @Test
@@ -268,7 +302,7 @@ class UtilityCommandsFeedbackTest {
         commands.execute(alice, "feed", new String[]{"*"});
 
         assertEquals(List.of("You have been healed.", "Healed Bob.",
-                "Set game mode from survival to creative for Alice."), output.subList(0, 3));
+                "Set game mode to creative for Alice."), output.subList(0, 3));
         assertEquals(List.of("Alice: Your appetite was sated.", "Bob: Your appetite was sated.",
                 "Alice: You satiated the appetite of Bob."), addressed);
     }
@@ -298,7 +332,6 @@ class UtilityCommandsFeedbackTest {
                     case "bed" -> null;
                     case "itemId" -> ((String) args[1]).isEmpty() ? "minecraft:stick" : "minecraft:" + args[1];
                     case "current" -> switch ((String) args[1]) {
-                        case "walkspeed" -> "2";
                         case "gamemode" -> "survival";
                         case "enchanted" -> "true";
                         default -> null;
