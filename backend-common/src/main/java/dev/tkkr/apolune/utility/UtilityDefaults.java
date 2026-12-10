@@ -36,6 +36,7 @@ public final class UtilityDefaults {
         defaults.put("prefix", "<dark_purple>Apolune</dark_purple> <gray>»</gray> ");
         defaults.put("utilities-enabled", "true");
         defaults.put("teleport-request-timeout-seconds", "60");
+        defaults.put("vanilla-overrides", String.join(",", UtilityCommands.VANILLA_OVERRIDES));
         StringBuilder updated = new StringBuilder(current);
         defaults.forEach((key, value) -> {
             if (!parsed.containsKey(key)) {

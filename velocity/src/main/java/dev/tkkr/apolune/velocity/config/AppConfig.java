@@ -8,8 +8,14 @@ import dev.tkkr.apolune.core.service.ChatPolicy;
 import dev.tkkr.apolune.velocity.Permissions;
 
 import java.time.Duration;
+import dev.tkkr.apolune.utility.UtilityCommands;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 public final class AppConfig {
     public String instanceId = "velocity-1";
@@ -39,6 +45,24 @@ public final class AppConfig {
     public static final class Utilities {
         public boolean enabled = true;
         public int teleportRequestTimeoutSeconds = 60;
+        public List<String> vanillaOverrides = new ArrayList<>(UtilityCommands.VANILLA_OVERRIDES);
+        public Map<String, List<String>> serverVanillaOverrides = new LinkedHashMap<>();
+
+        /** The vanilla commands Apolune replaces on {@code server}, from its entry or the network default. */
+        public Set<String> vanillaOverrides(String server) {
+            List<String> names = serverVanillaOverrides.getOrDefault(server, vanillaOverrides);
+            return names.stream().map(name -> name.toLowerCase(Locale.ROOT)).collect(Collectors.toUnmodifiableSet());
+        }
+
+        void validateOverrides() {
+            java.util.stream.Stream.concat(vanillaOverrides.stream(),
+                            serverVanillaOverrides.values().stream().flatMap(List::stream))
+                    .filter(name -> !UtilityCommands.VANILLA_OVERRIDES.contains(name.toLowerCase(Locale.ROOT)))
+                    .findFirst().ifPresent(name -> {
+                        throw new IllegalArgumentException("utilities.vanilla-overrides cannot include " + name
+                                + "; use " + String.join(", ", UtilityCommands.VANILLA_OVERRIDES));
+                    });
+        }
     }
 
     public void validate() {
@@ -49,6 +73,11 @@ public final class AppConfig {
         if (utilities.teleportRequestTimeoutSeconds < 5 || utilities.teleportRequestTimeoutSeconds > 600) {
             throw new IllegalArgumentException("utilities.teleport-request-timeout-seconds must be between 5 and 600");
         }
+        if (utilities.vanillaOverrides == null || utilities.serverVanillaOverrides == null
+                || utilities.serverVanillaOverrides.values().stream().anyMatch(java.util.Objects::isNull)) {
+            throw new IllegalArgumentException("utilities.vanilla-overrides and its server entries must be lists");
+        }
+        utilities.validateOverrides();
         if (instanceId == null || instanceId.isBlank()) {
             throw new IllegalArgumentException("instance-id cannot be blank");
         }

@@ -20,12 +20,30 @@ public final class ActivityCommands {
 
     public static void execute(PlayerActivity activity, UUID self, String command, String[] args,
                                Predicate<UUID> visible, boolean readOthers, Messages messages) {
+        if (!validate(command, args, messages)) {
+            return;
+        }
+        respond(args.length == 0 ? activity.find(self) : activity.find(args[0]), self, command, args, visible,
+                readOthers, messages);
+    }
+
+    /** Sends the usage message and returns false when {@code args} do not fit {@code command}. */
+    public static boolean validate(String command, String[] args, Messages messages) {
         boolean summary = command.equals("seen") || command.equals("whois");
         if ((summary && args.length != 1) || args.length > 2) {
             messages.send("activity-usage", "<red>Usage: /seen <player> or /playtime [player] [server]</red>");
-            return;
+            return false;
         }
-        PlayerActivity.View view = args.length == 0 ? activity.find(self) : activity.find(args[0]);
+        return true;
+    }
+
+    /**
+     * Answers {@code command} with {@code view}, the record for {@code self} when {@code args} is empty and for the
+     * player named by {@code args[0]} otherwise. {@code args} must already have passed {@link #validate}.
+     */
+    public static void respond(PlayerActivity.View view, UUID self, String command, String[] args,
+                               Predicate<UUID> visible, boolean readOthers, Messages messages) {
+        boolean summary = command.equals("seen") || command.equals("whois");
         if (command.equals("playtime") && args.length > 0 && !readOthers
                 && (view == null || !view.id().equals(self))) {
             messages.send("no-permission", "<red>You do not have permission to do that.</red>");

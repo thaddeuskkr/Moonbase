@@ -11,7 +11,9 @@ import net.minecraft.server.Bootstrap;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 
@@ -23,12 +25,17 @@ class CommandRegistrationTest {
     }
 
     @Test
-    void exposesStandaloneCommandsWithoutReplacingVanillaRoots() {
+    void replacesOverridableVanillaRootsAndKeepsVanillaUnderTheMinecraftNamespace() throws Exception {
         var dispatcher = new CommandDispatcher<CommandSourceStack>();
         var vanillaTeleport = dispatcher.register(Commands.literal("tp").executes(context -> 42));
+        var vanillaSay = dispatcher.register(Commands.literal("say").executes(context -> 7));
         MinecraftUtilities.register(dispatcher, FabricCommandChecks::wrap, FabricCommandChecks.arguments(), false);
 
-        assertSame(vanillaTeleport, dispatcher.getRoot().getChild("tp"));
+        assertNotSame(vanillaTeleport, dispatcher.getRoot().getChild("tp"));
+        assertNotNull(dispatcher.getRoot().getChild("tp").getChild("args"));
+        assertEquals(42, dispatcher.execute("minecraft:tp", null));
+        assertSame(vanillaSay, dispatcher.getRoot().getChild("say"));
+        assertNull(dispatcher.getRoot().getChild("minecraft:say"));
         for (String name : UtilityCommands.backendCommands(false)) {
             assertNotNull(dispatcher.getRoot().getChild("apolune:" + name), name);
             assertNotNull(dispatcher.getRoot().getChild(name), name);

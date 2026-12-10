@@ -9,6 +9,7 @@ import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ConfigLoaderTest {
@@ -106,6 +107,24 @@ class ConfigLoaderTest {
         assertEquals(fallback.formats.join, bundled.formats.join);
         assertEquals(fallback.formats.leave, bundled.formats.leave);
         assertEquals(fallback.formats.serverSwitch, bundled.formats.serverSwitch);
+    }
+
+    @Test
+    void vanillaOverridesDefaultToEveryCommandAndCanBeReplacedPerServer() throws Exception {
+        AppConfig defaults = new ConfigLoader().load(directory);
+        assertEquals(java.util.Set.copyOf(dev.tkkr.apolune.utility.UtilityCommands.VANILLA_OVERRIDES),
+                defaults.utilities.vanillaOverrides("lobby"));
+
+        Path configPath = directory.resolve("config.yml");
+        Files.writeString(configPath, Files.readString(configPath).replace("server-vanilla-overrides: {}",
+                "server-vanilla-overrides:\n    creative: [gamemode]\n    minigames: []"));
+        AppConfig configured = new ConfigLoader().load(directory);
+        assertEquals(java.util.Set.of("gamemode"), configured.utilities.vanillaOverrides("creative"));
+        assertTrue(configured.utilities.vanillaOverrides("minigames").isEmpty());
+        assertEquals(9, configured.utilities.vanillaOverrides("survival").size());
+
+        Files.writeString(configPath, Files.readString(configPath).replace("creative: [gamemode]", "creative: [kill]"));
+        assertThrows(IllegalArgumentException.class, () -> new ConfigLoader().load(directory));
     }
 
     @Test

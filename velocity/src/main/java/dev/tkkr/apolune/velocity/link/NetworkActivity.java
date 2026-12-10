@@ -2,39 +2,44 @@ package dev.tkkr.apolune.velocity.link;
 
 import com.velocitypowered.api.command.SimpleCommand;
 import com.velocitypowered.api.event.Subscribe;
+import com.velocitypowered.api.event.command.CommandExecuteEvent;
 import com.velocitypowered.api.event.connection.DisconnectEvent;
 import com.velocitypowered.api.event.player.ServerPostConnectEvent;
 import com.velocitypowered.api.proxy.Player;
 import com.velocitypowered.api.proxy.ProxyServer;
 import com.velocitypowered.api.scheduler.ScheduledTask;
 import dev.tkkr.apolune.utility.ActivityCommands;
-import dev.tkkr.apolune.utility.PlayerActivity;
 import dev.tkkr.apolune.utility.UtilityDefaults;
+import dev.tkkr.apolune.velocity.config.AppConfig;
 import dev.tkkr.apolune.utility.UtilityCommands;
 import dev.tkkr.apolune.velocity.integration.VelocityAccessController;
 import dev.tkkr.apolune.velocity.service.ResponseService;
+import dev.tkkr.apolune.velocity.storage.ActivityStore;
 import net.kyori.adventure.text.minimessage.tag.resolver.TagResolver;
 import org.slf4j.Logger;
 
-import java.io.IOException;
 import java.time.Duration;
+import java.util.Map;
 import java.util.Set;
 import java.util.function.BiPredicate;
 
 public final class NetworkActivity implements AutoCloseable {
     private static final Set<String> COMMANDS = UtilityCommands.NETWORK_ACTIVITY_COMMANDS;
     private final ProxyServer proxy;
-    private final PlayerActivity activity;
+    private final ActivityStore activity;
     private final VelocityAccessController access;
     private final ResponseService responses;
     private final BiPredicate<Player, Player> canSee;
     private final Logger logger;
     private final ScheduledTask checkpoint;
     private volatile boolean enabled;
+    private volatile AppConfig.Utilities utilities;
 
-    public NetworkActivity(ProxyServer proxy, Object plugin, PlayerActivity activity,
+    public NetworkActivity(ProxyServer proxy, Object plugin, ActivityStore activity,
                            VelocityAccessController access, ResponseService responses,
-                           BiPredicate<Player, Player> canSee, Logger logger, boolean enabled) {
+                           BiPredicate<Player, Player> canSee, Logger logger, AppConfig.Utilities utilities) {
+        this.utilities = utilities;
+        boolean enabled = utilities.enabled;
         this.proxy = proxy;
         this.activity = activity;
         this.access = access;
@@ -47,16 +52,17 @@ public final class NetworkActivity implements AutoCloseable {
                     new SimpleCommand() {
                         @Override
                         public void execute(Invocation invocation) {
-                            if (invocation.source() instanceof Player player && hasPermission(invocation)) {
-                                NetworkActivity.this.execute(player, command, invocation.arguments());
+                            if (invocation.source() instanceof Player player
+                                    && permitted(player, command, NetworkUtilities.namespaced(invocation.alias()))) {
+                                NetworkActivity.this.execute(player, UtilityCommands.canonical(command),
+                                        invocation.arguments());
                             }
                         }
 
                         @Override
                         public boolean hasPermission(Invocation invocation) {
-                            String permission = "apolune.command." + command;
-                            return NetworkActivity.this.enabled && invocation.source() instanceof Player player
-                                    && access.hasPermission(player, permission, UtilityDefaults.isPublic(permission));
+                            return invocation.source() instanceof Player player
+                                    && permitted(player, command, NetworkUtilities.namespaced(invocation.alias()));
                         }
                     });
         }
@@ -65,8 +71,31 @@ public final class NetworkActivity implements AutoCloseable {
                 .repeat(Duration.ofSeconds(30)).schedule();
     }
 
-    public void enabled(boolean enabled) {
-        this.enabled = enabled;
+    /**
+     * Reports whether Apolune runs {@code command} for {@code player}. The {@code apolune:} name always belongs to
+     * Apolune; a bare vanilla name, such as {@code list}, belongs to it only on servers that override that command.
+     */
+    private boolean permitted(Player player, String command, boolean namespaced) {
+        String permission = "apolune.command." + UtilityCommands.canonical(command);
+        return enabled && (namespaced || NetworkUtilities.overridden(utilities, player, command))
+                && access.hasPermission(player, permission, UtilityDefaults.isPublic(permission));
+    }
+
+    /** Hands {@code /list} to the player's server when Apolune does not run it there. */
+    @Subscribe
+    public void vanillaFallback(CommandExecuteEvent event) {
+        if (!event.getResult().isAllowed() || !(event.getCommandSource() instanceof Player player)) {
+            return;
+        }
+        String root = NetworkUtilities.root(event.getCommand());
+        if (COMMANDS.contains(root) && NetworkUtilities.vanillaName(root) && !permitted(player, root, false)) {
+            event.setResult(CommandExecuteEvent.CommandResult.forwardToServer());
+        }
+    }
+
+    public void reconfigure(AppConfig.Utilities utilities) {
+        this.utilities = utilities;
+        this.enabled = utilities.enabled;
     }
 
     @Subscribe
@@ -91,26 +120,42 @@ public final class NetworkActivity implements AutoCloseable {
         if (command.equals("list")) {
             var names = proxy.getAllPlayers().stream().filter(target -> canSee.test(player, target))
                     .map(Player::getUsername).sorted(String.CASE_INSENSITIVE_ORDER).toList();
-            player.sendMessage(responses.backend("player-list", "<gray>Players online (<count>): <players></gray>",
+            player.sendMessage(responses.backend("player-list", "<gray>There are <count> players online: <players></gray>",
                     ResponseService.text("count", Integer.toString(names.size())),
                     ResponseService.text("players", String.join(", ", names))));
         } else if (command.equals("ping")) {
-            player.sendMessage(responses.backend("ping", "<gray>Your latency is <ping> ms.</gray>",
+            player.sendMessage(responses.backend("ping", "<gray>Pong! Your latency is <ping> ms.</gray>",
                     ResponseService.text("ping", Long.toString(player.getPing()))));
         } else {
-            ActivityCommands.execute(activity, player.getUniqueId(), command, args,
-                    id -> proxy.getPlayer(id).map(target -> canSee.test(player, target)).orElse(false),
-                    access.hasPermission(player, "apolune.command.playtime.others"),
-                    (key, fallback, values) -> player.sendMessage(responses.backend(key, fallback, values.entrySet()
-                            .stream().map(entry -> ResponseService.text(entry.getKey(), entry.getValue()))
-                            .toArray(TagResolver[]::new))));
+            ActivityCommands.Messages messages = (key, fallback, values) -> player.sendMessage(responses.backend(key,
+                    fallback, values.entrySet().stream()
+                            .map(entry -> ResponseService.text(entry.getKey(), entry.getValue()))
+                            .toArray(TagResolver[]::new)));
+            if (!ActivityCommands.validate(command, args, messages)) {
+                return;
+            }
+            (args.length == 0 ? activity.find(player.getUniqueId()) : activity.find(args[0]))
+                    .whenComplete((lookup, failure) -> {
+                        if (failure != null) {
+                            logger.warn("Could not read Apolune player activity", failure);
+                            messages.send("storage-read-error", "<red>Apolune could not read that information. Please try "
+                                    + "again or contact an administrator.</red>", Map.of());
+                            return;
+                        }
+                        ActivityCommands.respond(lookup == null ? null : lookup.view(), player.getUniqueId(), command,
+                                args, id -> proxy.getPlayer(id).map(target -> canSee.test(player, target))
+                                        // Connected to another proxy, which reports whether the player is vanished.
+                                        .orElseGet(() -> !lookup.hidden()
+                                                || access.hasPermission(player, "apolune.vanish.see")),
+                                access.hasPermission(player, "apolune.command.playtime.others"), messages);
+                    });
         }
     }
 
     private void flush() {
         try {
-            activity.flush();
-        } catch (IOException failure) {
+            activity.checkpoint();
+        } catch (Exception failure) {
             logger.warn("Could not checkpoint Apolune player activity", failure);
         }
     }
@@ -124,7 +169,7 @@ public final class NetworkActivity implements AutoCloseable {
         });
         try {
             activity.close();
-        } catch (IOException failure) {
+        } catch (Exception failure) {
             logger.warn("Could not save Apolune player activity", failure);
         }
     }

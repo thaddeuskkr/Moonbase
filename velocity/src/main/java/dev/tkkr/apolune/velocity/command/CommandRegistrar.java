@@ -120,7 +120,7 @@ public final class CommandRegistrar {
                 new MessageCommand(proxy, chat, responses),
                 "/apolune message <player> <message>",
                 "Send a private message to an online player.",
-                "tell", "w", "message");
+                "tell", "w", "message", "m", "t", "pm", "whisper");
         add(specs, rootChildren, "reply", "reply", Permissions.command("reply"),
                 new ReplyCommand(chat, responses),
                 "/apolune reply <message>",
@@ -129,7 +129,8 @@ public final class CommandRegistrar {
         add(specs, rootChildren, "me", "me", Permissions.command("me"),
                 new MeCommand(chat, states, responses, config.chat),
                 "/apolune me <action>",
-                "Send an action to your active chat channel.");
+                "Send an action to your active chat channel.",
+                "action", "describe");
         add(specs, rootChildren, "group", "group", Permissions.command("group"),
                 new GroupCommand(proxy, repository, chat, states, channels, access, responses),
                 "/apolune group <create|list|join|invite|accept|leave|chat>",
@@ -174,12 +175,13 @@ public final class CommandRegistrar {
         add(specs, rootChildren, "dmtoggle", "dmtoggle", Permissions.command("dmtoggle"),
                 new DirectMessagesToggleCommand(states, responses),
                 "/apolune dmtoggle",
-                "Toggle whether you accept private messages.");
+                "Toggle whether you accept private messages.",
+                "msgtoggle");
         add(specs, rootChildren, "broadcast", "broadcast", Permissions.command("broadcast"),
                 new BroadcastCommand(networkMessages, config.chat, responses),
                 "/apolune broadcast <message>",
                 "Broadcast a message across the network.",
-                "bc");
+                "bc", "bcast", "shout");
         add(specs, rootChildren, "clearchat", "clearchat", Permissions.command("clearchat"),
                 new ClearChatCommand(networkMessages, channels, access, responses),
                 "/apolune clearchat <channel>",

@@ -1,0 +1,138 @@
+package dev.tkkr.apolune.minecraft;
+
+import com.mojang.brigadier.CommandDispatcher;
+import com.mojang.brigadier.arguments.ArgumentType;
+import com.mojang.brigadier.arguments.StringArgumentType;
+import com.mojang.brigadier.builder.LiteralArgumentBuilder;
+import com.mojang.brigadier.context.CommandContext;
+import com.mojang.brigadier.context.StringRange;
+import com.mojang.brigadier.suggestion.Suggestion;
+import com.mojang.brigadier.suggestion.Suggestions;
+import com.mojang.brigadier.suggestion.SuggestionsBuilder;
+import com.mojang.brigadier.tree.CommandNode;
+import com.mojang.brigadier.tree.RootCommandNode;
+import dev.tkkr.apolune.utility.UtilityCommands;
+import net.minecraft.commands.CommandSourceStack;
+import net.minecraft.commands.Commands;
+import net.minecraft.server.level.ServerPlayer;
+import org.slf4j.LoggerFactory;
+
+import java.lang.reflect.Field;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.function.BiPredicate;
+import java.util.function.Predicate;
+import java.util.function.UnaryOperator;
+import java.util.stream.Stream;
+
+/**
+ * Lets Apolune take vanilla command names, EssentialsX style. Each vanilla command Apolune can replace is copied to
+ * {@code /minecraft:<name>} first. The short name then becomes a switch: players on a server whose settings override
+ * that command run Apolune's version, and every other source (console, command blocks, functions, or players when
+ * the override is off) runs the vanilla copy unchanged.
+ */
+final class VanillaOverrides {
+    static final List<String> NAMES = Stream.concat(UtilityCommands.VANILLA_OVERRIDES.stream(), Stream.of("teleport"))
+            .toList();
+
+    @FunctionalInterface
+    interface Apolune {
+        int run(ServerPlayer player, String name, String[] args);
+    }
+
+    private VanillaOverrides() {
+    }
+
+    /** Adds {@code /minecraft:<name>} for each vanilla command Apolune can replace. */
+    static void namespace(CommandDispatcher<CommandSourceStack> dispatcher) {
+        for (String name : NAMES) {
+            CommandNode<CommandSourceStack> vanilla = dispatcher.getRoot().getChild(name);
+            if (vanilla != null && dispatcher.getRoot().getChild("minecraft:" + name) == null) {
+                dispatcher.getRoot().addChild(copy(vanilla, "minecraft:" + name));
+            }
+        }
+    }
+
+    /**
+     * Replaces the vanilla root {@code name} with a switch between Apolune and {@code /minecraft:<name>}. Returns
+     * false, leaving vanilla in place, when there is no vanilla root or Brigadier cannot be modified.
+     */
+    static boolean replace(CommandDispatcher<CommandSourceStack> dispatcher, String name,
+                           UnaryOperator<Predicate<CommandSourceStack>> wrap, ArgumentType<String> argsType,
+                           BiPredicate<ServerPlayer, String> apoluneHandles, Apolune apolune) {
+        RootCommandNode<CommandSourceStack> root = dispatcher.getRoot();
+        CommandNode<CommandSourceStack> vanilla = root.getChild(name);
+        if (vanilla == null || root.getChild("minecraft:" + name) == null || !remove(root, name)) {
+            return false;
+        }
+        Predicate<CommandSourceStack> vanillaAllowed = vanilla.getRequirement();
+        dispatcher.register(Commands.literal(name)
+                .requires(wrap.apply(source -> vanillaAllowed.test(source)
+                        || source.getEntity() instanceof ServerPlayer player && apoluneHandles.test(player, name)))
+                .executes(context -> route(dispatcher, context, name, "", apoluneHandles, apolune))
+                .then(Commands.argument("args", argsType)
+                        .suggests((context, builder) -> vanillaSuggestions(dispatcher, context, name, builder))
+                        .executes(context -> route(dispatcher, context, name,
+                                StringArgumentType.getString(context, "args").strip(), apoluneHandles, apolune))));
+        return true;
+    }
+
+    private static int route(CommandDispatcher<CommandSourceStack> dispatcher, CommandContext<CommandSourceStack> context,
+                             String name, String args, BiPredicate<ServerPlayer, String> apoluneHandles, Apolune apolune) {
+        CommandSourceStack source = context.getSource();
+        if (source.getEntity() instanceof ServerPlayer player && apoluneHandles.test(player, name)) {
+            return apolune.run(player, name, args.isEmpty() ? new String[0] : args.split("\\s+"));
+        }
+        // Run the vanilla copy through the server so its errors and feedback reach the source as usual.
+        source.getServer().getCommands().performPrefixedCommand(source,
+                "minecraft:" + name + (args.isEmpty() ? "" : " " + args));
+        return 1;
+    }
+
+    private static CompletableFuture<Suggestions> vanillaSuggestions(CommandDispatcher<CommandSourceStack> dispatcher,
+                                                                     CommandContext<CommandSourceStack> context,
+                                                                     String name, SuggestionsBuilder builder) {
+        String prefix = "minecraft:" + name + " ";
+        int offset = builder.getStart() - prefix.length();
+        try {
+            var parsed = dispatcher.parse(prefix + builder.getRemaining(), context.getSource());
+            return dispatcher.getCompletionSuggestions(parsed).thenApply(suggestions -> Suggestions.create(
+                    builder.getInput(), suggestions.getList().stream().map(suggestion -> new Suggestion(
+                            StringRange.between(suggestion.getRange().getStart() + offset,
+                                    suggestion.getRange().getEnd() + offset),
+                            suggestion.getText(), suggestion.getTooltip())).toList()));
+        } catch (RuntimeException unavailable) {
+            return builder.buildFuture();
+        }
+    }
+
+    private static CommandNode<CommandSourceStack> copy(CommandNode<CommandSourceStack> vanilla, String label) {
+        LiteralArgumentBuilder<CommandSourceStack> builder = LiteralArgumentBuilder.<CommandSourceStack>literal(label)
+                .requires(vanilla.getRequirement()).executes(vanilla.getCommand());
+        if (vanilla.getRedirect() != null) {
+            builder.forward(vanilla.getRedirect(), vanilla.getRedirectModifier(), vanilla.isFork());
+        } else {
+            vanilla.getChildren().forEach(builder::then);
+        }
+        return builder.build();
+    }
+
+    /** Brigadier has no removal API, so the root's child maps are edited directly. */
+    private static boolean remove(RootCommandNode<CommandSourceStack> root, String name) {
+        try {
+            List<Map<?, ?>> maps = new java.util.ArrayList<>();
+            for (String field : List.of("children", "literals", "arguments")) {
+                Field map = CommandNode.class.getDeclaredField(field);
+                map.setAccessible(true);
+                maps.add((Map<?, ?>) map.get(root));
+            }
+            maps.forEach(map -> map.remove(name));
+            return true;
+        } catch (ReflectiveOperationException | RuntimeException unavailable) {
+            LoggerFactory.getLogger("Apolune").warn("Apolune could not replace /{}; the vanilla command stays and "
+                    + "Apolune's is available as /apolune:{}", name, name, unavailable);
+            return false;
+        }
+    }
+}

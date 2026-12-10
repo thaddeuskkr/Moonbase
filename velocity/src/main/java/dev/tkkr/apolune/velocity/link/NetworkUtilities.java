@@ -2,9 +2,13 @@ package dev.tkkr.apolune.velocity.link;
 
 import com.velocitypowered.api.command.SimpleCommand;
 import com.velocitypowered.api.event.Subscribe;
+import com.velocitypowered.api.event.command.CommandExecuteEvent;
 import com.velocitypowered.api.event.connection.DisconnectEvent;
 import com.velocitypowered.api.event.connection.PluginMessageEvent;
+import com.velocitypowered.api.event.connection.PostLoginEvent;
+import com.velocitypowered.api.event.player.KickedFromServerEvent;
 import com.velocitypowered.api.event.player.ServerPostConnectEvent;
+import com.velocitypowered.api.event.player.ServerPreConnectEvent;
 import com.velocitypowered.api.proxy.Player;
 import com.velocitypowered.api.proxy.ProxyServer;
 import com.velocitypowered.api.proxy.ServerConnection;
@@ -17,7 +21,6 @@ import dev.tkkr.apolune.link.BackendActions;
 import dev.tkkr.apolune.link.LinkAuthentication;
 import dev.tkkr.apolune.utility.DirectTeleports;
 import dev.tkkr.apolune.utility.PlayerActivity;
-import dev.tkkr.apolune.utility.TeleportPreferences;
 import dev.tkkr.apolune.utility.TeleportRequests.Request;
 import dev.tkkr.apolune.utility.TeleportRequests;
 import dev.tkkr.apolune.utility.UtilityCommands.Position;
@@ -26,8 +29,13 @@ import dev.tkkr.apolune.utility.UtilityDefaults;
 import dev.tkkr.apolune.velocity.config.AppConfig;
 import dev.tkkr.apolune.velocity.integration.VelocityAccessController;
 import dev.tkkr.apolune.velocity.service.ResponseService;
+import dev.tkkr.apolune.velocity.storage.ActivityStore;
+import dev.tkkr.apolune.velocity.storage.TeleportPreferenceStore;
 
-import java.io.IOException;
+import net.kyori.adventure.text.Component;
+
+import java.time.Duration;
+import java.util.ArrayList;
 import java.time.Clock;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -52,25 +60,29 @@ public final class NetworkUtilities implements AutoCloseable {
 
     private static final Set<String> COMMANDS = UtilityCommands.PROXY_COMMANDS;
     private final ProxyServer proxy;
-    private final PlayerActivity activity;
+    private final ActivityStore activity;
     private final VelocityAccessController access;
     private final ResponseService responses;
     private final BackendActions actions;
     private final MinecraftChannelIdentifier channel = MinecraftChannelIdentifier.from(BackendActions.CHANNEL);
     private final Map<UUID, Pending> pending = new ConcurrentHashMap<>();
     private final TeleportRequests requests = new TeleportRequests(Clock.systemUTC());
-    private final TeleportPreferences preferences;
+    private final TeleportPreferenceStore preferences;
     private final Set<UUID> changingVisibility = ConcurrentHashMap.newKeySet();
     private final Set<Player> teleporting = ConcurrentHashMap.newKeySet();
     private final Map<Player, CrossServerBack> previousServer = new ConcurrentHashMap<>();
     private final Set<UUID> hidden = ConcurrentHashMap.newKeySet();
     private volatile AppConfig.Utilities settings;
     private final ApoluneLog log;
+    private final Object plugin;
+    /** Messages for players who are joining a server, delivered once they can receive chat again. */
+    private final Map<UUID, List<Component>> held = new ConcurrentHashMap<>();
 
     public NetworkUtilities(ProxyServer proxy, Object plugin, VelocityAccessController access,
-                            ResponseService responses, AppConfig.Utilities settings, PlayerActivity activity,
-                            TeleportPreferences preferences, ApoluneLog log) {
+                            ResponseService responses, AppConfig.Utilities settings, ActivityStore activity,
+                            TeleportPreferenceStore preferences, ApoluneLog log) {
         this.log = log;
+        this.plugin = plugin;
         this.proxy = proxy;
         this.activity = activity;
         this.preferences = preferences;
@@ -79,19 +91,21 @@ public final class NetworkUtilities implements AutoCloseable {
         this.settings = settings;
         actions = new BackendActions(LinkAuthentication.secret(System.getenv("APOLUNE_LINK_SECRET")), log);
         proxy.getChannelRegistrar().register(channel);
+        proxy.getAllPlayers().forEach(player -> preferences.load(player.getUniqueId()));
         for (String name : COMMANDS) {
             var command = proxy.getCommandManager().metaBuilder(name).aliases("apolune:" + name).plugin(plugin).build();
             proxy.getCommandManager().register(command, new SimpleCommand() {
                 @Override
                 public void execute(Invocation invocation) {
                     if (invocation.source() instanceof Player player) {
-                        dispatch(player, name, invocation.arguments());
+                        dispatch(player, name, namespaced(invocation.alias()), invocation.arguments());
                     }
                 }
 
                 @Override
                 public boolean hasPermission(Invocation invocation) {
-                    return invocation.source() instanceof Player player && allowed(player, name);
+                    return invocation.source() instanceof Player player
+                            && allowed(player, name, namespaced(invocation.alias()));
                 }
 
                 @Override
@@ -124,16 +138,72 @@ public final class NetworkUtilities implements AutoCloseable {
     }
 
     private boolean allowed(Player player, String name) {
-        String permission = "apolune.command." + UtilityCommands.canonical(name);
-        return access.hasPermission(player, permission, UtilityDefaults.isPublic(permission));
+        return allowed(player, name, false);
     }
 
-    void dispatch(Player player, String name, String[] args) {
+    /**
+     * Reports whether Apolune runs {@code name} for {@code player}. The {@code apolune:} name always belongs to
+     * Apolune; a bare vanilla name belongs to it only on servers that override that command.
+     */
+    private boolean allowed(Player player, String name, boolean namespaced) {
+        String permission = "apolune.command." + UtilityCommands.canonical(name);
+        return (namespaced || overridden(settings, player, name))
+                && access.hasPermission(player, permission, UtilityDefaults.isPublic(permission));
+    }
+
+    static boolean namespaced(String alias) {
+        return alias != null && alias.toLowerCase(Locale.ROOT).startsWith("apolune:");
+    }
+
+    /** The command name a player typed, lowercased and without a leading slash. */
+    static String root(String command) {
+        String stripped = command.strip();
+        if (stripped.startsWith("/")) {
+            stripped = stripped.substring(1);
+        }
+        int end = stripped.indexOf(' ');
+        return (end < 0 ? stripped : stripped.substring(0, end)).toLowerCase(Locale.ROOT);
+    }
+
+    static boolean vanillaName(String root) {
+        return UtilityCommands.VANILLA_OVERRIDES.contains(root.equals("teleport") ? "tp" : root);
+    }
+
+    /**
+     * Hands a bare vanilla command name to the player's server when Apolune does not run it there. Without this,
+     * Velocity's own registration rejects vanilla arguments, such as {@code /tp 0 64 0}, before the server sees them.
+     */
+    @Subscribe
+    public void vanillaFallback(CommandExecuteEvent event) {
+        if (!event.getResult().isAllowed() || !(event.getCommandSource() instanceof Player player)) {
+            return;
+        }
+        String root = root(event.getCommand());
+        if (COMMANDS.contains(root) && vanillaName(root) && !allowed(player, root, false)) {
+            event.setResult(CommandExecuteEvent.CommandResult.forwardToServer());
+        }
+    }
+
+    /**
+     * Reports whether the proxy should handle {@code name}. A vanilla command name, such as {@code tp} or {@code list},
+     * is handled only when the player's current server overrides it; otherwise Velocity forwards the command to that
+     * server, where vanilla runs it.
+     */
+    static boolean overridden(AppConfig.Utilities settings, Player player, String name) {
+        String vanilla = name.equals("teleport") ? "tp" : name;
+        if (!UtilityCommands.VANILLA_OVERRIDES.contains(vanilla)) {
+            return true;
+        }
+        return settings.enabled && settings.vanillaOverrides(player.getCurrentServer()
+                .map(connection -> connection.getServerInfo().getName()).orElse("")).contains(vanilla);
+    }
+
+    void dispatch(Player player, String name, boolean namespaced, String[] args) {
         if (!settings.enabled) {
             tell(player, "disabled", "<red>Apolune utilities are currently unavailable on this server.</red>");
             return;
         }
-        if (!allowed(player, name)) {
+        if (!allowed(player, name, namespaced)) {
             tell(player, "no-permission", "<red>You do not have permission to do that.</red>");
             return;
         }
@@ -337,6 +407,9 @@ public final class NetworkUtilities implements AutoCloseable {
             Position departure = Position.decode(encoded);
             return player.createConnectionRequest(destination).connect().thenCompose(result -> {
                 ServerConnection arrived = player.getCurrentServer().orElse(null);
+                if (!result.isSuccessful()) {
+                    release(player);
+                }
                 if (!result.isSuccessful() || arrived == null || !arrived.getServer().equals(destination)) {
                     return CompletableFuture.completedFuture(false);
                 }
@@ -373,11 +446,25 @@ public final class NetworkUtilities implements AutoCloseable {
                     });
             return;
         }
-        PlayerActivity.View known = command.equals("tp") && args.length == 1 ? activity.find(args[0]) : null;
-        if (known != null && !known.online() && proxy.getPlayer(known.id()).isEmpty() && allowed(player, "tpoffline")) {
-            offline(player, args);
+        if (command.equals("tp") && args.length == 1 && proxy.getPlayer(args[0]).isEmpty()
+                && allowed(player, "tpoffline")) {
+            activity.find(args[0]).whenComplete((lookup, failure) -> {
+                if (failure != null) {
+                    log.warnLimited("activity-read", "Could not read Apolune player activity: " + failure);
+                }
+                PlayerActivity.View known = lookup == null ? null : lookup.view();
+                if (known != null && !known.online() && proxy.getPlayer(known.id()).isEmpty()) {
+                    offline(player, args[0], lookup);
+                } else {
+                    teleportOnline(player, command, args);
+                }
+            });
             return;
         }
+        teleportOnline(player, command, args);
+    }
+
+    private void teleportOnline(Player player, String command, String[] args) {
         if (command.equals("tpall")) {
             tell(player, "teleporting-all", "<green>Teleporting all players...</green>");
         }
@@ -399,12 +486,28 @@ public final class NetworkUtilities implements AutoCloseable {
     }
 
     private void offline(Player player, String[] args) {
-        PlayerActivity.View target = args.length == 1 ? activity.find(args[0]) : null;
+        if (args.length != 1) {
+            offline(player, args.length == 0 ? "" : args[0], null);
+            return;
+        }
+        activity.find(args[0]).whenComplete((lookup, failure) -> {
+            if (failure != null) {
+                log.warnLimited("activity-read", "Could not read Apolune player activity: " + failure);
+                tell(player, "storage-read-error",
+                        "<red>Apolune could not read that information. Please try again or contact an administrator.</red>");
+            } else {
+                offline(player, args[0], lookup);
+            }
+        });
+    }
+
+    private void offline(Player player, String name, ActivityStore.Lookup lookup) {
+        PlayerActivity.View target = lookup == null ? null : lookup.view();
         RegisteredServer server = target == null || target.online() || proxy.getPlayer(target.id()).isPresent()
                 ? null : proxy.getServer(target.server()).orElse(null);
         if (server == null) {
             tell(player, "offline-location-missing", "<red>Unable to find the last known position of <player>.</red>",
-                    ResponseService.text("player", target == null ? (args.length == 0 ? "" : args[0]) : target.name()));
+                    ResponseService.text("player", target == null ? name : target.name()));
             return;
         }
         finishTeleport(player, player, exclusive(player, () -> transfer(player, server,
@@ -503,23 +606,59 @@ public final class NetworkUtilities implements AutoCloseable {
                 }
                 tell(player, "vanish-error", "<red>The backend could not update visibility.</red>");
             } else {
+                activity.hidden(id, next);
                 toggled(player, "vanish", next);
             }
         });
     }
 
+    /**
+     * Holds Apolune messages while the player joins a server. The client cannot show chat during the join, so a
+     * teleport prompt sent then would be lost.
+     */
+    @Subscribe(priority = Short.MIN_VALUE)
+    public void joining(ServerPreConnectEvent event) {
+        if (!event.getResult().isAllowed()) {
+            return;
+        }
+        Player player = event.getPlayer();
+        List<Component> queue = new ArrayList<>();
+        if (held.putIfAbsent(player.getUniqueId(), queue) == null) {
+            // A failed plugin-initiated connection fires no later event, so never hold messages indefinitely.
+            proxy.getScheduler().buildTask(plugin, () -> release(player, queue)).delay(Duration.ofSeconds(15)).schedule();
+        }
+    }
+
+    @Subscribe(priority = Short.MIN_VALUE)
+    public void kicked(KickedFromServerEvent event) {
+        if (!(event.getResult() instanceof KickedFromServerEvent.RedirectPlayer)) {
+            release(event.getPlayer());
+        }
+    }
+
     @Subscribe
     public void switched(ServerPostConnectEvent event) {
         Player player = event.getPlayer();
+        release(player);
         if (hidden(player)) {
             send(player, new Action(Type.VANISH, "true"));
         }
     }
 
+    @Subscribe
+    public void loggedIn(PostLoginEvent event) {
+        preferences.load(event.getPlayer().getUniqueId());
+    }
+
     @Subscribe(priority = Short.MIN_VALUE)
     public void disconnect(DisconnectEvent event) {
         UUID id = event.getPlayer().getUniqueId();
+        // A newer connection under the same UUID keeps the cached settings.
+        if (proxy.getPlayer(id).filter(current -> current != event.getPlayer()).isEmpty()) {
+            preferences.forget(id);
+        }
         previousServer.remove(event.getPlayer());
+        held.remove(id);
         hidden.remove(id);
         requests.disconnect(id);
     }
@@ -580,8 +719,19 @@ public final class NetworkUtilities implements AutoCloseable {
         return result;
     }
 
+    /** Finds a visible player by exact name, {@code @s}/{@code @p}, or a name prefix that matches only one player. */
     private Player target(Player viewer, String name) {
-        return proxy.getPlayer(name).filter(player -> canSee(viewer, player)).orElse(null);
+        if (name.equalsIgnoreCase("@s") || name.equalsIgnoreCase("@p")) {
+            return viewer;
+        }
+        Player exact = proxy.getPlayer(name).filter(player -> canSee(viewer, player)).orElse(null);
+        if (exact != null || name.isEmpty()) {
+            return exact;
+        }
+        String prefix = name.toLowerCase(Locale.ROOT);
+        List<Player> matches = proxy.getAllPlayers().stream().filter(player -> canSee(viewer, player)
+                && player.getUsername().toLowerCase(Locale.ROOT).startsWith(prefix)).limit(2).toList();
+        return matches.size() == 1 ? matches.getFirst() : null;
     }
 
     private void cancel(Player player, String name) {
@@ -632,16 +782,20 @@ public final class NetworkUtilities implements AutoCloseable {
             return;
         }
         Boolean requested = value.isEmpty() ? null : Boolean.valueOf(value.equalsIgnoreCase("on"));
-        try {
-            boolean next = preferences.update(target.getUniqueId(), command.equals("tpauto"), requested);
-            toggled(target, command, next);
-            if (target != player) {
-                String key = command + (next ? "-enabled" : "-disabled") + "-other";
-                tell(player, key, UtilityCommands.toggleFallback(key), Map.of("player", target.getUsername()));
+        Player changed = target;
+        preferences.update(changed.getUniqueId(), command.equals("tpauto"), requested).whenComplete((next, error) -> {
+            if (error != null) {
+                log.warnLimited("teleport-preferences", "Could not save Apolune teleport preferences: " + error);
+                tell(player, "storage-error",
+                        "<red>Apolune could not save that change. Please try again or contact an administrator.</red>");
+                return;
             }
-        } catch (IOException error) {
-            tell(player, "storage-error", "<red>Apolune could not save that change. Please try again or contact an administrator.</red>");
-        }
+            toggled(changed, command, next);
+            if (changed != player) {
+                String key = command + (next ? "-enabled" : "-disabled") + "-other";
+                tell(player, key, UtilityCommands.toggleFallback(key), Map.of("player", changed.getUsername()));
+            }
+        });
     }
 
     private void toggled(Player player, String name, boolean enabled) {
@@ -656,7 +810,37 @@ public final class NetworkUtilities implements AutoCloseable {
     }
 
     private void tell(Player player, String key, String fallback, net.kyori.adventure.text.minimessage.tag.resolver.TagResolver... tags) {
-        player.sendMessage(responses.backend(key, fallback, tags));
+        deliver(player, responses.backend(key, fallback, tags));
+    }
+
+    private void deliver(Player player, Component message) {
+        List<Component> queue = held.get(player.getUniqueId());
+        if (queue != null) {
+            synchronized (queue) {
+                if (held.get(player.getUniqueId()) == queue) {
+                    queue.add(message);
+                    return;
+                }
+            }
+        }
+        player.sendMessage(message);
+    }
+
+    private void release(Player player) {
+        List<Component> queue = held.get(player.getUniqueId());
+        if (queue != null) {
+            release(player, queue);
+        }
+    }
+
+    private void release(Player player, List<Component> queue) {
+        if (!held.remove(player.getUniqueId(), queue)) {
+            return;
+        }
+        synchronized (queue) {
+            queue.forEach(player::sendMessage);
+            queue.clear();
+        }
     }
 
     @Override
@@ -667,5 +851,6 @@ public final class NetworkUtilities implements AutoCloseable {
             proxy.getCommandManager().unregister("apolune:" + name);
         });
         pending.values().forEach(request -> request.result().complete(null));
+        preferences.close();
     }
 }

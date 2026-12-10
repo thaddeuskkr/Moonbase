@@ -87,6 +87,36 @@ class UtilityCommandsFeedbackTest {
                 "Alice: Teleported you to Bob."), addressed);
     }
 
+    @Test
+    void essentialsAliasesImplyTheirArgument() throws Exception {
+        var commands = commands();
+
+        commands.execute(alice, "gmc", new String[0]);
+        commands.execute(alice, "gmt", new String[0]);
+        commands.execute(alice, "fix", new String[0]);
+
+        assertEquals(List.of("Set game mode from survival to creative for Alice.",
+                "Set game mode from survival to creative for Alice.",
+                "You have successfully repaired your: minecraft:stick."), output);
+        assertEquals("clearinventory", UtilityCommands.canonical("clear"));
+        assertEquals("list", UtilityCommands.canonical("who"));
+    }
+
+    @Test
+    void essentialsTargetsReachOtherPlayersByPrefixAndWildcard() throws Exception {
+        var commands = commands();
+
+        commands.execute(alice, "heal", new String[]{"bo"});
+        commands.execute(alice, "gamemode", new String[]{"creative", "@s"});
+        addressed.clear();
+        commands.execute(alice, "feed", new String[]{"*"});
+
+        assertEquals(List.of("You have been healed.", "Healed Bob.",
+                "Set game mode from survival to creative for Alice."), output.subList(0, 3));
+        assertEquals(List.of("Alice: Your appetite was sated.", "Bob: Your appetite was sated.",
+                "Alice: You satiated the appetite of Bob."), addressed);
+    }
+
     private UtilityCommands<Player> commands() throws Exception {
         return new UtilityCommands<>(platform(), () -> new BackendSettings("", true, 60, Map.of()), directory,
                 false, Clock.systemUTC(), ignored -> {});
@@ -105,7 +135,7 @@ class UtilityCommandsFeedbackTest {
                     case "allowed", "teleport", "operation", "gameplay", "ability" -> true;
                     case "position" -> position.get();
                     case "world" -> position.get();
-                    case "itemId" -> ((String) args[1]).isEmpty() ? null : "minecraft:" + args[1];
+                    case "itemId" -> ((String) args[1]).isEmpty() ? "minecraft:stick" : "minecraft:" + args[1];
                     case "current" -> switch ((String) args[1]) {
                         case "walkspeed" -> "2";
                         case "gamemode" -> "survival";

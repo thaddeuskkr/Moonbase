@@ -157,12 +157,26 @@ public final class MinecraftUtilities implements UtilityCommands.Platform<Server
                                 java.util.function.UnaryOperator<java.util.function.Predicate<CommandSourceStack>> wrap,
                                 com.mojang.brigadier.arguments.ArgumentType<String> argsType,
                                 boolean linked) {
+        VanillaOverrides.namespace(dispatcher);
         for (String name : UtilityCommands.backendCommands(linked)) {
             registerCommand(dispatcher, wrap, argsType, name, "apolune:" + name);
             if (dispatcher.getRoot().getChild(name) == null) {
                 registerCommand(dispatcher, wrap, argsType, name, name);
+            } else if (VanillaOverrides.NAMES.contains(name)) {
+                VanillaOverrides.replace(dispatcher, name, wrap, argsType, MinecraftUtilities::overrides,
+                        (player, command, args) -> {
+                            runtime.commands.execute(player, command, args);
+                            return 1;
+                        });
             }
         }
+    }
+
+    /** Reports whether {@code player} gets Apolune's version of the vanilla command {@code name} on this server. */
+    private static boolean overrides(ServerPlayer player, String name) {
+        MinecraftUtilities game = runtime;
+        return game != null && game.link.settings().overrides(name)
+                && game.allowed(player, "apolune.command." + UtilityCommands.canonical(name));
     }
 
     private static void registerCommand(CommandDispatcher<CommandSourceStack> dispatcher,
@@ -622,7 +636,11 @@ public final class MinecraftUtilities implements UtilityCommands.Platform<Server
             case "walkspeed" -> UtilityArguments.speed(player.getAbilities().getWalkingSpeed() * 20);
             case "flyspeed" -> UtilityArguments.speed(player.getAbilities().getFlyingSpeed() * 20);
             case "gamemode" -> player.gameMode.getGameModeForPlayer().getName();
-            case "weather" -> player.level().isThundering() ? "thunder" : player.level().isRaining() ? "rain" : "clear";
+            case "weather" -> {
+                // Level#isRaining follows the rain level, which lags behind a change for several seconds.
+                var weather = player.level().getWeatherData();
+                yield weather.isThundering() && weather.isRaining() ? "thunder" : weather.isRaining() ? "rain" : "clear";
+            }
             case "itemname" -> {
                 Component name = held.get(DataComponents.CUSTOM_NAME);
                 yield name == null ? null : name.getString();

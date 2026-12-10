@@ -92,6 +92,10 @@ final class PaperUtilities implements UtilityCommands.Platform<Player>, Listener
         }
         plugin.getLifecycleManager().registerEventHandler(LifecycleEvents.COMMANDS, event -> {
             for (String alias : commandNames) {
+                if (VANILLA_NAMES.contains(alias)) {
+                    event.registrar().register(vanillaOverride(alias));
+                    continue;
+                }
                 event.registrar().register(alias, new BasicCommand() {
                     @Override
                     public void execute(CommandSourceStack source, String[] args) {
@@ -112,6 +116,96 @@ final class PaperUtilities implements UtilityCommands.Platform<Player>, Listener
             }
         });
         plugin.getServer().getPluginManager().registerEvents(this, plugin);
+    }
+
+    private static final Set<String> VANILLA_NAMES = java.util.stream.Stream.concat(
+            UtilityCommands.VANILLA_OVERRIDES.stream(), java.util.stream.Stream.of("teleport")).collect(
+            java.util.stream.Collectors.toUnmodifiableSet());
+
+    /**
+     * Apolune's version of a vanilla command name. {@code /apolune:<name>} always runs Apolune's command. The bare
+     * name runs it only for players on a server that overrides it; every other source runs
+     * {@code /minecraft:<name>} unchanged, so console, command blocks, and functions keep vanilla behavior.
+     * Brigadier is used directly because only the parse input tells the two names apart.
+     */
+    private com.mojang.brigadier.tree.LiteralCommandNode<CommandSourceStack> vanillaOverride(String alias) {
+        return io.papermc.paper.command.brigadier.Commands.literal(alias)
+                .requires(source -> canUseVanillaName(source.getSender(), alias))
+                .executes(context -> {
+                    runVanillaName(context.getSource(), alias, namespaced(context.getInput()), new String[0]);
+                    return com.mojang.brigadier.Command.SINGLE_SUCCESS;
+                })
+                .then(io.papermc.paper.command.brigadier.Commands.argument("args",
+                                com.mojang.brigadier.arguments.StringArgumentType.greedyString())
+                        .suggests((context, builder) -> {
+                            String remaining = builder.getRemaining();
+                            String[] args = remaining.split(" ", -1);
+                            var offset = builder.createOffset(builder.getStart() + remaining.lastIndexOf(' ') + 1);
+                            suggestVanillaName(context.getSource(), alias, namespaced(builder.getInput()), args)
+                                    .forEach(offset::suggest);
+                            return offset.buildFuture();
+                        })
+                        .executes(context -> {
+                            String raw = com.mojang.brigadier.arguments.StringArgumentType.getString(context, "args");
+                            String[] args = java.util.Arrays.stream(raw.split(" ")).filter(arg -> !arg.isEmpty())
+                                    .toArray(String[]::new);
+                            runVanillaName(context.getSource(), alias, namespaced(context.getInput()), args);
+                            return com.mojang.brigadier.Command.SINGLE_SUCCESS;
+                        }))
+                .build();
+    }
+
+    static boolean namespaced(String input) {
+        String command = input.startsWith("/") ? input.substring(1) : input;
+        return command.regionMatches(true, 0, "apolune:", 0, "apolune:".length());
+    }
+
+    private boolean runsApolune(CommandSourceStack source, String alias, boolean namespaced) {
+        return source.getSender() instanceof Player player
+                && (namespaced ? allowed(player, PaperUtilities.permission(alias)) : overrides(player, alias));
+    }
+
+    private void runVanillaName(CommandSourceStack source, String alias, boolean namespaced, String[] args) {
+        if (runsApolune(source, alias, namespaced)) {
+            commands.execute((Player) source.getSender(), alias, args);
+            return;
+        }
+        try {
+            Bukkit.dispatchCommand(source.getSender(), vanillaCommand(alias, args));
+        } catch (org.bukkit.command.CommandException failed) {
+            // Show vanilla's own syntax error instead of Bukkit's generic failure.
+            Throwable cause = failed.getCause() == null ? failed : failed.getCause();
+            source.getSender().sendMessage(Component.text(String.valueOf(cause.getMessage()),
+                    net.kyori.adventure.text.format.NamedTextColor.RED));
+        }
+    }
+
+    private java.util.Collection<String> suggestVanillaName(CommandSourceStack source, String alias, boolean namespaced,
+                                                            String[] args) {
+        if (runsApolune(source, alias, namespaced)) {
+            return java.util.List.of();
+        }
+        var completions = Bukkit.getCommandMap().tabComplete(source.getSender(), vanillaCommand(alias, args));
+        return completions == null ? java.util.List.of() : completions;
+    }
+
+    private boolean canUseVanillaName(CommandSender sender, String alias) {
+        return !(sender instanceof Player player) || overrides(player, alias)
+                || allowed(player, PaperUtilities.permission(alias))
+                || player.hasPermission("minecraft.command." + alias)
+                || player.hasPermission("minecraft.command." + switch (alias) {
+                    case "tp" -> "teleport";
+                    case "xp" -> "experience";
+                    default -> alias;
+                });
+    }
+
+    private boolean overrides(Player player, String alias) {
+        return link.settings().overrides(alias) && allowed(player, PaperUtilities.permission(alias));
+    }
+
+    private static String vanillaCommand(String alias, String[] args) {
+        return "minecraft:" + alias + (args.length == 0 ? "" : " " + String.join(" ", args));
     }
 
     private void registerPermission(String permission, PermissionDefault defaultValue) {

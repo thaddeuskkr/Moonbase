@@ -955,7 +955,12 @@ public final class MariaDbSocialRepository implements SocialRepository {
         return new GroupException(failure, message);
     }
 
-    private static String table(String name) {
+    /** The connection pool, shared by the other MariaDB stores. It closes with this repository. */
+    public javax.sql.DataSource dataSource() {
+        return dataSource;
+    }
+
+    static String table(String name) {
         if (!name.matches("[A-Za-z0-9_]+")) {
             throw new IllegalArgumentException("Invalid MariaDB table name");
         }

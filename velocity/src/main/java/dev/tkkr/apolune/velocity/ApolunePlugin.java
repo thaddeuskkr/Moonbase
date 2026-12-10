@@ -32,6 +32,12 @@ import dev.tkkr.apolune.velocity.link.ConfigAuthority;
 import dev.tkkr.apolune.velocity.link.SignedInputBridge;
 import dev.tkkr.apolune.utility.PlayerActivity;
 import dev.tkkr.apolune.utility.TeleportPreferences;
+import dev.tkkr.apolune.velocity.storage.ActivityStore;
+import dev.tkkr.apolune.velocity.storage.FileActivityStore;
+import dev.tkkr.apolune.velocity.storage.FileTeleportPreferenceStore;
+import dev.tkkr.apolune.velocity.storage.MariaDbActivityStore;
+import dev.tkkr.apolune.velocity.storage.MariaDbTeleportPreferenceStore;
+import dev.tkkr.apolune.velocity.storage.TeleportPreferenceStore;
 import dev.tkkr.apolune.velocity.link.NetworkActivity;
 import dev.tkkr.apolune.velocity.link.NetworkUtilities;
 import dev.tkkr.apolune.velocity.listener.PlayerLifecycleListener;
@@ -278,10 +284,17 @@ public final class ApolunePlugin {
             registerRuntimeListener(coordinates);
             registerRuntimeListener(placeholders);
             registerRuntimeListener(new ChatListener(chat, states, responses));
-            PlayerActivity activity = new PlayerActivity(dataDirectory.resolve("player-activity.properties"), Clock.systemUTC());
+            ActivityStore activity = createActivityStore(config);
+            TeleportPreferenceStore preferences;
+            try {
+                preferences = configAuthority == null ? null : createTeleportPreferences(config);
+            } catch (Exception failure) {
+                activity.close();
+                throw failure;
+            }
             if (configAuthority != null) {
                 networkUtilities = new NetworkUtilities(proxy, this, access, responses, config.utilities, activity,
-                        new TeleportPreferences(dataDirectory.resolve("teleport-preferences.properties")), linkLog);
+                        preferences, linkLog);
                 registerRuntimeListener(networkUtilities);
                 registerRuntimeListener(new SignedInputBridge(proxy, networkUtilities));
                 chat.visibility(networkUtilities::canSee);
@@ -295,7 +308,7 @@ public final class ApolunePlugin {
             }
             networkActivity = new NetworkActivity(proxy, this, activity, access, responses,
                     (viewer, target) -> networkUtilities == null || networkUtilities.canSee(viewer, target),
-                    logger, config.utilities.enabled);
+                    logger, config.utilities);
             registerRuntimeListener(networkActivity);
             PlayerLifecycleListener lifecycle = new PlayerLifecycleListener(
                     this, proxy, logger, states, conversations, spies, chat,
@@ -368,7 +381,7 @@ public final class ApolunePlugin {
         }
         try {
             AppConfig config = new ConfigLoader().load(dataDirectory);
-            byte[] backendConfig = ConfigAuthority.encode(config);
+            ConfigAuthority.encode(config, "");
             ChannelRegistry replacementChannels = new ChannelRegistry(config.channelDefinitions());
             ChatRouter replacementRouter = new ChatRouter(
                     replacementChannels, access, states, config.policy(), Clock.systemUTC(),
@@ -392,9 +405,9 @@ public final class ApolunePlugin {
                     java.time.Duration.ofMillis(config.chat.maxMessageAgeMillis));
             channels = replacementChannels;
             responses.reconfigure(config.formats.responsePrefix, config.messages);
-            networkActivity.enabled(config.utilities.enabled);
+            networkActivity.reconfigure(config.utilities);
             if (configAuthority != null) {
-                configAuthority.update(backendConfig);
+                configAuthority.update(config);
                 networkUtilities.reconfigure(config.utilities);
             }
 
@@ -433,6 +446,26 @@ public final class ApolunePlugin {
             logger.error("MariaDB is unavailable; using volatile in-memory storage as configured.", error);
             return new InMemorySocialRepository(config.defaultChannel);
         }
+    }
+
+    /**
+     * Keeps playtime and last-seen records with the social data: in MariaDB when it is in use, so every proxy shares
+     * them, and in this proxy's data directory otherwise.
+     */
+    private ActivityStore createActivityStore(AppConfig config) throws Exception {
+        Path file = dataDirectory.resolve("player-activity.properties");
+        if (repository instanceof MariaDbSocialRepository mariadb) {
+            return new MariaDbActivityStore(mariadb.dataSource(), config.mariadb, file, Clock.systemUTC(), logger);
+        }
+        return new FileActivityStore(new PlayerActivity(file, Clock.systemUTC()));
+    }
+
+    private TeleportPreferenceStore createTeleportPreferences(AppConfig config) throws Exception {
+        Path file = dataDirectory.resolve("teleport-preferences.properties");
+        if (repository instanceof MariaDbSocialRepository mariadb) {
+            return new MariaDbTeleportPreferenceStore(mariadb.dataSource(), config.mariadb, file, logger);
+        }
+        return new FileTeleportPreferenceStore(new TeleportPreferences(file));
     }
 
     private MessageTransport createTransport(AppConfig config) {

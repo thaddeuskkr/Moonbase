@@ -86,7 +86,7 @@ class ApoluneCommandTest {
         root.execute(invocation(capturingSource(messages, "apolune.command.channel"), "apolune"));
 
         assertEquals(List.of(
-                "Apolune » Running Apolune v0.8.1",
+                "Apolune » Running Apolune v0.8.1 by thaddeuskkr",
                 "Apolune » Use /apolune help to view available commands."), plain(messages));
     }
 
@@ -104,7 +104,7 @@ class ApoluneCommandTest {
         root.execute(invocation(source, "apolune", "help"));
 
         assertEquals(List.of(
-                "Apolune » Running Apolune v0.8.1",
+                "Apolune » Running Apolune v0.8.1 by thaddeuskkr",
                 "Apolune » /apolune channel [channel] [player]",
                 "Apolune » /apolune help [command]"), plain(messages));
 

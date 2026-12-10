@@ -10,6 +10,14 @@ backend-link:
 utilities:
   enabled: true
   teleport-request-timeout-seconds: 60
+  # Vanilla commands that Apolune replaces for players, EssentialsX style. Vanilla stays available as
+  # /minecraft:<command>, and the console, command blocks, and datapack functions keep using vanilla.
+  # Remove a name to keep the vanilla command. tp also covers /teleport.
+  vanilla-overrides: [gamemode, give, time, weather, clear, xp, enchant, tp, list]
+  # Per-server replacements for vanilla-overrides, keyed by the server name in velocity.toml, for example:
+  #   creative: [gamemode, give]
+  #   minigames: []
+  server-vanilla-overrides: {}
 
 chat:
   # Hide the client's unsecured chat warning on login and server switches. Requires PacketEvents on Velocity.
@@ -60,6 +68,9 @@ external-placeholders:
   response-timeout-millis: 350
 
 mariadb:
+  # Stores social data, playtime, last-seen records, and teleport preferences. Proxies that share
+  # the database share these records. The first start imports player-activity.properties and
+  # teleport-preferences.properties and renames each with an .imported suffix.
   enabled: false
   fallback-to-memory: false
   # APOLUNE_MARIADB_URL, APOLUNE_MARIADB_USERNAME, and APOLUNE_MARIADB_PASSWORD

@@ -26,13 +26,14 @@ public final class ConfigAuthority implements AutoCloseable {
     private final byte[] secret;
     private final ApoluneLog log;
     private final Set<String> linked = ConcurrentHashMap.newKeySet();
-    private volatile byte[] config;
+    private volatile AppConfig config;
 
     public ConfigAuthority(ProxyServer proxy, AppConfig configuration, ApoluneLog log) throws IOException {
         this.proxy = proxy;
         this.log = log;
         secret = LinkAuthentication.secret(System.getenv("APOLUNE_LINK_SECRET"));
-        config = encode(configuration);
+        encode(configuration, "");
+        config = configuration;
         String address = configuration.backendLink.bindHost + ":" + configuration.backendLink.port;
         try {
             server = HttpServer.create(new InetSocketAddress(configuration.backendLink.bindHost,
@@ -53,7 +54,8 @@ public final class ConfigAuthority implements AutoCloseable {
         }
     }
 
-    public static byte[] encode(AppConfig config) throws IOException {
+    /** Encodes the settings for {@code server}, whose vanilla overrides may differ from the network default. */
+    public static byte[] encode(AppConfig config, String server) throws IOException {
         Map<String, String> backendMessages = new LinkedHashMap<>();
         config.messages.templates().forEach((key, value) -> {
             if (key.startsWith("backend.")) {
@@ -61,10 +63,11 @@ public final class ConfigAuthority implements AutoCloseable {
             }
         });
         return new BackendSettings(config.formats.responsePrefix, config.utilities.enabled,
-                config.utilities.teleportRequestTimeoutSeconds, backendMessages).encode();
+                config.utilities.teleportRequestTimeoutSeconds, backendMessages,
+                config.utilities.vanillaOverrides(server)).encode();
     }
 
-    public void update(byte[] replacement) {
+    public void update(AppConfig replacement) {
         config = replacement;
     }
 
@@ -105,7 +108,7 @@ public final class ConfigAuthority implements AutoCloseable {
             if (linked.add(backend)) {
                 log.info("Apolune backend \"" + backend + "\" linked from " + remote);
             }
-            byte[] bytes = config;
+            byte[] bytes = encode(config, backend);
             exchange.getResponseHeaders().set("Cache-Control", "no-store");
             exchange.getResponseHeaders().set(LinkAuthentication.SIGNATURE,
                     LinkAuthentication.sign(secret, "response", backend, nonce, bytes));

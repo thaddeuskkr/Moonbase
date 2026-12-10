@@ -20,21 +20,37 @@ import java.util.regex.Pattern;
 public final class UtilityCommands<P> {
     public static final Set<String> PROXY_COMMANDS = Set.of(
             "tpa", "tpahere", "tpaall", "tpaccept", "tpyes", "tpdeny", "tpno", "tpacancel", "tpcancel",
-            "tpauto", "tptoggle", "tp", "teleport", "tele", "tp2p", "call", "tpask", "tpo", "tphere", "tpohere",
-            "tpall", "tpoffline", "back", "sudo", "vanish");
-    public static final Set<String> NETWORK_ACTIVITY_COMMANDS = Set.of("playtime", "seen", "list", "ping", "whois");
+            "tpauto", "tptoggle", "tp", "teleport", "tele", "tp2p", "call", "tpask", "tpo", "tphere", "s", "tpohere",
+            "tpall", "tpoffline", "otp", "offlinetp", "tpoff", "back", "return", "sudo", "vanish", "v");
+    /**
+     * Vanilla command names Apolune can take over for players. {@code tp} also covers vanilla's {@code teleport}.
+     * The vanilla command stays available as {@code /minecraft:<name>}.
+     */
+    public static final List<String> VANILLA_OVERRIDES = List.of(
+            "gamemode", "give", "time", "weather", "clear", "xp", "enchant", "tp", "list");
+    public static final Set<String> NETWORK_ACTIVITY_COMMANDS = Set.of(
+            "playtime", "seen", "list", "online", "playerlist", "plist", "who", "ping", "pong", "whois");
     public static final List<String> COMMANDS = List.of(
             "tpa", "tpahere", "tpaall", "tpaccept", "tpyes", "tpdeny", "tpno", "tpacancel", "tpcancel", "tpauto",
-            "tptoggle", "tp", "teleport", "tele", "tp2p", "call", "tpask", "tpo", "tphere", "tpohere", "tpall",
-            "tpoffline", "tppos", "jump", "j", "bottom",
-            "home", "sethome", "delhome", "renamehome", "homes", "warp", "setwarp", "delwarp", "warps", "warpinfo",
-            "spawn", "setspawn", "back", "world", "sudo", "invsee", "vanish", "unlimited",
-            "fly", "flyspeed", "walkspeed", "speed", "heal", "feed", "repair", "extinguish", "ext", "invuln", "god",
-            "enderchest", "ec", "workbench", "wb", "anvil", "grindstone", "stonecutter", "cartographytable",
-            "smithingtable", "loom", "wastebin", "disposal", "top", "near", "bed", "rules", "motd",
-            "playtime", "seen", "list", "ping", "whois", "depth", "compass", "getpos", "rest", "hat",
-            "more", "item", "give", "itemdb", "itemname", "itemlore", "enchant", "exp", "clearinventory", "ci",
-            "gamemode", "time", "weather", "day", "night", "serverinfo");
+            "tptoggle", "tp", "teleport", "tele", "tp2p", "call", "tpask", "tpo", "tphere", "s", "tpohere", "tpall",
+            "tpoffline", "otp", "offlinetp", "tpoff", "tppos", "jump", "j", "jumpto", "bottom",
+            "home", "sethome", "createhome", "delhome", "remhome", "rmhome", "renamehome", "homes",
+            "warp", "setwarp", "createwarp", "delwarp", "remwarp", "rmwarp", "warps", "warpinfo",
+            "spawn", "setspawn", "back", "return", "world", "sudo", "invsee", "vanish", "v", "unlimited", "ul", "unl",
+            "fly", "flyspeed", "fspeed", "walkspeed", "wspeed", "speed", "heal", "feed", "eat", "repair", "fix",
+            "extinguish", "ext", "invuln", "god", "godmode", "tgm",
+            "enderchest", "ec", "echest", "workbench", "wb", "craft", "wbench", "anvil", "grindstone", "stonecutter",
+            "cartographytable", "carttable", "smithingtable", "smithtable", "loom", "wastebin", "disposal", "trash",
+            "top", "near", "nearby", "bed", "rules", "motd",
+            "playtime", "seen", "list", "online", "playerlist", "plist", "who", "ping", "pong", "whois",
+            "depth", "height", "compass", "direction",
+            "getpos", "coords", "position", "whereami", "getlocation", "getloc", "rest", "hat", "head",
+            "more", "item", "i", "give", "itemdb", "itemname", "iname", "itemrename", "irename",
+            "itemlore", "lore", "ilore", "enchant", "enchantment", "exp", "xp",
+            "clearinventory", "ci", "clean", "clear", "clearinvent",
+            "gamemode", "gm", "gmc", "creative", "creativemode", "gms", "survival", "survivalmode",
+            "gma", "adventure", "adventuremode", "gmsp", "sp", "spec", "spectator", "gmt",
+            "time", "day", "night", "weather", "sun", "rain", "storm", "serverinfo", "mem", "memory");
 
     public static List<String> backendCommands(boolean networked) {
         if (!networked) {
@@ -187,6 +203,7 @@ public final class UtilityCommands<P> {
 
     public void execute(P player, String alias, String[] args) {
         String command = canonical(alias);
+        args = implied(player, alias, args);
         if (!settings.get().utilitiesEnabled()) {
             respond(player, "disabled", "<red>Apolune utilities are currently unavailable on this server.</red>");
             return;
@@ -196,6 +213,10 @@ public final class UtilityCommands<P> {
             return;
         }
         String first = args.length == 0 ? "" : args[0];
+        if (TARGETED.contains(command)) {
+            targeted(player, command, args);
+            return;
+        }
         try {
             switch (command) {
                 case "tpa", "tpahere" -> request(player, first, command.equals("tpahere"), true);
@@ -252,12 +273,11 @@ public final class UtilityCommands<P> {
                 case "itemdb" -> itemInfo(player, first);
                 case "give" -> give(player, args);
                 case "exp" -> experience(player, args);
-                case "item", "more", "hat", "rest", "gamemode", "time", "weather", "day", "night", "serverinfo",
-                        "itemname", "itemlore", "enchant", "clearinventory" -> operation(player, command, args);
+                case "item", "more", "hat", "time", "weather", "day", "night", "serverinfo",
+                        "itemname", "itemlore", "enchant" -> operation(player, player, command, args, true);
                 case "near" -> nearby(player);
                 case "rules", "motd" -> respond(player, command, "<gray>No " + command + " have been configured.</gray>");
-                case "flyspeed", "walkspeed", "speed" -> speed(player, command, args);
-                case "fly", "heal", "feed", "repair", "extinguish", "invuln" -> gameplay(player, command, 0);
+                case "repair" -> gameplay(player, player, command, true);
                 case "enderchest", "workbench", "anvil", "grindstone", "stonecutter", "cartographytable",
                         "smithingtable", "loom", "wastebin" -> openMenu(player, command);
                 case "sudo" -> sudo(player, args);
@@ -778,7 +798,7 @@ public final class UtilityCommands<P> {
                 Map.of("players", visible.isEmpty() ? "—" : String.join(", ", visible)));
     }
 
-    private void speed(P player, String command, String[] args) {
+    private void speed(P sender, P player, String command, String[] args, boolean report) {
         String kind = command;
         int index = 0;
         if (command.equals("speed")) {
@@ -796,14 +816,19 @@ public final class UtilityCommands<P> {
                     Map<String, String> values = Map.of("player", platform.name(player),
                             "old", previous == null ? "unknown" : previous, "new", Integer.toString(speed));
                     boolean changed = platform.gameplay(player, kind, speed / 10.0F);
-                    if (kind.equals("flyspeed")) {
-                        respond(player, changed ? "flyspeed-complete" : "flyspeed-failed", changed
-                                ? "<green>Set flying speed from <old> to <new> for <player>.</green>"
-                                : "<red>Your flying speed could not be changed.</red>", values);
-                    } else {
-                        respond(player, changed ? "walkspeed-complete" : "walkspeed-failed", changed
-                                ? "<green>Set walking speed from <old> to <new> for <player>.</green>"
-                                : "<red>Your walking speed could not be changed.</red>", values);
+                    String fallback = kind.equals("flyspeed")
+                            ? changed ? "<green>Set flying speed from <old> to <new> for <player>.</green>"
+                            : "<red>Flying speed could not be changed for <player>.</red>"
+                            : changed ? "<green>Set walking speed from <old> to <new> for <player>.</green>"
+                            : "<red>Walking speed could not be changed for <player>.</red>";
+                    String key = kind + (changed ? "-complete" : "-failed");
+                    if (!changed) {
+                        respond(sender, key, fallback, values);
+                        return;
+                    }
+                    respond(player, key, fallback, values);
+                    if (!same(sender, player) && report) {
+                        respond(sender, key, fallback, values);
                     }
                     return;
                 }
@@ -811,10 +836,72 @@ public final class UtilityCommands<P> {
         } catch (NumberFormatException ignored) {
         }
         if (command.equals("flyspeed")) {
-            respond(player, "flight-speed-usage", "<red>Usage: /flyspeed <0–10></red>");
+            respond(sender, "flight-speed-usage", "<red>Usage: /flyspeed <0–10> [player]</red>");
         } else {
-            respond(player, "speed-usage", "<red>Usage: /speed [walk|fly] [0–10]</red>");
+            respond(sender, "speed-usage", "<red>Usage: /speed [walk|fly] [0–10] [player]</red>");
         }
+    }
+
+    private static final Set<String> TARGETED = Set.of("gamemode", "heal", "feed", "rest", "extinguish", "fly",
+            "invuln", "clearinventory", "walkspeed", "flyspeed", "speed");
+
+    /**
+     * Runs a command that accepts an optional EssentialsX-style target after its own arguments: a player name or
+     * unique prefix, {@code @s} or {@code @p} for yourself, or {@code *} for everyone online.
+     */
+    private void targeted(P sender, String command, String[] args) {
+        int arity = switch (command) {
+            case "gamemode", "walkspeed", "flyspeed" -> 1;
+            case "speed" -> args.length > 0 && Set.of("walk", "fly").contains(args[0].toLowerCase(Locale.ROOT)) ? 2 : 1;
+            default -> 0;
+        };
+        String token = args.length == arity + 1 ? args[arity] : null;
+        String[] own = token == null ? args : Arrays.copyOf(args, arity);
+        List<P> subjects = token == null ? List.of(sender) : targets(sender, command, token, true);
+        if (subjects == null) {
+            return;
+        }
+        boolean report = subjects.size() <= 8;
+        for (P subject : subjects) {
+            switch (command) {
+                case "gamemode", "rest", "clearinventory" -> operation(sender, subject, command, own, report);
+                case "walkspeed", "flyspeed", "speed" -> speed(sender, subject, command, own, report);
+                default -> gameplay(sender, subject, command, report);
+            }
+        }
+        if (!report) {
+            respond(sender, "applied-all", "<green>Ran /<command> for <count> players.</green>",
+                    Map.of("command", command, "count", Integer.toString(subjects.size())));
+        }
+    }
+
+    /**
+     * Resolves an EssentialsX-style target. {@code *} and {@code **} select every online player you can see and need
+     * {@code apolune.command.<command>.all}; targeting someone else needs {@code .others} when {@code othersGated}.
+     * Returns null after telling the sender why nobody matched.
+     */
+    private List<P> targets(P sender, String command, String token, boolean othersGated) {
+        if (token.equals("*") || token.equals("**")) {
+            if (!platform.allowed(sender, "apolune.command." + command + ".all")) {
+                respond(sender, "no-permission", "<red>You do not have permission to do that.</red>");
+                return null;
+            }
+            List<P> everyone = platform.players().stream().filter(other -> platform.canSee(sender, other)).toList();
+            if (everyone.isEmpty()) {
+                respond(sender, "target-unavailable", "<red>That player is not online or cannot be targeted.</red>");
+                return null;
+            }
+            return everyone;
+        }
+        P found = target(sender, token);
+        if (found == null) {
+            return null;
+        }
+        if (othersGated && !same(sender, found) && !platform.allowed(sender, "apolune.command." + command + ".others")) {
+            respond(sender, "no-permission", "<red>You do not have permission to do that.</red>");
+            return null;
+        }
+        return List.of(found);
     }
 
     private void direct(P player, String command, String[] args) {
@@ -841,8 +928,8 @@ public final class UtilityCommands<P> {
             respond(player, "teleporting-all", "<green>Teleporting all players...</green>");
         }
         DirectTeleports.execute(player, command, args, platform.players(), name -> {
-            P found = platform.find(name);
-            return found != null && platform.canSee(player, found) ? found : null;
+            List<P> found = matches(player, name);
+            return found.size() == 1 ? found.getFirst() : null;
         }, platform::canSee, this::teleportDisabled,
                 platform.allowed(player, "apolune.command." + command + ".others"), (moving, destination) -> {
                     if (moveToPlayer(moving, destination) && !same(moving, player) && !command.equals("tpall")) {
@@ -974,24 +1061,27 @@ public final class UtilityCommands<P> {
     }
 
     private void give(P player, String[] args) {
-        P recipient = args.length >= 2 ? target(player, args[0]) : null;
-        if (recipient == null) {
-            if (args.length < 2) {
-                respond(player, "give-usage", "<red>Usage: /give [player] [item] [amount]</red>");
-            }
+        if (args.length < 2) {
+            respond(player, "give-usage", "<red>Usage: /give [player|*] [item] [amount]</red>");
+            return;
+        }
+        List<P> recipients = targets(player, "give", args[0], false);
+        if (recipients == null) {
             return;
         }
         String[] item = Arrays.copyOfRange(args, 1, args.length);
-        Map<String, String> values = Map.of("player", platform.name(recipient), "sender", platform.name(player),
-                "item", itemName(recipient, item[0]), "amount", Integer.toString(UtilityArguments.itemCount(item)));
-        if (!platform.operation(recipient, "item", item)) {
-            respond(player, "give-failed",
-                    "<red>That item does not exist or is disabled, or the amount is not between 1 and 2304.</red>", values);
-            return;
-        }
-        respond(player, "give-complete", "<green>Giving <amount> of <item> to <player>.</green>", values);
-        if (!same(player, recipient)) {
-            respond(recipient, "give-received", "<green><sender> gave you <amount> × <item>.</green>", values);
+        for (P recipient : recipients) {
+            Map<String, String> values = Map.of("player", platform.name(recipient), "sender", platform.name(player),
+                    "item", itemName(recipient, item[0]), "amount", Integer.toString(UtilityArguments.itemCount(item)));
+            if (!platform.operation(recipient, "item", item)) {
+                respond(player, "give-failed",
+                        "<red>That item does not exist or is disabled, or the amount is not between 1 and 2304.</red>", values);
+                return;
+            }
+            respond(player, "give-complete", "<green>Giving <amount> of <item> to <player>.</green>", values);
+            if (!same(player, recipient)) {
+                respond(recipient, "give-received", "<green><sender> gave you <amount> × <item>.</green>", values);
+            }
         }
     }
 
@@ -1000,7 +1090,7 @@ public final class UtilityCommands<P> {
         return id == null ? input : id;
     }
 
-    private void operation(P player, String command, String[] args) {
+    private void operation(P sender, P player, String command, String[] args, boolean report) {
         if (command.equals("serverinfo")) {
             respond(player, "server-memory", "<gray>Java heap in use: <used> MiB, max: <max> MiB.</gray>",
                     Map.of("used", Long.toString((Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory()) >> 20),
@@ -1120,14 +1210,21 @@ public final class UtilityCommands<P> {
             }
             case "clearinventory" -> {
                 success = "<green>Cleared all inventory items from <player>.</green>";
-                failure = "<red>/clearinventory only clears your own inventory and takes no arguments.</red>";
+                failure = "<red>The inventory of <player> could not be cleared.</red>";
             }
             default -> throw new IllegalArgumentException("Unknown operation " + command);
         }
-        if (platform.operation(player, command, args)) {
-            respond(player, key, success, values);
-        } else {
-            respond(player, command + "-failed", failure, values);
+        if (!platform.operation(player, command, args)) {
+            respond(sender, command + "-failed", failure, values);
+            return;
+        }
+        respond(player, key, success, values);
+        if (!same(sender, player) && report) {
+            if (command.equals("rest")) {
+                respond(sender, "rest-other", "<green>Resting <player>.</green>", values);
+            } else {
+                respond(sender, key, success, values);
+            }
         }
     }
 
@@ -1137,7 +1234,11 @@ public final class UtilityCommands<P> {
     }
 
     private void experience(P player, String[] args) {
-        String action = args.length == 0 ? "show" : args[0].toLowerCase(Locale.ROOT);
+        String action = args.length == 0 ? "show" : switch (args[0].toLowerCase(Locale.ROOT)) {
+            case "add" -> "give";
+            case "query" -> "show";
+            default -> args[0].toLowerCase(Locale.ROOT);
+        };
         boolean amountRequired = Set.of("give", "set").contains(action);
         if (!Set.of("show", "reset", "set", "give").contains(action)
                 || args.length > (amountRequired ? 3 : 2) || (amountRequired && args.length < 2)) {
@@ -1145,63 +1246,84 @@ public final class UtilityCommands<P> {
             return;
         }
         boolean hasTarget = args.length == (amountRequired ? 3 : 2);
-        P subject = player;
-        if (hasTarget) {
-            if (!platform.allowed(player, "apolune.command.exp.others")) {
-                respond(player, "no-permission", "<red>You do not have permission to do that.</red>");
-                return;
-            }
-            subject = target(player, args[1]);
-            if (subject == null) {
-                return;
-            }
-        }
-        String level = Integer.toString(platform.experienceLevel(subject));
-        if (action.equals("show")) {
-            respond(player, "experience", "<gray><player> is at level <level>.</gray>",
-                    Map.of("player", platform.name(subject), "level", level));
+        List<P> subjects = hasTarget ? targets(player, "exp", args[1], true) : List.of(player);
+        if (subjects == null) {
             return;
         }
-        if (!platform.allowed(player, "apolune.command.exp.change")) {
+        if (!action.equals("show") && !platform.allowed(player, "apolune.command.exp.change")) {
             respond(player, "no-permission", "<red>You do not have permission to do that.</red>");
             return;
         }
         String amount = amountRequired ? args[args.length - 1] : "0";
-        if (!platform.operation(subject, "exp", new String[]{action, amount})) {
-            respond(player, "exp-failed", "<red>Experience levels must be a whole number from 0 to 10000.</red>");
-            return;
-        }
-        Map<String, String> values = Map.of("player", platform.name(subject), "amount", amount, "old", level,
-                "new", Integer.toString(platform.experienceLevel(subject)));
-        switch (action) {
-            case "give" -> respond(player, "exp-given",
-                    "<green><player> now has level <new> (was <old>) after receiving <amount> levels.</green>", values);
-            case "set" -> respond(player, "exp-set",
-                    "<green><player> now has level <new> (was <old>).</green>", values);
-            default -> respond(player, "exp-reset",
-                    "<green><player> now has level 0 (was <old>).</green>", values);
+        for (P subject : subjects) {
+            String level = Integer.toString(platform.experienceLevel(subject));
+            if (action.equals("show")) {
+                respond(player, "experience", "<gray><player> is at level <level>.</gray>",
+                        Map.of("player", platform.name(subject), "level", level));
+                continue;
+            }
+            if (!platform.operation(subject, "exp", new String[]{action, amount})) {
+                respond(player, "exp-failed", "<red>Experience levels must be a whole number from 0 to 10000.</red>");
+                return;
+            }
+            Map<String, String> values = Map.of("player", platform.name(subject), "amount", amount, "old", level,
+                    "new", Integer.toString(platform.experienceLevel(subject)));
+            switch (action) {
+                case "give" -> respond(player, "exp-given",
+                        "<green><player> now has level <new> (was <old>) after receiving <amount> levels.</green>", values);
+                case "set" -> respond(player, "exp-set",
+                        "<green><player> now has level <new> (was <old>).</green>", values);
+                default -> respond(player, "exp-reset",
+                        "<green><player> now has level 0 (was <old>).</green>", values);
+            }
         }
     }
 
-    private void gameplay(P player, String command, float value) {
+    /** Runs a player-state command on {@code player}, telling {@code sender} when they targeted someone else. */
+    private void gameplay(P sender, P player, String command, boolean report) {
         String item = command.equals("repair") ? itemName(player, "") : "";
-        if (!platform.gameplay(player, command, value)) {
-            respond(player, command + "-failed", switch (command) {
-                case "fly" -> "<red>Your flight could not be toggled.</red>";
-                case "heal" -> "<red>You could not be healed.</red>";
-                case "feed" -> "<red>Your hunger could not be restored.</red>";
+        Map<String, String> named = Map.of("player", platform.name(player), "item", item);
+        boolean other = !same(sender, player);
+        if (!platform.gameplay(player, command, 0)) {
+            respond(sender, command + "-failed", switch (command) {
+                case "fly" -> "<red>Flight could not be toggled for <player>.</red>";
+                case "heal" -> "<red><player> could not be healed.</red>";
+                case "feed" -> "<red><player>'s hunger could not be restored.</red>";
                 case "repair" -> "<red>This item cannot be repaired, or it does not need repairing.</red>";
-                case "extinguish" -> "<red>The fire on you could not be put out.</red>";
-                default -> "<red>Your invulnerability could not be toggled.</red>";
-            });
+                case "extinguish" -> "<red>The fire on <player> could not be put out.</red>";
+                default -> "<red>Invulnerability could not be toggled for <player>.</red>";
+            }, named);
             return;
         }
         switch (command) {
-            case "fly", "invuln" -> toggled(player, command, platform.ability(player, command));
-            case "heal" -> respond(player, "heal-complete", "<green>You have been healed.</green>");
-            case "feed" -> respond(player, "feed-complete", "<green>Your appetite was sated.</green>");
-            case "repair" -> respond(player, "repair-complete", "<green>You have successfully repaired your: <item>.</green>", Map.of("item", item));
-            default -> respond(player, "extinguish-complete", "<green>You extinguished yourself.</green>");
+            case "fly", "invuln" -> {
+                boolean enabled = platform.ability(player, command);
+                toggled(player, command, enabled);
+                if (other && report) {
+                    String key = command + (enabled ? "-enabled" : "-disabled");
+                    respond(sender, key, TOGGLES.get(key), named);
+                }
+            }
+            case "heal" -> {
+                respond(player, "heal-complete", "<green>You have been healed.</green>");
+                if (other && report) {
+                    respond(sender, "heal-other", "<green>Healed <player>.</green>", named);
+                }
+            }
+            case "feed" -> {
+                respond(player, "feed-complete", "<green>Your appetite was sated.</green>");
+                if (other && report) {
+                    respond(sender, "feed-other", "<green>You satiated the appetite of <player>.</green>", named);
+                }
+            }
+            case "repair" -> respond(player, "repair-complete", "<green>You have successfully repaired your: <item>.</green>", named);
+            default -> {
+                if (!other) {
+                    respond(player, "extinguish-complete", "<green>You extinguished yourself.</green>");
+                } else if (report) {
+                    respond(sender, "extinguish-other", "<green>You extinguished <player>.</green>", named);
+                }
+            }
         }
     }
 
@@ -1248,31 +1370,108 @@ public final class UtilityCommands<P> {
         }
     }
 
-    private P target(P player, String name) {
-        P result = platform.find(name);
-        if (result == null || !platform.canSee(player, result)) {
-            respond(player, "target-unavailable", "<red>That player is not online or cannot be targeted.</red>");
-            return null;
+    /**
+     * Finds a player {@code viewer} can see, EssentialsX style: an exact name, {@code @s} or {@code @p} for the viewer,
+     * or a name prefix that matches exactly one visible player.
+     */
+    private P target(P viewer, String name) {
+        List<P> matches = matches(viewer, name);
+        if (matches.size() == 1) {
+            return matches.getFirst();
         }
-        return result;
+        if (matches.isEmpty()) {
+            respond(viewer, "target-unavailable", "<red>That player is not online or cannot be targeted.</red>");
+        } else {
+            respond(viewer, "target-ambiguous", "<red>More than one player matches <name>. Type more of their name.</red>",
+                    Map.of("name", name));
+        }
+        return null;
     }
 
+    /** Returns the exact or {@code @s}/{@code @p} match, else up to two visible players whose names start with {@code name}. */
+    private List<P> matches(P viewer, String name) {
+        if (name.equalsIgnoreCase("@s") || name.equalsIgnoreCase("@p")) {
+            return List.of(viewer);
+        }
+        P exact = platform.find(name);
+        if (exact != null && platform.canSee(viewer, exact)) {
+            return List.of(exact);
+        }
+        String prefix = name.toLowerCase(Locale.ROOT);
+        return prefix.isEmpty() ? List.of() : platform.players().stream()
+                .filter(other -> platform.canSee(viewer, other)
+                        && platform.name(other).toLowerCase(Locale.ROOT).startsWith(prefix)).limit(2).toList();
+    }
+
+    /** Maps an alias, including the EssentialsX-style aliases, to the command that implements it. */
     public static String canonical(String command) {
         return switch (command) {
             case "tpcancel" -> "tpacancel";
             case "tpyes" -> "tpaccept";
             case "tpno" -> "tpdeny";
-            case "god" -> "invuln";
-            case "j" -> "jump";
+            case "god", "godmode", "tgm" -> "invuln";
+            case "j", "jumpto" -> "jump";
             case "teleport", "tele", "tp2p" -> "tp";
             case "call", "tpask" -> "tpa";
-            case "ci" -> "clearinventory";
+            case "s" -> "tphere";
+            case "otp", "offlinetp", "tpoff" -> "tpoffline";
+            case "createhome" -> "sethome";
+            case "remhome", "rmhome" -> "delhome";
+            case "createwarp" -> "setwarp";
+            case "remwarp", "rmwarp" -> "delwarp";
+            case "return" -> "back";
+            case "v" -> "vanish";
+            case "ul", "unl" -> "unlimited";
+            case "fspeed" -> "flyspeed";
+            case "wspeed" -> "walkspeed";
+            case "eat" -> "feed";
+            case "fix" -> "repair";
+            case "ci", "clean", "clear", "clearinvent" -> "clearinventory";
             case "ext" -> "extinguish";
-            case "ec" -> "enderchest";
-            case "wb" -> "workbench";
-            case "disposal" -> "wastebin";
+            case "ec", "echest" -> "enderchest";
+            case "wb", "craft", "wbench" -> "workbench";
+            case "carttable" -> "cartographytable";
+            case "smithtable" -> "smithingtable";
+            case "disposal", "trash" -> "wastebin";
+            case "nearby" -> "near";
+            case "online", "playerlist", "plist", "who" -> "list";
+            case "pong" -> "ping";
+            case "height" -> "depth";
+            case "direction" -> "compass";
+            case "coords", "position", "whereami", "getlocation", "getloc" -> "getpos";
+            case "head" -> "hat";
+            case "i" -> "item";
+            case "iname", "itemrename", "irename" -> "itemname";
+            case "lore", "ilore" -> "itemlore";
+            case "enchantment" -> "enchant";
+            case "xp" -> "exp";
+            case "gm", "gmc", "creative", "creativemode", "gms", "survival", "survivalmode", "gma", "adventure",
+                 "adventuremode", "gmsp", "sp", "spec", "spectator", "gmt" -> "gamemode";
+            case "sun", "rain", "storm" -> "weather";
+            case "mem", "memory" -> "serverinfo";
             default -> command;
         };
+    }
+
+    /** Adds the argument an alias such as {@code /gmc} or {@code /sun} stands for. */
+    private String[] implied(P player, String alias, String[] args) {
+        String value = switch (alias) {
+            case "gmc", "creative", "creativemode" -> "creative";
+            case "gms", "survival", "survivalmode" -> "survival";
+            case "gma", "adventure", "adventuremode" -> "adventure";
+            case "gmsp", "sp", "spec", "spectator" -> "spectator";
+            case "gmt" -> "creative".equals(platform.current(player, "gamemode")) ? "survival" : "creative";
+            case "sun" -> "clear";
+            case "rain", "storm" -> "rain";
+            default -> null;
+        };
+        if (value == null) {
+            return args;
+        }
+        String[] expanded = new String[args.length + 1];
+        expanded[0] = value;
+        System.arraycopy(args, 0, expanded, 1, args.length);
+        return expanded;
     }
 
     public boolean allowed(P player, String command) {

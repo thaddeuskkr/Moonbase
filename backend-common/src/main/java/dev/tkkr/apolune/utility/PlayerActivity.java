@@ -124,6 +124,11 @@ public final class PlayerActivity {
         return new View(id, entry.name, entry.server, entry.lastSeen, online, Map.copyOf(totals));
     }
 
+    /** Returns every recorded player, for importing this file into another store. */
+    public synchronized java.util.List<View> all() {
+        return entries.keySet().stream().map(this::find).toList();
+    }
+
     public void flush() throws IOException {
         synchronized (writeLock) {
             Properties data = snapshot();

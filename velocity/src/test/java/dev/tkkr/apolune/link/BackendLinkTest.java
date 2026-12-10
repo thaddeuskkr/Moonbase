@@ -91,4 +91,15 @@ class BackendLinkTest {
             assertTrue(standalone.getFirst().contains("running standalone"), standalone.toString());
         }
     }
+
+    @Test
+    void carriesVanillaOverridesAndTreatsTeleportAsTp() throws Exception {
+        var settings = new BackendSettings("", true, 60, Map.of(), java.util.Set.of("tp", "gamemode"));
+        var decoded = BackendSettings.decode(settings.encode());
+
+        assertEquals(settings, decoded);
+        assertTrue(decoded.overrides("teleport") && decoded.overrides("gamemode"));
+        assertTrue(!decoded.overrides("give") && !BackendSettings.UNAVAILABLE.overrides("gamemode"));
+        assertTrue(BackendSettings.decode(new BackendSettings("", true, 60, Map.of()).encode()).vanillaOverrides().isEmpty());
+    }
 }

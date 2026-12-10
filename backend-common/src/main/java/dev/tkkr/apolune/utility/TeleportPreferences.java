@@ -10,10 +10,19 @@ import java.util.Properties;
 import java.util.UUID;
 
 public final class TeleportPreferences {
-    private record Preference(boolean autoAccept, boolean enabled) {
+    public record Preference(boolean autoAccept, boolean enabled) {
+        /** Applies a toggle of auto-accept or of teleport availability; {@code requested} null flips the setting. */
+        public Preference toggle(boolean automatic, Boolean requested) {
+            boolean next = requested == null ? !(automatic ? autoAccept : enabled) : requested;
+            return automatic ? new Preference(next, enabled) : new Preference(autoAccept, next);
+        }
+
+        public boolean value(boolean automatic) {
+            return automatic ? autoAccept : enabled;
+        }
     }
 
-    private static final Preference DEFAULT = new Preference(false, true);
+    public static final Preference DEFAULT = new Preference(false, true);
 
     private final Path path;
     private volatile Map<UUID, Preference> players = Map.of();
@@ -43,6 +52,11 @@ public final class TeleportPreferences {
         }
     }
 
+    /** Returns every stored non-default preference, for importing this file into another store. */
+    public Map<UUID, Preference> all() {
+        return players;
+    }
+
     public boolean autoAccept(UUID player) {
         return players.getOrDefault(player, DEFAULT).autoAccept();
     }
@@ -53,8 +67,8 @@ public final class TeleportPreferences {
 
     public synchronized boolean update(UUID player, boolean automatic, Boolean requested) throws IOException {
         Preference current = players.getOrDefault(player, DEFAULT);
-        boolean next = requested == null ? !(automatic ? current.autoAccept() : current.enabled()) : requested;
-        Preference replacement = automatic ? new Preference(next, current.enabled()) : new Preference(current.autoAccept(), next);
+        Preference replacement = current.toggle(automatic, requested);
+        boolean next = replacement.value(automatic);
         if (replacement.equals(current)) {
             return next;
         }

@@ -6,14 +6,18 @@ import java.util.Set;
 public final class ChatCommandNames {
     private static final Map<String, String> ALIASES = Map.ofEntries(
             Map.entry("ch", "channel"), Map.entry("msg", "message"), Map.entry("tell", "message"),
-            Map.entry("w", "message"), Map.entry("r", "reply"), Map.entry("party", "group"),
+            Map.entry("w", "message"), Map.entry("m", "message"), Map.entry("t", "message"), Map.entry("pm", "message"),
+            Map.entry("whisper", "message"), Map.entry("r", "reply"), Map.entry("action", "me"),
+            Map.entry("describe", "me"), Map.entry("party", "group"),
             Map.entry("gc", "groupchat"), Map.entry("pc", "groupchat"), Map.entry("block", "ignore"),
-            Map.entry("bc", "broadcast"), Map.entry("spy", "socialspy"), Map.entry("g", "global"),
+            Map.entry("msgtoggle", "dmtoggle"), Map.entry("bc", "broadcast"), Map.entry("bcast", "broadcast"),
+            Map.entry("shout", "broadcast"), Map.entry("spy", "socialspy"), Map.entry("g", "global"),
             Map.entry("l", "local"));
 
     public static final Set<String> COMMANDS = Set.of(
-            "channel", "ch", "message", "msg", "tell", "w", "reply", "r", "me", "group", "party",
-            "groupchat", "gc", "pc", "ignore", "block", "dmtoggle", "broadcast", "bc", "clearchat", "socialspy", "spy",
+            "channel", "ch", "message", "msg", "tell", "w", "m", "t", "pm", "whisper", "reply", "r",
+            "me", "action", "describe", "group", "party", "groupchat", "gc", "pc", "ignore", "block",
+            "dmtoggle", "msgtoggle", "broadcast", "bc", "bcast", "shout", "clearchat", "socialspy", "spy",
             "global", "g", "local", "l", "apolune");
 
     private ChatCommandNames() {
