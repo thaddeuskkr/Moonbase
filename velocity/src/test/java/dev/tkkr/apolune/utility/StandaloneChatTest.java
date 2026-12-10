@@ -1,5 +1,6 @@
 package dev.tkkr.apolune.utility;
 
+import dev.tkkr.apolune.link.ApoluneLog;
 import dev.tkkr.apolune.link.BackendLink;
 import dev.tkkr.apolune.link.BackendSettings;
 import org.junit.jupiter.api.Test;
@@ -33,6 +34,7 @@ class StandaloneChatTest {
     private final Player alice = new Player("Alice");
     private final Player bob = new Player("Bob");
     private final Player guest = new Player("Guest");
+    private final List<String> prefixes = new ArrayList<>();
 
     @Test
     void keepsChatAndUtilityNamesDistinctInBothModes() {
@@ -49,7 +51,7 @@ class StandaloneChatTest {
 
     @Test
     void commandsAndNormalChatShareRoutesPermissionsAndPersistentState() throws Exception {
-        try (var link = BackendLink.start(new BackendSettings("", true, 60, Map.of()), ignored -> {})) {
+        try (var link = BackendLink.start(new BackendSettings("", true, 60, Map.of()), ApoluneLog.NONE)) {
             var chat = new StandaloneChat<>(platform(), link, directory, Clock.systemUTC(), ignored -> {});
             run(chat, alice, "msg", "Bob", "first");
             run(chat, bob, "r", "reply");
@@ -79,7 +81,7 @@ class StandaloneChatTest {
 
     @Test
     void socialSpyTogglesWithoutAnArgumentAndSetsExplicitValues() throws Exception {
-        try (var link = BackendLink.start(new BackendSettings("", true, 60, Map.of()), ignored -> {})) {
+        try (var link = BackendLink.start(new BackendSettings("", true, 60, Map.of()), ApoluneLog.NONE)) {
             var chat = new StandaloneChat<>(platform(), link, directory, Clock.systemUTC(), ignored -> {});
 
             run(chat, guest, "spy");
@@ -99,6 +101,20 @@ class StandaloneChatTest {
             run(chat, guest, "socialspy", "off");
             run(chat, alice, "msg", "Bob", "explicitly disabled");
             assertFalse(guest.heard("explicitly disabled"));
+        }
+    }
+
+    @Test
+    void chatLinesOmitTheResponsePrefix() throws Exception {
+        try (var link = BackendLink.start(new BackendSettings("P ", true, 60, Map.of()), ApoluneLog.NONE)) {
+            var chat = new StandaloneChat<>(platform(), link, directory, Clock.systemUTC(), ignored -> {});
+            assertTrue(chat.intercept(alice, "hi"));
+            run(chat, alice, "msg", "Bob", "hello");
+            run(chat, alice, "dmtoggle");
+
+            assertTrue(prefixes.contains("|<gray>[<channel>] <sender> »</gray> <message>"));
+            assertTrue(prefixes.contains("|<gray>[You → <target>]</gray> <message>"));
+            assertTrue(prefixes.stream().anyMatch(line -> line.startsWith("P |") && line.contains("Direct messages")));
         }
     }
 
@@ -124,6 +140,7 @@ class StandaloneChatTest {
                         if (values.get("message") != null) {
                             ((Player) args[0]).output().add(values.get("message"));
                         }
+                        prefixes.add(args[1] + "|" + args[2]);
                         yield null;
                     }
                     default -> throw new UnsupportedOperationException(method.getName());

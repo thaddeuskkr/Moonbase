@@ -49,17 +49,46 @@ class BackendLinkTest {
         try (var link = new BackendLink(Map.of(
                 "APOLUNE_PROXY_URL", "http://127.0.0.1:" + server.getAddress().getPort(),
                 "APOLUNE_BACKEND_ID", "lobby",
-                "APOLUNE_LINK_SECRET", secret), BackendSettings.UNAVAILABLE, message -> {
-                    if (message.equals("Apolune configuration link is connected")) {
+                "APOLUNE_LINK_SECRET", secret), BackendSettings.UNAVAILABLE, new ApoluneLog(message -> {
+                    if (message.startsWith("Apolune configuration link is connected")) {
                         connected.countDown();
                     }
-                })) {
+                }, message -> {}))) {
             assertTrue(connected.await(13, TimeUnit.SECONDS), "The link should retry without the first body finishing");
             assertEquals(configured, link.settings());
         } finally {
             releaseStalledBody.countDown();
             server.stop(0);
             executor.shutdownNow();
+        }
+    }
+
+    @Test
+    void explainsARejectedLinkAndReportsStandaloneMode() throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext(LinkAuthentication.CONFIG_PATH, exchange -> {
+            try (exchange) {
+                exchange.sendResponseHeaders(403, -1);
+            }
+        });
+        server.start();
+        var warned = new java.util.concurrent.LinkedBlockingQueue<String>();
+        var info = new java.util.ArrayList<String>();
+        try (var link = new BackendLink(Map.of(
+                "APOLUNE_PROXY_URL", "http://127.0.0.1:" + server.getAddress().getPort(),
+                "APOLUNE_BACKEND_ID", "lobby",
+                "APOLUNE_LINK_SECRET", "local-config-test-secret-at-least-32-bytes"), BackendSettings.UNAVAILABLE,
+                new ApoluneLog(info::add, warned::add))) {
+            String warning = warned.poll(10, TimeUnit.SECONDS);
+            assertTrue(warning != null && warning.contains("HTTP 403") && warning.contains("APOLUNE_LINK_SECRET")
+                    && warning.contains("\"lobby\"") && warning.contains("Utilities are unavailable"), warning);
+            assertTrue(info.getFirst().contains("linking to Velocity"), info.toString());
+        } finally {
+            server.stop(0);
+        }
+        var standalone = new java.util.ArrayList<String>();
+        try (var link = new BackendLink(Map.of(), BackendSettings.UNAVAILABLE, new ApoluneLog(standalone::add, message -> {}))) {
+            assertTrue(standalone.getFirst().contains("running standalone"), standalone.toString());
         }
     }
 }

@@ -1,6 +1,7 @@
 package dev.tkkr.apolune.paper;
 
 import dev.tkkr.apolune.placeholder.PlaceholderProtocol;
+import dev.tkkr.apolune.link.ApoluneLog;
 import dev.tkkr.apolune.link.BackendActions;
 import dev.tkkr.apolune.link.BackendLink;
 import dev.tkkr.apolune.link.LinkAuthentication;
@@ -34,11 +35,13 @@ public final class ApolunePaperPlugin extends JavaPlugin implements Listener, Pl
     private SignedCommands signedCommands;
     private BackendActions actions;
     private PaperUtilities utilities;
+    private ApoluneLog log;
 
     @Override
     public void onEnable() {
         try {
-            link = BackendLink.start(UtilityDefaults.standalone(getDataPath()), getSLF4JLogger()::info);
+            log = new ApoluneLog(getSLF4JLogger()::info, getSLF4JLogger()::warn);
+            link = BackendLink.start(UtilityDefaults.standalone(getDataPath()), log);
             initializeUtilities(link);
         } catch (IOException error) {
             throw new IllegalStateException("Could not initialize Apolune backend utilities", error);
@@ -52,7 +55,7 @@ public final class ApolunePaperPlugin extends JavaPlugin implements Listener, Pl
         getServer().getMessenger().registerOutgoingPluginChannel(this, COORDINATE_CHANNEL);
         placeholders = new PaperPlaceholders(getServer().getPluginManager(), getSLF4JLogger());
         if (signedCommands != null) {
-            actions = new BackendActions(LinkAuthentication.secret(System.getenv("APOLUNE_LINK_SECRET")));
+            actions = new BackendActions(LinkAuthentication.secret(System.getenv("APOLUNE_LINK_SECRET")), log);
             getServer().getMessenger().registerIncomingPluginChannel(this, BackendActions.CHANNEL, this);
             getServer().getMessenger().registerOutgoingPluginChannel(this, BackendActions.CHANNEL);
         }

@@ -1,5 +1,6 @@
 package dev.tkkr.apolune.minecraft;
 
+import dev.tkkr.apolune.link.ApoluneLog;
 import dev.tkkr.apolune.link.BackendActions;
 import dev.tkkr.apolune.link.BackendLink;
 import dev.tkkr.apolune.link.LinkAuthentication;
@@ -11,7 +12,8 @@ import java.util.UUID;
 public final class SignedInput {
     private static final SignedCommands BRIDGE = BackendLink.configured() ? new SignedCommands() : null;
     private static final BackendActions ACTIONS = BRIDGE == null ? null
-            : new BackendActions(LinkAuthentication.secret(System.getenv("APOLUNE_LINK_SECRET")));
+            : new BackendActions(LinkAuthentication.secret(System.getenv("APOLUNE_LINK_SECRET")), new ApoluneLog(
+                    org.slf4j.LoggerFactory.getLogger("Apolune")::info, org.slf4j.LoggerFactory.getLogger("Apolune")::warn));
 
     private SignedInput() {
     }

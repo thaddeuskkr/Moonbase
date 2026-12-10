@@ -14,7 +14,6 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
-import java.util.function.Consumer;
 
 public final class BackendLink implements AutoCloseable {
     private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(5);
@@ -29,17 +28,19 @@ public final class BackendLink implements AutoCloseable {
     private final ScheduledExecutorService executor;
     private volatile Snapshot snapshot;
 
-    public static BackendLink start(BackendSettings standalone, Consumer<String> logger) {
-        return new BackendLink(System.getenv(), standalone, logger);
+    public static BackendLink start(BackendSettings standalone, ApoluneLog log) {
+        return new BackendLink(System.getenv(), standalone, log);
     }
 
-    BackendLink(Map<String, String> env, BackendSettings standalone, Consumer<String> logger) {
+    BackendLink(Map<String, String> env, BackendSettings standalone, ApoluneLog log) {
         String value = env.get("APOLUNE_PROXY_URL");
         networked = value != null && !value.isBlank();
         snapshot = new Snapshot(networked ? BackendSettings.UNAVAILABLE : standalone, System.nanoTime());
         if (!networked) {
             client = null;
             executor = null;
+            log.info("Apolune is running standalone with its local config.properties. Set APOLUNE_PROXY_URL, "
+                    + "APOLUNE_BACKEND_ID, and APOLUNE_LINK_SECRET to link this server to Velocity.");
             return;
         }
 
@@ -57,21 +58,53 @@ public final class BackendLink implements AutoCloseable {
         client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build();
         executor = Executors.newSingleThreadScheduledExecutor(Thread.ofVirtual().name("apolune-config").factory());
         URI endpoint = origin.resolve(LinkAuthentication.CONFIG_PATH);
+        log.info("Apolune is linking to Velocity at " + origin + " as backend \"" + backend + "\"");
         executor.scheduleWithFixedDelay(new Runnable() {
+            private boolean connected;
+            private boolean everConnected;
+            private Boolean utilities;
             private String previousFailure;
+            private long failingSince;
 
             @Override
             public void run() {
                 try {
-                    snapshot = new Snapshot(fetch(endpoint, backend, secret), System.nanoTime());
-                    if (previousFailure != null) {
-                        logger.accept("Apolune configuration link is connected");
+                    BackendSettings fetched = fetch(endpoint, backend, secret);
+                    snapshot = new Snapshot(fetched, System.nanoTime());
+                    if (!connected) {
+                        log.info(previousFailure == null ? "Apolune configuration link is connected"
+                                : "Apolune configuration link is connected after "
+                                + Duration.ofNanos(System.nanoTime() - failingSince).toSeconds() + " seconds");
                     }
+                    if (!Boolean.valueOf(fetched.utilitiesEnabled()).equals(utilities)) {
+                        if (fetched.utilitiesEnabled()) {
+                            log.info("Apolune utilities are enabled by Velocity");
+                        } else {
+                            log.warn("Apolune utilities are disabled by Velocity. Set utilities.enabled to true in "
+                                    + "Velocity's config.yml to use them on this server.");
+                        }
+                        utilities = fetched.utilitiesEnabled();
+                    }
+                    connected = true;
+                    everConnected = true;
                     previousFailure = null;
                 } catch (IOException | RuntimeException error) {
-                    if (!java.util.Objects.equals(error.getMessage(), previousFailure)) {
-                        previousFailure = error.getMessage();
-                        logger.accept("Apolune configuration link: " + previousFailure);
+                    String failure = error.getMessage() != null && !error.getMessage().isBlank() ? error.getMessage()
+                            : error.getClass().getSimpleName() + " while contacting " + endpoint
+                            + ". Check APOLUNE_PROXY_URL and Velocity's backend-link bind-host and port";
+                    if (previousFailure == null) {
+                        failingSince = System.nanoTime();
+                    }
+                    if (connected) {
+                        log.warn("Apolune configuration link was lost. Utilities stay available for 60 seconds "
+                                + "using the last configuration.");
+                        connected = false;
+                    }
+                    if (!java.util.Objects.equals(failure, previousFailure)) {
+                        previousFailure = failure;
+                        log.warn("Apolune configuration link: " + failure + (everConnected
+                                ? ". Retrying every 3 seconds."
+                                : ". Utilities are unavailable until Velocity answers; retrying every 3 seconds."));
                     }
                 } catch (InterruptedException stopped) {
                     Thread.currentThread().interrupt();
@@ -128,6 +161,10 @@ public final class BackendLink implements AutoCloseable {
                 throw error;
             }
             throw new IOException("Unable to read the Velocity configuration response", failed.getCause());
+        }
+        if (response.statusCode() == 403) {
+            throw new IOException("Velocity rejected this backend (HTTP 403). Check that APOLUNE_LINK_SECRET matches "
+                    + "Velocity and APOLUNE_BACKEND_ID is \"" + backend + "\", a server name in Velocity's [servers]");
         }
         if (response.statusCode() != 200) {
             throw new IOException("Velocity returned HTTP " + response.statusCode());

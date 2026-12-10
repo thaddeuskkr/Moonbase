@@ -31,7 +31,7 @@ public final class ApoluneNeoForgeMod {
     }
 
     private void start(ServerStartingEvent event) {
-        MinecraftUtilities.start(event.getServer(), LOGGER::info);
+        MinecraftUtilities.start(event.getServer(), LOGGER);
     }
 
     private void stop(ServerStoppingEvent event) {

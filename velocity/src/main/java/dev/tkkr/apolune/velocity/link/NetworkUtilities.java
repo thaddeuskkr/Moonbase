@@ -12,6 +12,7 @@ import com.velocitypowered.api.proxy.messages.MinecraftChannelIdentifier;
 import com.velocitypowered.api.proxy.server.RegisteredServer;
 import dev.tkkr.apolune.link.BackendActions.Action;
 import dev.tkkr.apolune.link.BackendActions.Type;
+import dev.tkkr.apolune.link.ApoluneLog;
 import dev.tkkr.apolune.link.BackendActions;
 import dev.tkkr.apolune.link.LinkAuthentication;
 import dev.tkkr.apolune.utility.DirectTeleports;
@@ -64,17 +65,19 @@ public final class NetworkUtilities implements AutoCloseable {
     private final Map<Player, CrossServerBack> previousServer = new ConcurrentHashMap<>();
     private final Set<UUID> hidden = ConcurrentHashMap.newKeySet();
     private volatile AppConfig.Utilities settings;
+    private final ApoluneLog log;
 
     public NetworkUtilities(ProxyServer proxy, Object plugin, VelocityAccessController access,
                             ResponseService responses, AppConfig.Utilities settings, PlayerActivity activity,
-                            TeleportPreferences preferences) {
+                            TeleportPreferences preferences, ApoluneLog log) {
+        this.log = log;
         this.proxy = proxy;
         this.activity = activity;
         this.preferences = preferences;
         this.access = access;
         this.responses = responses;
         this.settings = settings;
-        actions = new BackendActions(LinkAuthentication.secret(System.getenv("APOLUNE_LINK_SECRET")));
+        actions = new BackendActions(LinkAuthentication.secret(System.getenv("APOLUNE_LINK_SECRET")), log);
         proxy.getChannelRegistrar().register(channel);
         for (String name : COMMANDS) {
             var command = proxy.getCommandManager().metaBuilder(name).aliases("apolune:" + name).plugin(plugin).build();
@@ -554,12 +557,24 @@ public final class NetworkUtilities implements AutoCloseable {
         var result = new CompletableFuture<String>();
         Pending waiting = new Pending(connection, result);
         pending.put(action.request(), waiting);
-        result.orTimeout(5, TimeUnit.SECONDS).whenComplete((success, error) -> pending.remove(action.request(), waiting));
+        String server = connection.getServerInfo().getName();
+        result.orTimeout(5, TimeUnit.SECONDS).whenComplete((success, error) -> {
+            pending.remove(action.request(), waiting);
+            if (error instanceof java.util.concurrent.TimeoutException && connection.getPlayer().isActive()) {
+                log.warnLimited("timeout-" + server, "Backend \"" + server + "\" did not answer a " + action.type()
+                        + " action for " + connection.getPlayer().getUsername() + " within 5 seconds. Check that it runs "
+                        + "the same Apolune version with the same APOLUNE_LINK_SECRET and APOLUNE_PROXY_URL set.");
+            }
+        });
         try {
             if (!connection.sendPluginMessage(channel, actions.encode(connection.getPlayer().getUniqueId(), action))) {
+                log.warnLimited("unsent-" + server, "Could not send a " + action.type() + " action to backend \""
+                        + server + "\" for " + connection.getPlayer().getUsername() + ".");
                 result.complete(null);
             }
         } catch (RuntimeException failure) {
+            log.warnLimited("encode-" + action.type(), "Could not send a " + action.type() + " action to backend \""
+                    + server + "\": " + failure.getMessage());
             result.completeExceptionally(failure);
         }
         return result;

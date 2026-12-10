@@ -2,6 +2,7 @@ package dev.tkkr.apolune.minecraft;
 
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.arguments.StringArgumentType;
+import dev.tkkr.apolune.link.ApoluneLog;
 import dev.tkkr.apolune.link.BackendLink;
 import dev.tkkr.apolune.link.BackendActions;
 import dev.tkkr.apolune.utility.UtilityCommands;
@@ -86,12 +87,12 @@ public final class MinecraftUtilities implements UtilityCommands.Platform<Server
         }
     }
 
-    public static void start(MinecraftServer server, java.util.function.Consumer<String> logger) {
+    public static void start(MinecraftServer server, org.slf4j.Logger logger) {
         Path directory = Path.of("config", "apolune");
         BackendLink link = null;
         try {
-            link = BackendLink.start(UtilityDefaults.standalone(directory), logger);
-            runtime = new MinecraftUtilities(server, directory, link, logger);
+            link = BackendLink.start(UtilityDefaults.standalone(directory), new ApoluneLog(logger::info, logger::warn));
+            runtime = new MinecraftUtilities(server, directory, link, logger::warn);
         } catch (IOException | RuntimeException error) {
             if (link != null) {
                 link.close();

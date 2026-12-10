@@ -45,4 +45,26 @@ class BackendProtocolTest {
         assertNull(bridge.decode(sender, reply, false));
         assertNull(bridge.execute(sender, frame, (type, value) -> fail("Replayed action")));
     }
+
+    @Test
+    void rejectedActionFramesExplainTheCauseOncePerMinute() {
+        java.util.List<String> warnings = new java.util.ArrayList<>();
+        BackendActions bridge = new BackendActions(secret, new dev.tkkr.apolune.link.ApoluneLog(message -> {}, warnings::add));
+        BackendActions stranger = new BackendActions(
+                "a-different-link-secret-of-at-least-32-bytes".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        UUID sender = UUID.randomUUID();
+        byte[] forged = stranger.encode(sender, new Action(Type.TELEPORT, "x"));
+
+        assertNull(bridge.execute(sender, forged, (type, value) -> fail("Forged action")));
+        assertNull(bridge.execute(sender, stranger.encode(sender, new Action(Type.TELEPORT, "y")),
+                (type, value) -> fail("Forged action")));
+        byte[] frame = bridge.encode(sender, new Action(Type.VANISH, "true"));
+        bridge.execute(sender, frame, (type, value) -> true);
+        bridge.execute(sender, frame, (type, value) -> fail("Replayed action"));
+
+        assertEquals(2, warnings.size(), warnings.toString());
+        org.junit.jupiter.api.Assertions.assertTrue(warnings.get(0).contains("invalid signature")
+                && warnings.get(0).contains("APOLUNE_LINK_SECRET"));
+        org.junit.jupiter.api.Assertions.assertTrue(warnings.get(1).contains("repeated VANISH"));
+    }
 }

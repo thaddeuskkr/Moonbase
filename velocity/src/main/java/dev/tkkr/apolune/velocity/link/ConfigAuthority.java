@@ -3,12 +3,16 @@ package dev.tkkr.apolune.velocity.link;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import com.velocitypowered.api.proxy.ProxyServer;
+import dev.tkkr.apolune.link.ApoluneLog;
 import dev.tkkr.apolune.link.BackendSettings;
 import dev.tkkr.apolune.link.LinkAuthentication;
 import dev.tkkr.apolune.velocity.config.AppConfig;
 
 import java.io.IOException;
+import java.net.BindException;
 import java.net.InetSocketAddress;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
@@ -20,18 +24,33 @@ public final class ConfigAuthority implements AutoCloseable {
     private final ExecutorService executor;
     private final ProxyServer proxy;
     private final byte[] secret;
+    private final ApoluneLog log;
+    private final Set<String> linked = ConcurrentHashMap.newKeySet();
     private volatile byte[] config;
 
-    public ConfigAuthority(ProxyServer proxy, AppConfig configuration) throws IOException {
+    public ConfigAuthority(ProxyServer proxy, AppConfig configuration, ApoluneLog log) throws IOException {
         this.proxy = proxy;
+        this.log = log;
         secret = LinkAuthentication.secret(System.getenv("APOLUNE_LINK_SECRET"));
         config = encode(configuration);
-        server = HttpServer.create(new InetSocketAddress(configuration.backendLink.bindHost,
-                configuration.backendLink.port), 32);
+        String address = configuration.backendLink.bindHost + ":" + configuration.backendLink.port;
+        try {
+            server = HttpServer.create(new InetSocketAddress(configuration.backendLink.bindHost,
+                    configuration.backendLink.port), 32);
+        } catch (BindException taken) {
+            throw new IOException("Could not open the backend link on " + address
+                    + ". Another process may be using the port, or bind-host is not an address of this machine", taken);
+        }
         executor = Executors.newVirtualThreadPerTaskExecutor();
         server.setExecutor(executor);
         server.createContext(LinkAuthentication.CONFIG_PATH, this::serve);
         server.start();
+        log.info("Apolune backend link is listening on http://" + address + ". Set APOLUNE_PROXY_URL on each backend "
+                + "to an address that reaches it.");
+        if (configuration.backendLink.bindHost.startsWith("127.") || configuration.backendLink.bindHost.equals("localhost")) {
+            log.info("The backend link only accepts connections from this machine. Change backend-link.bind-host "
+                    + "if backends run on another host or in a separate container.");
+        }
     }
 
     public static byte[] encode(AppConfig config) throws IOException {
@@ -64,11 +83,27 @@ public final class ConfigAuthority implements AutoCloseable {
             String backend = exchange.getRequestHeaders().getFirst(LinkAuthentication.BACKEND);
             String nonce = exchange.getRequestHeaders().getFirst(LinkAuthentication.NONCE);
             String signature = exchange.getRequestHeaders().getFirst(LinkAuthentication.SIGNATURE);
-            if (!LinkAuthentication.isBackendId(backend) || !validNonce(nonce)
-                    || !LinkAuthentication.verify(secret, "request", backend, nonce, new byte[0], signature)
-                    || proxy.getServer(backend).isEmpty()) {
+            String remote = exchange.getRemoteAddress().getAddress().getHostAddress();
+            String rejection = !LinkAuthentication.isBackendId(backend) || !validNonce(nonce)
+                    ? "it sent a malformed request. Check that the backend runs the same Apolune version"
+                    : !LinkAuthentication.verify(secret, "request", backend, nonce, new byte[0], signature)
+                    ? "its signature does not match. Check that APOLUNE_LINK_SECRET is identical on Velocity and the backend"
+                    : proxy.getServer(backend).isEmpty()
+                    ? "no server named \"" + backend + "\" exists in velocity.toml [servers]. Set APOLUNE_BACKEND_ID "
+                    + "to the backend's server name"
+                    : null;
+            if (rejection != null) {
+                String name = LinkAuthentication.isBackendId(backend) ? "\"" + backend + "\"" : "an unnamed backend";
+                log.warnLimited("config-" + remote + "-" + backend, "Apolune rejected a configuration request from "
+                        + name + " at " + remote + " because " + rejection + ".");
+                if (backend != null) {
+                    linked.remove(backend);
+                }
                 exchange.sendResponseHeaders(403, -1);
                 return;
+            }
+            if (linked.add(backend)) {
+                log.info("Apolune backend \"" + backend + "\" linked from " + remote);
             }
             byte[] bytes = config;
             exchange.getResponseHeaders().set("Cache-Control", "no-store");

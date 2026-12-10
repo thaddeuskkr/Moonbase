@@ -29,10 +29,17 @@ public final class BackendActions {
     }
 
     private final byte[] secret;
+    private final ApoluneLog log;
     private final ConcurrentHashMap<UUID, Long> accepted = new ConcurrentHashMap<>();
 
     public BackendActions(byte[] secret) {
+        this(secret, ApoluneLog.NONE);
+    }
+
+    /** Creates a codec that reports rejected frames to {@code log}, at most once a minute per cause. */
+    public BackendActions(byte[] secret, ApoluneLog log) {
         this.secret = secret.clone();
+        this.log = log;
     }
 
     public byte[] encode(UUID carrier, Action action) {
@@ -58,6 +65,8 @@ public final class BackendActions {
 
     public Action decode(UUID carrier, byte[] frame, boolean expectReply) {
         if (frame.length <= 43 || frame.length > MAX_BYTES) {
+            reject("size", "an action frame of " + frame.length + " bytes", carrier,
+                    "Check that Velocity and this server run the same Apolune version");
             return null;
         }
         int length = frame.length - 43;
@@ -66,20 +75,35 @@ public final class BackendActions {
             long timestamp = reader.readLong();
             Type type = Type.valueOf(reader.readUTF());
             String value = reader.readUTF();
-            long now = System.currentTimeMillis();
-            if (reader.available() != 0 || reply(type) != expectReply
-                    || timestamp < now - MAX_AGE_MILLIS || timestamp > now + MAX_AGE_MILLIS) {
+            if (reader.available() != 0 || reply(type) != expectReply) {
+                reject("format", "a malformed " + type + " action frame", carrier,
+                        "Check that Velocity and this server run the same Apolune version");
+                return null;
+            }
+            long skew = System.currentTimeMillis() - timestamp;
+            if (Math.abs(skew) > MAX_AGE_MILLIS) {
+                reject("clock", "a " + type + " action frame " + Math.abs(skew) / 1000 + " seconds "
+                        + (skew > 0 ? "old" : "in the future"), carrier,
+                        "Synchronize the system clocks of Velocity and its backends");
                 return null;
             }
             String signature = new String(frame, length, 43, StandardCharsets.US_ASCII);
             if (!LinkAuthentication.verify(secret, direction(type), carrier.toString(), request.toString(),
                     Arrays.copyOf(frame, length), signature)) {
+                reject("signature", "a " + type + " action frame with an invalid signature", carrier,
+                        "Check that APOLUNE_LINK_SECRET is identical on Velocity and every backend");
                 return null;
             }
             return new Action(request, type, value);
         } catch (IOException | IllegalArgumentException malformed) {
+            reject("format", "a malformed action frame", carrier,
+                    "Check that Velocity and this server run the same Apolune version");
             return null;
         }
+    }
+
+    private void reject(String cause, String frame, UUID carrier, String advice) {
+        log.warnLimited("action-" + cause, "Apolune ignored " + frame + " for player " + carrier + ". " + advice + ".");
     }
 
     public byte[] execute(UUID carrier, byte[] frame, BiPredicate<Type, String> executor) {
@@ -96,6 +120,8 @@ public final class BackendActions {
             accepted.values().removeIf(expires -> expires < now);
         }
         if (accepted.putIfAbsent(action.request(), now + MAX_AGE_MILLIS * 2) != null) {
+            reject("replay", "a repeated " + action.type() + " action frame", carrier,
+                    "Each request is applied once; repeated frames are dropped");
             return null;
         }
         String result;

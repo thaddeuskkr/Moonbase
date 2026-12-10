@@ -26,7 +26,7 @@ public final class ApoluneForgeMod {
         if (FMLEnvironment.dist != Dist.DEDICATED_SERVER) {
             return;
         }
-        ServerStartingEvent.BUS.addListener(event -> MinecraftUtilities.start(event.getServer(), LOGGER::info));
+        ServerStartingEvent.BUS.addListener(event -> MinecraftUtilities.start(event.getServer(), LOGGER));
         ServerStoppingEvent.BUS.addListener(event -> MinecraftUtilities.stop());
         RegisterCommandsEvent.BUS.addListener(event -> MinecraftUtilities.register(event.getDispatcher()));
         PlayerEvent.PlayerLoggedInEvent.BUS.addListener(event -> {

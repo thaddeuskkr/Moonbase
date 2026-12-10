@@ -11,6 +11,7 @@ import com.velocitypowered.api.plugin.PluginContainer;
 import com.velocitypowered.api.plugin.annotation.DataDirectory;
 import com.velocitypowered.api.proxy.ProxyServer;
 import com.velocitypowered.api.scheduler.ScheduledTask;
+import dev.tkkr.apolune.link.ApoluneLog;
 import dev.tkkr.apolune.core.service.ChannelRegistry;
 import dev.tkkr.apolune.core.service.ChatRouter;
 import dev.tkkr.apolune.core.service.InMemorySocialRepository;
@@ -225,8 +226,12 @@ public final class ApolunePlugin {
     public void onInitialize(ProxyInitializeEvent event) {
         try {
             AppConfig config = new ConfigLoader().load(dataDirectory);
+            ApoluneLog linkLog = new ApoluneLog(logger::info, logger::warn);
             if (config.backendLink.enabled) {
-                configAuthority = new ConfigAuthority(proxy, config);
+                configAuthority = new ConfigAuthority(proxy, config, linkLog);
+            } else {
+                logger.info("Apolune backend link is disabled. Backends run standalone, and network utilities "
+                        + "(/tpa, /vanish, /back across servers) are unavailable. Enable backend-link in config.yml to link them.");
             }
             channels = new ChannelRegistry(config.channelDefinitions());
             repository = createRepository(config);
@@ -276,7 +281,7 @@ public final class ApolunePlugin {
             PlayerActivity activity = new PlayerActivity(dataDirectory.resolve("player-activity.properties"), Clock.systemUTC());
             if (configAuthority != null) {
                 networkUtilities = new NetworkUtilities(proxy, this, access, responses, config.utilities, activity,
-                        new TeleportPreferences(dataDirectory.resolve("teleport-preferences.properties")));
+                        new TeleportPreferences(dataDirectory.resolve("teleport-preferences.properties")), linkLog);
                 registerRuntimeListener(networkUtilities);
                 registerRuntimeListener(new SignedInputBridge(proxy, networkUtilities));
                 chat.visibility(networkUtilities::canSee);
@@ -311,12 +316,20 @@ public final class ApolunePlugin {
             configureChatWarningSuppression(config.chat.suppressUnsecuredChatWarning);
             infrastructure = InfrastructureSnapshot.from(config);
             ready = true;
-            logger.info("Apolune started with {} channels, {} storage, and {} transport",
-                    channels.all().size(), repository.getClass().getSimpleName(), transport.getClass().getSimpleName());
+            logger.info("Apolune {} started with {} channels, {} storage, and {} transport",
+                    version, channels.all().size(), repository.getClass().getSimpleName(),
+                    transport.getClass().getSimpleName());
+            logger.info("Apolune utilities are {}; optional integrations: TAB {}, MiniPlaceholders {}, PacketEvents {}",
+                    config.utilities.enabled ? "enabled" : "disabled (utilities.enabled in config.yml)",
+                    present("tab"), present("miniplaceholders"), present("packetevents"));
         } catch (Exception error) {
             cleanupRuntime();
             logger.error("Apolune could not start. Any partially initialized runtime was rolled back.", error);
         }
+    }
+
+    private String present(String plugin) {
+        return proxy.getPluginManager().isLoaded(plugin) ? "found" : "not installed";
     }
 
     private void registerRuntimeListener(Object listener) {

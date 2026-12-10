@@ -33,7 +33,7 @@ class ResponseServiceTest {
         AppConfig config = new ConfigLoader().load(directory);
         ResponseService responses = new ResponseService("", config.messages);
 
-        assertEquals("Invalid command. Use /apolune help to see the commands available to you.", plain(
+        assertEquals("Invalid command.", plain(
                 responses.message(ResponseKey.ROOT_UNKNOWN)));
     }
 
@@ -55,7 +55,7 @@ class ResponseServiceTest {
         AppConfig initial = new ConfigLoader().load(directory);
         Path messagesPath = directory.resolve("messages.yml");
         Files.writeString(messagesPath, Files.readString(messagesPath).replace(
-                "<red>Invalid command. Use /apolune help to see the commands available to you.</red>",
+                "<red>Invalid command.</red>",
                 "<gold>Choose another command.</gold>"));
         Path configPath = directory.resolve("config.yml");
         Files.writeString(configPath, Files.readString(configPath).replace(

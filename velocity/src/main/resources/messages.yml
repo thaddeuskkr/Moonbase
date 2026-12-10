@@ -11,7 +11,7 @@ me:
   usage: '<red>Usage: /me <action> (maximum <max_length> characters)</red>'
 
 root:
-  unknown: '<red>Invalid command. Use /apolune help to see the commands available to you.</red>'
+  unknown: '<red>Invalid command.</red>'
   no-available: '<red>You do not have permission to use any Apolune commands.</red>'
   available: '<gray>Apolune commands: <white><commands></white></gray>'
   status: '<gray>Running <color:#cba6f7>Apolune v<version></color></gray>'

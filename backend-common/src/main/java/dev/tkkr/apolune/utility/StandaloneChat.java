@@ -458,9 +458,14 @@ public final class StandaloneChat<P> {
         tell(player, "target-unavailable", "<red>That player is not online or cannot be targeted.</red>", Map.of());
     }
 
+    /** Chat lines carry their own formatting, so only command responses get the response prefix. */
+    private static final Set<String> CHAT_LINES = Set.of("standalone-chat", "standalone-action", "standalone-broadcast",
+            "standalone-dm-in", "standalone-dm-out", "standalone-dm-spy", "standalone-group-spy");
+
     private void tell(P player, String key, String fallback, Map<String, String> values) {
         var settings = link.settings();
-        platform.message(player, settings.prefix(), settings.messages().getOrDefault(key, fallback), values);
+        platform.message(player, CHAT_LINES.contains(key) ? "" : settings.prefix(),
+                settings.messages().getOrDefault(key, fallback), values);
     }
 
     private static String words(String[] args, int start) {
