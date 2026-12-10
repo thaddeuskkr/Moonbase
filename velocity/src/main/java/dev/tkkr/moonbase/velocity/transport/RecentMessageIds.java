@@ -1,4 +1,4 @@
-package dev.tkkr.apolune.velocity.transport;
+package dev.tkkr.moonbase.velocity.transport;
 
 import java.time.Clock;
 import java.time.Duration;

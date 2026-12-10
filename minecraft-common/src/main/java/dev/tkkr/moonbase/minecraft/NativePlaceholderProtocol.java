@@ -1,4 +1,4 @@
-package dev.tkkr.apolune.minecraft;
+package dev.tkkr.moonbase.minecraft;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;

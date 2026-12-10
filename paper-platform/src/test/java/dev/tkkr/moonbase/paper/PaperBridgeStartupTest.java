@@ -1,4 +1,4 @@
-package dev.tkkr.apolune.paper;
+package dev.tkkr.moonbase.paper;
 
 import org.bukkit.Server;
 import org.bukkit.plugin.PluginManager;
@@ -18,7 +18,7 @@ class PaperBridgeStartupTest {
 
     @Test
     void enablesBridgeAndCreatesStandaloneSettings() {
-        ApolunePaperPlugin plugin = mock(ApolunePaperPlugin.class);
+        MoonbasePaperPlugin plugin = mock(MoonbasePaperPlugin.class);
         Server server = mock(Server.class);
         PluginManager pluginManager = mock(PluginManager.class);
         Messenger messenger = mock(Messenger.class);
@@ -35,9 +35,9 @@ class PaperBridgeStartupTest {
         org.junit.jupiter.api.Assertions.assertTrue(java.nio.file.Files.isRegularFile(dataPath.resolve("config.properties")));
         verify(plugin, never()).saveDefaultConfig();
         verify(pluginManager).registerEvents(plugin, plugin);
-        verify(messenger).registerIncomingPluginChannel(plugin, "apolune:item", plugin);
-        verify(messenger).registerOutgoingPluginChannel(plugin, "apolune:item");
-        verify(messenger).registerIncomingPluginChannel(plugin, "apolune:coords", plugin);
-        verify(messenger).registerOutgoingPluginChannel(plugin, "apolune:coords");
+        verify(messenger).registerIncomingPluginChannel(plugin, "moonbase:item", plugin);
+        verify(messenger).registerOutgoingPluginChannel(plugin, "moonbase:item");
+        verify(messenger).registerIncomingPluginChannel(plugin, "moonbase:coords", plugin);
+        verify(messenger).registerOutgoingPluginChannel(plugin, "moonbase:coords");
     }
 }

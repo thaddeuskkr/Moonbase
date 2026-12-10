@@ -1,13 +1,13 @@
-package dev.tkkr.apolune.paper;
+package dev.tkkr.moonbase.paper;
 
-import dev.tkkr.apolune.link.BackendLink;
-import dev.tkkr.apolune.link.BackendActions;
-import dev.tkkr.apolune.utility.UtilityCommands;
-import dev.tkkr.apolune.utility.StandaloneChat;
-import dev.tkkr.apolune.utility.ChatCommandNames;
-import dev.tkkr.apolune.utility.UtilityCommands.Position;
-import dev.tkkr.apolune.utility.UtilityDefaults;
-import dev.tkkr.apolune.utility.UtilityArguments;
+import dev.tkkr.moonbase.link.BackendLink;
+import dev.tkkr.moonbase.link.BackendActions;
+import dev.tkkr.moonbase.utility.UtilityCommands;
+import dev.tkkr.moonbase.utility.StandaloneChat;
+import dev.tkkr.moonbase.utility.ChatCommandNames;
+import dev.tkkr.moonbase.utility.UtilityCommands.Position;
+import dev.tkkr.moonbase.utility.UtilityDefaults;
+import dev.tkkr.moonbase.utility.UtilityArguments;
 import io.papermc.paper.command.brigadier.BasicCommand;
 import io.papermc.paper.command.brigadier.CommandSourceStack;
 import io.papermc.paper.plugin.lifecycle.event.types.LifecycleEvents;
@@ -54,15 +54,15 @@ import java.util.Set;
 import java.util.UUID;
 
 final class PaperUtilities implements UtilityCommands.Platform<Player>, Listener {
-    private static final String VANISH_SEE = "apolune.vanish.see";
+    private static final String VANISH_SEE = "moonbase.vanish.see";
     private static final MiniMessage MINI = MiniMessage.miniMessage();
-    private final ApolunePaperPlugin plugin;
+    private final MoonbasePaperPlugin plugin;
     private final UtilityCommands<Player> commands;
     private final BackendLink link;
     private final StandaloneChat<Player> chat;
     private final Set<UUID> vanished = new HashSet<>();
 
-    PaperUtilities(ApolunePaperPlugin plugin, BackendLink link) throws IOException {
+    PaperUtilities(MoonbasePaperPlugin plugin, BackendLink link) throws IOException {
         this.plugin = plugin;
         this.link = link;
         commands = new UtilityCommands<>(this, link::settings, plugin.getDataPath(), link.networked(), Clock.systemUTC(),
@@ -83,11 +83,11 @@ final class PaperUtilities implements UtilityCommands.Platform<Player>, Listener
         }
         if (chat != null) {
             for (String channel : new String[]{"local", "global", "group"}) {
-                registerPermission("apolune.channel." + channel + ".send", PermissionDefault.TRUE);
-                registerPermission("apolune.channel." + channel + ".receive", PermissionDefault.TRUE);
+                registerPermission("moonbase.channel." + channel + ".send", PermissionDefault.TRUE);
+                registerPermission("moonbase.channel." + channel + ".receive", PermissionDefault.TRUE);
             }
         }
-        for (String permission : new String[]{VANISH_SEE, "apolune.sudo.exempt", "apolune.socialspy.default"}) {
+        for (String permission : new String[]{VANISH_SEE, "moonbase.sudo.exempt", "moonbase.socialspy.default"}) {
             registerPermission(permission, PermissionDefault.FALSE);
         }
         plugin.getLifecycleManager().registerEventHandler(LifecycleEvents.COMMANDS, event -> {
@@ -110,7 +110,8 @@ final class PaperUtilities implements UtilityCommands.Platform<Player>, Listener
 
                     @Override
                     public boolean canUse(CommandSender sender) {
-                        return sender instanceof Player player && allowed(player, PaperUtilities.permission(alias));
+                        return sender instanceof Player player && link.settings().available(alias)
+                                && allowed(player, PaperUtilities.permission(alias));
                     }
                 });
             }
@@ -123,7 +124,7 @@ final class PaperUtilities implements UtilityCommands.Platform<Player>, Listener
             java.util.stream.Collectors.toUnmodifiableSet());
 
     /**
-     * Apolune's version of a vanilla command name. {@code /apolune:<name>} always runs Apolune's command. The bare
+     * Moonbase's version of a vanilla command name. {@code /moonbase:<name>} always runs Moonbase's command. The bare
      * name runs it only for players on a server that overrides it; every other source runs
      * {@code /minecraft:<name>} unchanged, so console, command blocks, and functions keep vanilla behavior.
      * Brigadier is used directly because only the parse input tells the two names apart.
@@ -157,16 +158,16 @@ final class PaperUtilities implements UtilityCommands.Platform<Player>, Listener
 
     static boolean namespaced(String input) {
         String command = input.startsWith("/") ? input.substring(1) : input;
-        return command.regionMatches(true, 0, "apolune:", 0, "apolune:".length());
+        return command.regionMatches(true, 0, "moonbase:", 0, "moonbase:".length());
     }
 
-    private boolean runsApolune(CommandSourceStack source, String alias, boolean namespaced) {
+    private boolean runsMoonbase(CommandSourceStack source, String alias, boolean namespaced) {
         return source.getSender() instanceof Player player
                 && (namespaced ? allowed(player, PaperUtilities.permission(alias)) : overrides(player, alias));
     }
 
     private void runVanillaName(CommandSourceStack source, String alias, boolean namespaced, String[] args) {
-        if (runsApolune(source, alias, namespaced)) {
+        if (runsMoonbase(source, alias, namespaced)) {
             commands.execute((Player) source.getSender(), alias, args);
             return;
         }
@@ -182,7 +183,7 @@ final class PaperUtilities implements UtilityCommands.Platform<Player>, Listener
 
     private java.util.Collection<String> suggestVanillaName(CommandSourceStack source, String alias, boolean namespaced,
                                                             String[] args) {
-        if (runsApolune(source, alias, namespaced)) {
+        if (runsMoonbase(source, alias, namespaced)) {
             return java.util.List.of();
         }
         var completions = Bukkit.getCommandMap().tabComplete(source.getSender(), vanillaCommand(alias, args));
@@ -217,7 +218,7 @@ final class PaperUtilities implements UtilityCommands.Platform<Player>, Listener
 
     private static String permission(String alias) {
         return ChatCommandNames.COMMANDS.contains(alias) ? StandaloneChat.permission(alias)
-                : "apolune.command." + UtilityCommands.canonical(alias);
+                : "moonbase.command." + UtilityCommands.canonical(alias);
     }
 
     boolean handlesStandaloneChat() {
@@ -570,6 +571,7 @@ final class PaperUtilities implements UtilityCommands.Platform<Player>, Listener
             case "gamemode" -> player.getGameMode().name().toLowerCase(java.util.Locale.ROOT);
             case "weather" -> player.getWorld().isThundering() ? "thunder" : player.getWorld().hasStorm() ? "rain" : "clear";
             case "itemname" -> meta == null || meta.customName() == null ? null : plain.serialize(meta.customName());
+            case "enchanted" -> Boolean.toString(!held.getEnchantments().isEmpty());
             default -> null;
         };
     }
@@ -581,7 +583,7 @@ final class PaperUtilities implements UtilityCommands.Platform<Player>, Listener
             return null;
         }
         return switch (type) {
-            case COMMAND -> !allowed(player, "apolune.sudo.exempt") && command(player, value) ? "" : null;
+            case COMMAND -> !allowed(player, "moonbase.sudo.exempt") && command(player, value) ? "" : null;
             case VANISH -> {
                 setVanished(player, Boolean.parseBoolean(value));
                 yield "";
@@ -716,10 +718,7 @@ final class PaperUtilities implements UtilityCommands.Platform<Player>, Listener
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void death(PlayerDeathEvent event) {
-        Player player = event.getEntity();
-        if (allowed(player, "apolune.command.back.death")) {
-            commands.recordPrevious(player, position(player));
-        }
+        commands.died(event.getEntity());
     }
 
     void close() {
@@ -732,6 +731,13 @@ final class PaperUtilities implements UtilityCommands.Platform<Player>, Listener
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void teleport(PlayerTeleportEvent event) {
         commands.recordPrevious(event.getPlayer(), position(event.getFrom()));
+    }
+
+    @Override
+    public void schedule(long millis, Runnable task) {
+        if (plugin.isEnabled()) {
+            Bukkit.getScheduler().runTaskLater(plugin, task, Math.max(1, (millis + 49) / 50));
+        }
     }
 
     @Override

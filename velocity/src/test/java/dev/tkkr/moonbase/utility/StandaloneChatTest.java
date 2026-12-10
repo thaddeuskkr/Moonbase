@@ -1,8 +1,8 @@
-package dev.tkkr.apolune.utility;
+package dev.tkkr.moonbase.utility;
 
-import dev.tkkr.apolune.link.ApoluneLog;
-import dev.tkkr.apolune.link.BackendLink;
-import dev.tkkr.apolune.link.BackendSettings;
+import dev.tkkr.moonbase.link.MoonbaseLog;
+import dev.tkkr.moonbase.link.BackendLink;
+import dev.tkkr.moonbase.link.BackendSettings;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -51,7 +51,7 @@ class StandaloneChatTest {
 
     @Test
     void commandsAndNormalChatShareRoutesPermissionsAndPersistentState() throws Exception {
-        try (var link = BackendLink.start(new BackendSettings("", true, 60, Map.of()), ApoluneLog.NONE)) {
+        try (var link = BackendLink.start(new BackendSettings("", true, Map.of()), MoonbaseLog.NONE)) {
             var chat = new StandaloneChat<>(platform(), link, directory, Clock.systemUTC(), ignored -> {});
             run(chat, alice, "msg", "Bob", "first");
             run(chat, bob, "r", "reply");
@@ -81,7 +81,7 @@ class StandaloneChatTest {
 
     @Test
     void socialSpyTogglesWithoutAnArgumentAndSetsExplicitValues() throws Exception {
-        try (var link = BackendLink.start(new BackendSettings("", true, 60, Map.of()), ApoluneLog.NONE)) {
+        try (var link = BackendLink.start(new BackendSettings("", true, Map.of()), MoonbaseLog.NONE)) {
             var chat = new StandaloneChat<>(platform(), link, directory, Clock.systemUTC(), ignored -> {});
 
             run(chat, guest, "spy");
@@ -106,7 +106,7 @@ class StandaloneChatTest {
 
     @Test
     void chatLinesOmitTheResponsePrefix() throws Exception {
-        try (var link = BackendLink.start(new BackendSettings("P ", true, 60, Map.of()), ApoluneLog.NONE)) {
+        try (var link = BackendLink.start(new BackendSettings("P ", true, Map.of()), MoonbaseLog.NONE)) {
             var chat = new StandaloneChat<>(platform(), link, directory, Clock.systemUTC(), ignored -> {});
             assertTrue(chat.intercept(alice, "hi"));
             run(chat, alice, "msg", "Bob", "hello");

@@ -1,4 +1,4 @@
-package dev.tkkr.apolune.fabric;
+package dev.tkkr.moonbase.fabric;
 
 import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
@@ -58,7 +58,7 @@ final class FabricItemLinkBridge {
 
     private record ItemPayload(byte[] data) implements CustomPacketPayload {
         private static final Type<ItemPayload> TYPE =
-                new Type<>(Identifier.fromNamespaceAndPath("apolune", "item"));
+                new Type<>(Identifier.fromNamespaceAndPath("moonbase", "item"));
         private static final StreamCodec<RegistryFriendlyByteBuf, ItemPayload> CODEC =
                 StreamCodec.of(
                         (buffer, payload) -> buffer.writeBytes(payload.data),

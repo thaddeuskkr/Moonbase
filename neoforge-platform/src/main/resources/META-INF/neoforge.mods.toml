@@ -3,19 +3,19 @@ loaderVersion = "[10,)"
 license = "GPL-3.0-or-later"
 
 [[mods]]
-modId = "apolune"
+modId = "moonbase"
 version = "${version}"
-displayName = "Apolune"
-description = "Apolune backend for NeoForge."
+displayName = "Moonbase"
+description = "Moonbase backend for NeoForge."
 
-[[dependencies.apolune]]
+[[dependencies.moonbase]]
 modId = "neoforge"
 type = "required"
 versionRange = "[26.3,26.4)"
 ordering = "NONE"
 side = "SERVER"
 
-[[dependencies.apolune]]
+[[dependencies.moonbase]]
 modId = "minecraft"
 type = "required"
 versionRange = "[26.3,26.4)"
@@ -23,7 +23,7 @@ ordering = "NONE"
 side = "SERVER"
 
 [[mixins]]
-config = "apolune-signed.mixins.json"
+config = "moonbase-signed.mixins.json"
 
 [[mixins]]
-config = "apolune-neoforge.mixins.json"
+config = "moonbase-neoforge.mixins.json"

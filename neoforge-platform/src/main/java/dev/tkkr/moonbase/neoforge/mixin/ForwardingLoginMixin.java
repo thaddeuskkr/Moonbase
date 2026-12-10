@@ -1,7 +1,7 @@
-package dev.tkkr.apolune.neoforge.mixin;
+package dev.tkkr.moonbase.neoforge.mixin;
 
 import com.mojang.authlib.GameProfile;
-import dev.tkkr.apolune.neoforge.NeoForgeForwarding;
+import dev.tkkr.moonbase.neoforge.NeoForgeForwarding;
 import net.minecraft.network.Connection;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.login.ClientboundCustomQueryPacket;
@@ -25,29 +25,29 @@ abstract class ForwardingLoginMixin {
     @Shadow private GameProfile authenticatedProfile;
     @Shadow public abstract void disconnect(Component reason);
 
-    @Unique private volatile int apolune$query;
-    @Unique private boolean apolune$verified;
+    @Unique private volatile int moonbase$query;
+    @Unique private boolean moonbase$verified;
 
     @Inject(method = "verifyLoginAndFinishConnectionSetup", at = @At("HEAD"), cancellable = true)
-    private void apolune$waitForProxy(GameProfile profile, CallbackInfo callback) {
-        if (!NeoForgeForwarding.ENABLED || apolune$verified) {
+    private void moonbase$waitForProxy(GameProfile profile, CallbackInfo callback) {
+        if (!NeoForgeForwarding.ENABLED || moonbase$verified) {
             return;
         }
-        if (apolune$query == 0) {
-            apolune$query = NeoForgeForwarding.nextQuery();
-            connection.send(new ClientboundCustomQueryPacket(apolune$query, new NeoForgeForwarding.Query()));
+        if (moonbase$query == 0) {
+            moonbase$query = NeoForgeForwarding.nextQuery();
+            connection.send(new ClientboundCustomQueryPacket(moonbase$query, new NeoForgeForwarding.Query()));
         }
         callback.cancel();
     }
 
     @Inject(method = "handleCustomQueryPacket", at = @At("HEAD"), cancellable = true)
-    private void apolune$forwardedProfile(ServerboundCustomQueryAnswerPacket packet, CallbackInfo callback) {
-        if (!NeoForgeForwarding.ENABLED || apolune$query == 0 || packet.transactionId() != apolune$query) {
+    private void moonbase$forwardedProfile(ServerboundCustomQueryAnswerPacket packet, CallbackInfo callback) {
+        if (!NeoForgeForwarding.ENABLED || moonbase$query == 0 || packet.transactionId() != moonbase$query) {
             return;
         }
         callback.cancel();
         server.execute(() -> {
-            if (apolune$verified) {
+            if (moonbase$verified) {
                 return;
             }
             try {
@@ -55,9 +55,9 @@ abstract class ForwardingLoginMixin {
                         && connection.getRemoteAddress() instanceof InetSocketAddress remote) {
                     var player = answer.verify();
                     ((ForwardingConnectionAccessor) connection)
-                            .apolune$address(new InetSocketAddress(player.address(), remote.getPort()));
+                            .moonbase$address(new InetSocketAddress(player.address(), remote.getPort()));
                     authenticatedProfile = player.profile();
-                    apolune$verified = true;
+                    moonbase$verified = true;
                     return;
                 }
             } catch (RuntimeException invalid) {

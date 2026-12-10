@@ -1,4 +1,4 @@
-package dev.tkkr.apolune.link;
+package dev.tkkr.moonbase.link;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -13,13 +13,18 @@ import java.util.function.BiFunction;
 import java.util.function.BiPredicate;
 
 public final class BackendActions {
-    public static final String CHANNEL = "apolune:action";
+    public static final String CHANNEL = "moonbase:action";
     public static final int MAX_BYTES = 8192;
     private static final long MAX_AGE_MILLIS = 10_000;
 
+    /**
+     * Requests Velocity sends to a backend, and the two reply types. {@code TRAVEL_START} checks the player's teleport
+     * cooldown and starts the warmup, replying with nothing or with the warmup's token and length in milliseconds;
+     * {@code TRAVEL_CHECK} confirms that warmup, and {@code TRAVEL_DONE} starts the cooldown after the teleport.
+     */
     public enum Type {
         TELEPORT, TELEPORT_POSITION, TELEPORT_COORDINATES, TELEPORT_OFFLINE, POSITION, PREVIOUS, BACK,
-        VANISH, COMMAND, SIGNED_INPUT, SUCCESS, FAILURE
+        TRAVEL_START, TRAVEL_CHECK, TRAVEL_DONE, VANISH, COMMAND, SIGNED_INPUT, SUCCESS, FAILURE
     }
 
     public record Action(UUID request, Type type, String value) {
@@ -29,15 +34,15 @@ public final class BackendActions {
     }
 
     private final byte[] secret;
-    private final ApoluneLog log;
+    private final MoonbaseLog log;
     private final ConcurrentHashMap<UUID, Long> accepted = new ConcurrentHashMap<>();
 
     public BackendActions(byte[] secret) {
-        this(secret, ApoluneLog.NONE);
+        this(secret, MoonbaseLog.NONE);
     }
 
     /** Creates a codec that reports rejected frames to {@code log}, at most once a minute per cause. */
-    public BackendActions(byte[] secret, ApoluneLog log) {
+    public BackendActions(byte[] secret, MoonbaseLog log) {
         this.secret = secret.clone();
         this.log = log;
     }
@@ -66,7 +71,7 @@ public final class BackendActions {
     public Action decode(UUID carrier, byte[] frame, boolean expectReply) {
         if (frame.length <= 43 || frame.length > MAX_BYTES) {
             reject("size", "an action frame of " + frame.length + " bytes", carrier,
-                    "Check that Velocity and this server run the same Apolune version");
+                    "Check that Velocity and this server run the same Moonbase version");
             return null;
         }
         int length = frame.length - 43;
@@ -77,7 +82,7 @@ public final class BackendActions {
             String value = reader.readUTF();
             if (reader.available() != 0 || reply(type) != expectReply) {
                 reject("format", "a malformed " + type + " action frame", carrier,
-                        "Check that Velocity and this server run the same Apolune version");
+                        "Check that Velocity and this server run the same Moonbase version");
                 return null;
             }
             long skew = System.currentTimeMillis() - timestamp;
@@ -91,19 +96,19 @@ public final class BackendActions {
             if (!LinkAuthentication.verify(secret, direction(type), carrier.toString(), request.toString(),
                     Arrays.copyOf(frame, length), signature)) {
                 reject("signature", "a " + type + " action frame with an invalid signature", carrier,
-                        "Check that APOLUNE_LINK_SECRET is identical on Velocity and every backend");
+                        "Check that MOONBASE_LINK_SECRET is identical on Velocity and every backend");
                 return null;
             }
             return new Action(request, type, value);
         } catch (IOException | IllegalArgumentException malformed) {
             reject("format", "a malformed action frame", carrier,
-                    "Check that Velocity and this server run the same Apolune version");
+                    "Check that Velocity and this server run the same Moonbase version");
             return null;
         }
     }
 
     private void reject(String cause, String frame, UUID carrier, String advice) {
-        log.warnLimited("action-" + cause, "Apolune ignored " + frame + " for player " + carrier + ". " + advice + ".");
+        log.warnLimited("action-" + cause, "Moonbase ignored " + frame + " for player " + carrier + ". " + advice + ".");
     }
 
     public byte[] execute(UUID carrier, byte[] frame, BiPredicate<Type, String> executor) {

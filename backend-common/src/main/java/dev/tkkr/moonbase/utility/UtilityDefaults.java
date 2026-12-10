@@ -1,12 +1,13 @@
-package dev.tkkr.apolune.utility;
+package dev.tkkr.moonbase.utility;
 
-import dev.tkkr.apolune.link.BackendSettings;
+import dev.tkkr.moonbase.link.BackendSettings;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
 
@@ -16,41 +17,77 @@ public final class UtilityDefaults {
             "home", "sethome", "delhome", "renamehome", "homes", "warp", "warps", "spawn", "back", "bed",
             "rules", "motd", "near", "playtime", "seen", "ping", "list", "getpos", "depth", "compass", "warpinfo", "itemdb");
 
+    /** Explanations written above a setting when it is first added to {@code config.properties}. */
+    private static final Map<String, String> COMMENTS = Map.of(
+            "disabled-commands", "# Comma-separated utility commands players cannot use, such as tpa,near. An alias disables its command.",
+            "teleport.delay-seconds", "# Warmup before /home, /warp, /spawn, /bed, /back, and accepted teleport requests move a player.\n"
+                    + "# moonbase.bypass.teleport_delay and moonbase.bypass.teleport_cooldown skip the warmup and cooldown.",
+            "homes.default-limit", "# Add homes.limit.<tier>=<count> and grant moonbase.homes.<tier> to raise a player's limit.\n"
+                    + "# moonbase.homes.unlimited removes it.",
+            "warps.per-warp-permissions", "# Require moonbase.warps.<name> to use each warp.",
+            "item-blacklist", "# Comma-separated item IDs that /item and /give refuse, such as bedrock,barrier.\n"
+                    + "# moonbase.bypass.item_blacklist ignores the list.",
+            "motd", "# MiniMessage lines for /motd and /rules. Separate lines with \\n. <name> is the player's name.");
+
     private UtilityDefaults() {
     }
 
+    /** Escapes a property value for {@link Properties#load}, keeping MiniMessage and non-ASCII text readable. */
+    private static String escape(String value) {
+        var escaped = new StringBuilder();
+        for (int index = 0; index < value.length(); index++) {
+            char character = value.charAt(index);
+            switch (character) {
+                case '\\' -> escaped.append("\\\\");
+                case '\n' -> escaped.append("\\n");
+                case ' ' -> escaped.append(index == 0 ? "\\ " : " ");
+                default -> escaped.append(character);
+            }
+        }
+        return escaped.toString();
+    }
+
     public static boolean isPublic(String permission) {
-        return permission.startsWith("apolune.command.")
-                && PLAYER_COMMANDS.contains(permission.substring("apolune.command.".length()));
+        return permission.startsWith("moonbase.command.")
+                && PLAYER_COMMANDS.contains(permission.substring("moonbase.command.".length()));
     }
 
     public static BackendSettings standalone(Path directory) throws IOException {
-        if (dev.tkkr.apolune.link.BackendLink.configured()) {
+        if (dev.tkkr.moonbase.link.BackendLink.configured()) {
             return BackendSettings.UNAVAILABLE;
         }
         Path path = directory.resolve("config.properties");
-        String current = Files.exists(path) ? Files.readString(path) : "# Standalone Apolune settings\n";
+        String current = Files.exists(path) ? Files.readString(path) : "# Standalone Moonbase settings\n";
         Properties parsed = new Properties();
         parsed.load(new java.io.StringReader(current));
         var defaults = new LinkedHashMap<String, String>();
-        defaults.put("prefix", "<dark_purple>Apolune</dark_purple> <gray>»</gray> ");
+        defaults.put("prefix", "<dark_purple>Moonbase</dark_purple> <gray>»</gray> ");
         defaults.put("utilities-enabled", "true");
-        defaults.put("teleport-request-timeout-seconds", "60");
         defaults.put("vanilla-overrides", String.join(",", UtilityCommands.VANILLA_OVERRIDES));
+        defaults.putAll(UtilitySettings.defaultProperties());
         StringBuilder updated = new StringBuilder(current);
         defaults.forEach((key, value) -> {
             if (!parsed.containsKey(key)) {
                 if (!updated.isEmpty() && updated.charAt(updated.length() - 1) != '\n') {
                     updated.append('\n');
                 }
-                updated.append(key).append('=').append(value).append('\n');
+                String comment = COMMENTS.get(key);
+                if (comment != null) {
+                    updated.append(comment).append('\n');
+                }
+                updated.append(key).append('=').append(escape(value)).append('\n');
             }
         });
         byte[] contents = updated.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
-        BackendSettings settings = BackendSettings.decode(contents);
+        BackendSettings settings;
+        try {
+            settings = BackendSettings.decode(contents);
+        } catch (IOException invalid) {
+            throw new IOException("Invalid " + path + ": " + invalid.getMessage(), invalid);
+        }
         if (!current.contentEquals(updated)) {
             Files.createDirectories(directory);
-            Path temporary = Files.createTempFile(directory, ".apolune-", ".conf");
+            Path temporary = Files.createTempFile(directory, ".moonbase-", ".conf");
             try {
                 Files.write(temporary, contents);
                 Files.move(temporary, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);

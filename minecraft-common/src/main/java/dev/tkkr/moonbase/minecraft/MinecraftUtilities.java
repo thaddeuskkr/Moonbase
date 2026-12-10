@@ -1,16 +1,16 @@
-package dev.tkkr.apolune.minecraft;
+package dev.tkkr.moonbase.minecraft;
 
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.arguments.StringArgumentType;
-import dev.tkkr.apolune.link.ApoluneLog;
-import dev.tkkr.apolune.link.BackendLink;
-import dev.tkkr.apolune.link.BackendActions;
-import dev.tkkr.apolune.utility.UtilityCommands;
-import dev.tkkr.apolune.utility.StandaloneChat;
-import dev.tkkr.apolune.utility.ChatCommandNames;
-import dev.tkkr.apolune.utility.UtilityCommands.Position;
-import dev.tkkr.apolune.utility.UtilityDefaults;
-import dev.tkkr.apolune.utility.UtilityArguments;
+import dev.tkkr.moonbase.link.MoonbaseLog;
+import dev.tkkr.moonbase.link.BackendLink;
+import dev.tkkr.moonbase.link.BackendActions;
+import dev.tkkr.moonbase.utility.UtilityCommands;
+import dev.tkkr.moonbase.utility.StandaloneChat;
+import dev.tkkr.moonbase.utility.ChatCommandNames;
+import dev.tkkr.moonbase.utility.UtilityCommands.Position;
+import dev.tkkr.moonbase.utility.UtilityDefaults;
+import dev.tkkr.moonbase.utility.UtilityArguments;
 import net.luckperms.api.LuckPermsProvider;
 import net.luckperms.api.util.Tristate;
 import net.minecraft.commands.CommandSourceStack;
@@ -78,7 +78,7 @@ public final class MinecraftUtilities implements UtilityCommands.Platform<Server
         commands = new UtilityCommands<>(this, link::settings, directory, link.networked(), Clock.systemUTC(), logger);
         chat = link.networked() ? null : new StandaloneChat<>(this, link, directory, Clock.systemUTC(), logger);
         checkpoints = link.networked() ? null : java.util.concurrent.Executors.newSingleThreadScheduledExecutor(task ->
-                Thread.ofPlatform().name("Apolune activity checkpoint").daemon().unstarted(task));
+                Thread.ofPlatform().name("Moonbase activity checkpoint").daemon().unstarted(task));
         if (checkpoints != null) {
             checkpoints.scheduleWithFixedDelay(() -> {
                 commands.checkpointActivity();
@@ -88,16 +88,16 @@ public final class MinecraftUtilities implements UtilityCommands.Platform<Server
     }
 
     public static void start(MinecraftServer server, org.slf4j.Logger logger) {
-        Path directory = Path.of("config", "apolune");
+        Path directory = Path.of("config", "moonbase");
         BackendLink link = null;
         try {
-            link = BackendLink.start(UtilityDefaults.standalone(directory), new ApoluneLog(logger::info, logger::warn));
+            link = BackendLink.start(UtilityDefaults.standalone(directory), new MoonbaseLog(logger::info, logger::warn));
             runtime = new MinecraftUtilities(server, directory, link, logger::warn);
         } catch (IOException | RuntimeException error) {
             if (link != null) {
                 link.close();
             }
-            throw new IllegalStateException("Could not initialize Apolune backend utilities", error);
+            throw new IllegalStateException("Could not initialize Moonbase backend utilities", error);
         }
     }
 
@@ -128,8 +128,8 @@ public final class MinecraftUtilities implements UtilityCommands.Platform<Server
     }
 
     public static void died(ServerPlayer player) {
-        if (runtime != null && runtime.allowed(player, "apolune.command.back.death")) {
-            runtime.commands.recordPrevious(player, runtime.position(player));
+        if (runtime != null) {
+            runtime.commands.died(player);
         }
     }
 
@@ -159,7 +159,7 @@ public final class MinecraftUtilities implements UtilityCommands.Platform<Server
                                 boolean linked) {
         VanillaOverrides.namespace(dispatcher);
         for (String name : UtilityCommands.backendCommands(linked)) {
-            registerCommand(dispatcher, wrap, argsType, name, "apolune:" + name);
+            registerCommand(dispatcher, wrap, argsType, name, "moonbase:" + name);
             if (dispatcher.getRoot().getChild(name) == null) {
                 registerCommand(dispatcher, wrap, argsType, name, name);
             } else if (VanillaOverrides.NAMES.contains(name)) {
@@ -172,11 +172,11 @@ public final class MinecraftUtilities implements UtilityCommands.Platform<Server
         }
     }
 
-    /** Reports whether {@code player} gets Apolune's version of the vanilla command {@code name} on this server. */
+    /** Reports whether {@code player} gets Moonbase's version of the vanilla command {@code name} on this server. */
     private static boolean overrides(ServerPlayer player, String name) {
         MinecraftUtilities game = runtime;
         return game != null && game.link.settings().overrides(name)
-                && game.allowed(player, "apolune.command." + UtilityCommands.canonical(name));
+                && game.allowed(player, "moonbase.command." + UtilityCommands.canonical(name));
     }
 
     private static void registerCommand(CommandDispatcher<CommandSourceStack> dispatcher,
@@ -185,8 +185,8 @@ public final class MinecraftUtilities implements UtilityCommands.Platform<Server
                                         String name, String label) {
         dispatcher.register(Commands.literal(label)
                 .requires(wrap.apply(source -> source.getEntity() instanceof ServerPlayer player && runtime != null
-                        && runtime.allowed(player, ChatCommandNames.COMMANDS.contains(name) ? StandaloneChat.permission(name)
-                        : "apolune.command." + UtilityCommands.canonical(name))))
+                        && runtime.link.settings().available(name) && runtime.allowed(player, ChatCommandNames.COMMANDS.contains(name) ? StandaloneChat.permission(name)
+                        : "moonbase.command." + UtilityCommands.canonical(name))))
                 .executes(context -> execute(context.getSource(), name, new String[0]))
                 .then(Commands.argument("args", argsType)
                         .executes(context -> execute(context.getSource(), name,
@@ -224,7 +224,7 @@ public final class MinecraftUtilities implements UtilityCommands.Platform<Server
             return null;
         }
         return switch (type) {
-            case COMMAND -> !checkPermission(player, "apolune.sudo.exempt", false) && game.command(player, value) ? "" : null;
+            case COMMAND -> !checkPermission(player, "moonbase.sudo.exempt", false) && game.command(player, value) ? "" : null;
             case VANISH -> {
                 MinecraftVanish.setVanished(player, Boolean.parseBoolean(value));
                 yield "";
@@ -247,7 +247,7 @@ public final class MinecraftUtilities implements UtilityCommands.Platform<Server
     public boolean allowed(ServerPlayer player, String permission) {
         return checkPermission(player, permission,
                 UtilityDefaults.isPublic(permission) || StandaloneChat.publiclyAvailable(permission)
-                || (!permission.equals("apolune.socialspy.default") && server.getPlayerList().isOp(new NameAndId(player.getGameProfile()))));
+                || (!permission.equals("moonbase.socialspy.default") && server.getPlayerList().isOp(new NameAndId(player.getGameProfile()))));
     }
 
     public static boolean checkPermission(ServerPlayer player, String permission, boolean fallback) {
@@ -645,6 +645,7 @@ public final class MinecraftUtilities implements UtilityCommands.Platform<Server
                 Component name = held.get(DataComponents.CUSTOM_NAME);
                 yield name == null ? null : name.getString();
             }
+            case "enchanted" -> Boolean.toString(!held.getEnchantments().isEmpty());
             default -> null;
         };
     }
@@ -692,6 +693,16 @@ public final class MinecraftUtilities implements UtilityCommands.Platform<Server
     @Override
     public boolean canSee(ServerPlayer viewer, ServerPlayer target) {
         return MinecraftVanish.canSee(viewer, target);
+    }
+
+    @Override
+    public void schedule(long millis, Runnable task) {
+        java.util.concurrent.CompletableFuture.delayedExecutor(millis, java.util.concurrent.TimeUnit.MILLISECONDS)
+                .execute(() -> {
+                    if (runtime == this) {
+                        server.execute(task);
+                    }
+                });
     }
 
     @Override

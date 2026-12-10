@@ -1,15 +1,15 @@
-package dev.tkkr.apolune.velocity.service;
+package dev.tkkr.moonbase.velocity.service;
 
 import com.velocitypowered.api.command.CommandSource;
 import com.velocitypowered.api.permission.Tristate;
 import com.velocitypowered.api.proxy.Player;
-import dev.tkkr.apolune.core.model.ApprovedMessage;
-import dev.tkkr.apolune.core.model.ChannelDefinition;
-import dev.tkkr.apolune.core.model.ChannelScope;
-import dev.tkkr.apolune.core.model.Coordinates;
-import dev.tkkr.apolune.core.model.RouteKind;
-import dev.tkkr.apolune.core.model.ItemLink;
-import dev.tkkr.apolune.core.service.MessageTransport;
+import dev.tkkr.moonbase.core.model.ApprovedMessage;
+import dev.tkkr.moonbase.core.model.ChannelDefinition;
+import dev.tkkr.moonbase.core.model.ChannelScope;
+import dev.tkkr.moonbase.core.model.Coordinates;
+import dev.tkkr.moonbase.core.model.RouteKind;
+import dev.tkkr.moonbase.core.model.ItemLink;
+import dev.tkkr.moonbase.core.service.MessageTransport;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;

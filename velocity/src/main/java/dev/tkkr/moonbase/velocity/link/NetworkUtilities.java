@@ -1,4 +1,4 @@
-package dev.tkkr.apolune.velocity.link;
+package dev.tkkr.moonbase.velocity.link;
 
 import com.velocitypowered.api.command.SimpleCommand;
 import com.velocitypowered.api.event.Subscribe;
@@ -14,23 +14,23 @@ import com.velocitypowered.api.proxy.ProxyServer;
 import com.velocitypowered.api.proxy.ServerConnection;
 import com.velocitypowered.api.proxy.messages.MinecraftChannelIdentifier;
 import com.velocitypowered.api.proxy.server.RegisteredServer;
-import dev.tkkr.apolune.link.BackendActions.Action;
-import dev.tkkr.apolune.link.BackendActions.Type;
-import dev.tkkr.apolune.link.ApoluneLog;
-import dev.tkkr.apolune.link.BackendActions;
-import dev.tkkr.apolune.link.LinkAuthentication;
-import dev.tkkr.apolune.utility.DirectTeleports;
-import dev.tkkr.apolune.utility.PlayerActivity;
-import dev.tkkr.apolune.utility.TeleportRequests.Request;
-import dev.tkkr.apolune.utility.TeleportRequests;
-import dev.tkkr.apolune.utility.UtilityCommands.Position;
-import dev.tkkr.apolune.utility.UtilityCommands;
-import dev.tkkr.apolune.utility.UtilityDefaults;
-import dev.tkkr.apolune.velocity.config.AppConfig;
-import dev.tkkr.apolune.velocity.integration.VelocityAccessController;
-import dev.tkkr.apolune.velocity.service.ResponseService;
-import dev.tkkr.apolune.velocity.storage.ActivityStore;
-import dev.tkkr.apolune.velocity.storage.TeleportPreferenceStore;
+import dev.tkkr.moonbase.link.BackendActions.Action;
+import dev.tkkr.moonbase.link.BackendActions.Type;
+import dev.tkkr.moonbase.link.MoonbaseLog;
+import dev.tkkr.moonbase.link.BackendActions;
+import dev.tkkr.moonbase.link.LinkAuthentication;
+import dev.tkkr.moonbase.utility.DirectTeleports;
+import dev.tkkr.moonbase.utility.PlayerActivity;
+import dev.tkkr.moonbase.utility.TeleportRequests.Request;
+import dev.tkkr.moonbase.utility.TeleportRequests;
+import dev.tkkr.moonbase.utility.UtilityCommands.Position;
+import dev.tkkr.moonbase.utility.UtilityCommands;
+import dev.tkkr.moonbase.utility.UtilityDefaults;
+import dev.tkkr.moonbase.velocity.config.AppConfig;
+import dev.tkkr.moonbase.velocity.integration.VelocityAccessController;
+import dev.tkkr.moonbase.velocity.service.ResponseService;
+import dev.tkkr.moonbase.velocity.storage.ActivityStore;
+import dev.tkkr.moonbase.velocity.storage.TeleportPreferenceStore;
 
 import net.kyori.adventure.text.Component;
 
@@ -59,6 +59,15 @@ public final class NetworkUtilities implements AutoCloseable {
     }
 
     private static final Set<String> COMMANDS = UtilityCommands.PROXY_COMMANDS;
+
+    /** Ends a travel teleport that the player's server refused after telling them why, such as a cooldown. */
+    private static final class Refused extends RuntimeException {
+        private Refused() {
+            super("Teleport refused", null, false, false);
+        }
+    }
+
+    private static final Refused REFUSED = new Refused();
     private final ProxyServer proxy;
     private final ActivityStore activity;
     private final VelocityAccessController access;
@@ -73,14 +82,14 @@ public final class NetworkUtilities implements AutoCloseable {
     private final Map<Player, CrossServerBack> previousServer = new ConcurrentHashMap<>();
     private final Set<UUID> hidden = ConcurrentHashMap.newKeySet();
     private volatile AppConfig.Utilities settings;
-    private final ApoluneLog log;
+    private final MoonbaseLog log;
     private final Object plugin;
     /** Messages for players who are joining a server, delivered once they can receive chat again. */
     private final Map<UUID, List<Component>> held = new ConcurrentHashMap<>();
 
     public NetworkUtilities(ProxyServer proxy, Object plugin, VelocityAccessController access,
                             ResponseService responses, AppConfig.Utilities settings, ActivityStore activity,
-                            TeleportPreferenceStore preferences, ApoluneLog log) {
+                            TeleportPreferenceStore preferences, MoonbaseLog log) {
         this.log = log;
         this.plugin = plugin;
         this.proxy = proxy;
@@ -89,11 +98,11 @@ public final class NetworkUtilities implements AutoCloseable {
         this.access = access;
         this.responses = responses;
         this.settings = settings;
-        actions = new BackendActions(LinkAuthentication.secret(System.getenv("APOLUNE_LINK_SECRET")), log);
+        actions = new BackendActions(LinkAuthentication.secret(System.getenv("MOONBASE_LINK_SECRET")), log);
         proxy.getChannelRegistrar().register(channel);
         proxy.getAllPlayers().forEach(player -> preferences.load(player.getUniqueId()));
         for (String name : COMMANDS) {
-            var command = proxy.getCommandManager().metaBuilder(name).aliases("apolune:" + name).plugin(plugin).build();
+            var command = proxy.getCommandManager().metaBuilder(name).aliases("moonbase:" + name).plugin(plugin).build();
             proxy.getCommandManager().register(command, new SimpleCommand() {
                 @Override
                 public void execute(Invocation invocation) {
@@ -134,7 +143,7 @@ public final class NetworkUtilities implements AutoCloseable {
     }
 
     public boolean canSee(Player viewer, Player target) {
-        return viewer == target || !hidden(target) || access.hasPermission(viewer, "apolune.vanish.see");
+        return viewer == target || !hidden(target) || access.hasPermission(viewer, "moonbase.vanish.see");
     }
 
     private boolean allowed(Player player, String name) {
@@ -142,17 +151,17 @@ public final class NetworkUtilities implements AutoCloseable {
     }
 
     /**
-     * Reports whether Apolune runs {@code name} for {@code player}. The {@code apolune:} name always belongs to
-     * Apolune; a bare vanilla name belongs to it only on servers that override that command.
+     * Reports whether Moonbase runs {@code name} for {@code player}. The {@code moonbase:} name always belongs to
+     * Moonbase; a bare vanilla name belongs to it only on servers that override that command.
      */
     private boolean allowed(Player player, String name, boolean namespaced) {
-        String permission = "apolune.command." + UtilityCommands.canonical(name);
-        return (namespaced || overridden(settings, player, name))
+        String permission = "moonbase.command." + UtilityCommands.canonical(name);
+        return !settings.settings().disabled(name) && (namespaced || overridden(settings, player, name))
                 && access.hasPermission(player, permission, UtilityDefaults.isPublic(permission));
     }
 
     static boolean namespaced(String alias) {
-        return alias != null && alias.toLowerCase(Locale.ROOT).startsWith("apolune:");
+        return alias != null && alias.toLowerCase(Locale.ROOT).startsWith("moonbase:");
     }
 
     /** The command name a player typed, lowercased and without a leading slash. */
@@ -170,7 +179,7 @@ public final class NetworkUtilities implements AutoCloseable {
     }
 
     /**
-     * Hands a bare vanilla command name to the player's server when Apolune does not run it there. Without this,
+     * Hands a bare vanilla command name to the player's server when Moonbase does not run it there. Without this,
      * Velocity's own registration rejects vanilla arguments, such as {@code /tp 0 64 0}, before the server sees them.
      */
     @Subscribe
@@ -200,7 +209,7 @@ public final class NetworkUtilities implements AutoCloseable {
 
     void dispatch(Player player, String name, boolean namespaced, String[] args) {
         if (!settings.enabled) {
-            tell(player, "disabled", "<red>Apolune utilities are currently unavailable on this server.</red>");
+            tell(player, "disabled", "<red>Moonbase utilities are currently unavailable on this server.</red>");
             return;
         }
         if (!allowed(player, name, namespaced)) {
@@ -215,7 +224,7 @@ public final class NetworkUtilities implements AutoCloseable {
             case "tpaccept", "tpdeny" -> answer(player, first, command.equals("tpaccept"));
             case "tpacancel" -> cancel(player, first);
             case "tpaall" -> {
-                if (!first.isEmpty() && !access.hasPermission(player, "apolune.command.tpaall.others")) {
+                if (!first.isEmpty() && !access.hasPermission(player, "moonbase.command.tpaall.others")) {
                     tell(player, "no-permission", "<red>You do not have permission to do that.</red>");
                     return;
                 }
@@ -249,7 +258,7 @@ public final class NetworkUtilities implements AutoCloseable {
                     ResponseService.text("player", target.getUsername()));
             return;
         }
-        int timeout = settings.teleportRequestTimeoutSeconds;
+        int timeout = settings.settings().teleport().requestTimeoutSeconds();
         Request request = requests.create(player.getUniqueId(), target.getUniqueId(), here, timeout);
         if (preferences.autoAccept(target.getUniqueId())) {
             completeRequest(target, request, true, true, true);
@@ -328,10 +337,10 @@ public final class NetworkUtilities implements AutoCloseable {
         }
         Player moving = request.here() ? recipient : requester;
         Player destination = request.here() ? requester : recipient;
-        teleport(moving, destination).whenComplete((success, error) -> {
+        exclusive(moving, () -> travel(moving, () -> transferTo(moving, destination))).whenComplete((success, error) -> {
             if (error == null && Boolean.TRUE.equals(success)) {
                 arrived(moving, toPlayer(destination));
-            } else {
+            } else if (!refused(error)) {
                 tell(recipient, "teleport-failed", "<red>Unable to teleport to that destination.</red>");
                 tell(requester, "teleport-failed", "<red>Unable to teleport to that destination.</red>");
             }
@@ -369,14 +378,76 @@ public final class NetworkUtilities implements AutoCloseable {
     }
 
     private CompletableFuture<Boolean> teleport(Player moving, Player destination) {
-        return exclusive(moving, () -> {
-            ServerConnection target = destination.getCurrentServer().orElse(null);
-            if (target == null) {
+        return exclusive(moving, () -> transferTo(moving, destination));
+    }
+
+    private CompletableFuture<Boolean> transferTo(Player moving, Player destination) {
+        ServerConnection target = destination.getCurrentServer().orElse(null);
+        if (target == null) {
+            return CompletableFuture.completedFuture(false);
+        }
+        return transfer(moving, target.getServer(), new Action(Type.TELEPORT, destination.getUniqueId().toString()),
+                () -> destination.getCurrentServer().orElse(null) == target);
+    }
+
+    /**
+     * Runs a teleport the player asked for with a travel command, such as {@code /back}. Their current server checks
+     * the teleport cooldown and runs the warmup, then {@code teleport} moves them and their new server starts the
+     * cooldown. Completes with {@link Refused} when the server refused and told the player why.
+     */
+    private CompletableFuture<Boolean> travel(Player moving, Supplier<CompletableFuture<Boolean>> teleport) {
+        var travel = settings.settings().teleport();
+        if (travel.delaySeconds() == 0 && travel.cooldownSeconds() == 0) {
+            return teleport.get();
+        }
+        ServerConnection origin = moving.getCurrentServer().orElse(null);
+        if (origin == null) {
+            return CompletableFuture.completedFuture(false);
+        }
+        return request(origin, new Action(Type.TRAVEL_START, "")).thenCompose(reply -> {
+            if (reply == null) {
+                return CompletableFuture.<Boolean>failedFuture(REFUSED);
+            }
+            if (reply.isEmpty()) {
+                return teleport.get();
+            }
+            String[] warmup = reply.split(" ", 2);
+            long millis;
+            try {
+                millis = Math.clamp(Long.parseLong(warmup[1]), 0, 60_000);
+            } catch (RuntimeException malformed) {
                 return CompletableFuture.completedFuture(false);
             }
-            return transfer(moving, target.getServer(), new Action(Type.TELEPORT, destination.getUniqueId().toString()),
-                    () -> destination.getCurrentServer().orElse(null) == target);
+            var confirmed = new CompletableFuture<Boolean>();
+            proxy.getScheduler().buildTask(plugin, () -> {
+                if (moving.getCurrentServer().orElse(null) != origin) {
+                    confirmed.completeExceptionally(REFUSED);
+                    return;
+                }
+                request(origin, new Action(Type.TRAVEL_CHECK, warmup[0]))
+                        .thenCompose(valid -> valid == null ? CompletableFuture.<Boolean>failedFuture(REFUSED) : teleport.get())
+                        .whenComplete((success, error) -> {
+                            if (error == null) {
+                                confirmed.complete(success);
+                            } else {
+                                confirmed.completeExceptionally(error);
+                            }
+                        });
+            }).delay(Duration.ofMillis(millis)).schedule();
+            return confirmed;
+        }).thenApply(success -> {
+            if (Boolean.TRUE.equals(success) && travel.cooldownSeconds() > 0) {
+                send(moving, new Action(Type.TRAVEL_DONE, ""));
+            }
+            return success;
         });
+    }
+
+    private static boolean refused(Throwable error) {
+        while (error instanceof java.util.concurrent.CompletionException && error.getCause() != null) {
+            error = error.getCause();
+        }
+        return error instanceof Refused;
     }
 
     private CompletableFuture<Boolean> exclusive(Player player, Supplier<CompletableFuture<Boolean>> operation) {
@@ -450,7 +521,7 @@ public final class NetworkUtilities implements AutoCloseable {
                 && allowed(player, "tpoffline")) {
             activity.find(args[0]).whenComplete((lookup, failure) -> {
                 if (failure != null) {
-                    log.warnLimited("activity-read", "Could not read Apolune player activity: " + failure);
+                    log.warnLimited("activity-read", "Could not read Moonbase player activity: " + failure);
                 }
                 PlayerActivity.View known = lookup == null ? null : lookup.view();
                 if (known != null && !known.online() && proxy.getPlayer(known.id()).isEmpty()) {
@@ -470,7 +541,7 @@ public final class NetworkUtilities implements AutoCloseable {
         }
         DirectTeleports.execute(player, command, args, proxy.getAllPlayers(), name -> target(player, name),
                 this::canSee, this::teleportDisabled,
-                access.hasPermission(player, "apolune.command." + command + ".others"),
+                access.hasPermission(player, "moonbase.command." + command + ".others"),
                 (moving, destination) -> finishTeleport(player, moving, teleport(moving, destination), toPlayer(destination),
                         command.equals("tpall") ? null
                                 : new Notice("teleported-other-to-player", "<green>Teleported <player> to <target>.</green>",
@@ -492,9 +563,9 @@ public final class NetworkUtilities implements AutoCloseable {
         }
         activity.find(args[0]).whenComplete((lookup, failure) -> {
             if (failure != null) {
-                log.warnLimited("activity-read", "Could not read Apolune player activity: " + failure);
+                log.warnLimited("activity-read", "Could not read Moonbase player activity: " + failure);
                 tell(player, "storage-read-error",
-                        "<red>Apolune could not read that information. Please try again or contact an administrator.</red>");
+                        "<red>Moonbase could not read that information. Please try again or contact an administrator.</red>");
             } else {
                 offline(player, args[0], lookup);
             }
@@ -527,12 +598,17 @@ public final class NetworkUtilities implements AutoCloseable {
                 if (token == null || token.isEmpty() || player.getCurrentServer().orElse(null) != location) {
                     return CompletableFuture.completedFuture(false);
                 }
-                CrossServerBack back = previousServer.get(player);
-                if (back != null && back.arrived() == location && back.destinationToken().equals(token)) {
-                    return transfer(player, back.origin(), new Action(Type.TELEPORT_POSITION, back.position().encode()),
-                            player::isActive);
-                }
-                return send(player, new Action(Type.BACK, token));
+                return travel(player, () -> {
+                    if (player.getCurrentServer().orElse(null) != location) {
+                        return CompletableFuture.completedFuture(false);
+                    }
+                    CrossServerBack back = previousServer.get(player);
+                    if (back != null && back.arrived() == location && back.destinationToken().equals(token)) {
+                        return transfer(player, back.origin(), new Action(Type.TELEPORT_POSITION, back.position().encode()),
+                                player::isActive);
+                    }
+                    return send(player, new Action(Type.BACK, token));
+                });
             });
         }), new Notice("teleported-back",
                 "<green>Teleported you back to your previous location at <coords> in <world>.</green>", Map.of()), null);
@@ -546,7 +622,7 @@ public final class NetworkUtilities implements AutoCloseable {
                 if (sender != moving && other != null) {
                     tell(sender, other.key(), other.fallback(), other.values());
                 }
-            } else {
+            } else if (!refused(error)) {
                 tell(sender, "teleport-failed", "<red>Unable to teleport to that destination.</red>");
             }
         });
@@ -567,7 +643,7 @@ public final class NetworkUtilities implements AutoCloseable {
             tell(player, "sudo-invalid", "<red>Enter a command that the player's current server can run.</red>");
             return;
         }
-        if (access.hasPermission(target, "apolune.sudo.exempt")) {
+        if (access.hasPermission(target, "moonbase.sudo.exempt")) {
             tell(player, "sudo-exempt", "<red>You cannot sudo <player>.</red>",
                     ResponseService.text("player", target.getUsername()));
             return;
@@ -613,7 +689,7 @@ public final class NetworkUtilities implements AutoCloseable {
     }
 
     /**
-     * Holds Apolune messages while the player joins a server. The client cannot show chat during the join, so a
+     * Holds Moonbase messages while the player joins a server. The client cannot show chat during the join, so a
      * teleport prompt sent then would be lost.
      */
     @Subscribe(priority = Short.MIN_VALUE)
@@ -642,6 +718,12 @@ public final class NetworkUtilities implements AutoCloseable {
         release(player);
         if (hidden(player)) {
             send(player, new Action(Type.VANISH, "true"));
+        }
+        var utilities = settings.settings();
+        if (event.getPreviousServer() == null && settings.enabled && utilities.motdOnJoin() && !utilities.disabled("motd")) {
+            var name = ResponseService.text("name", player.getUsername());
+            utilities.motd().forEach(line -> player.sendMessage(
+                    net.kyori.adventure.text.minimessage.MiniMessage.miniMessage().deserialize(line, name)));
         }
     }
 
@@ -682,8 +764,8 @@ public final class NetworkUtilities implements AutoCloseable {
         }
     }
 
-    CompletableFuture<Boolean> armSignedCommand(Player carrier, dev.tkkr.apolune.link.SignedCommands.Decision decision) {
-        return send(carrier, new Action(Type.SIGNED_INPUT, dev.tkkr.apolune.link.SignedCommands.encode(decision)));
+    CompletableFuture<Boolean> armSignedCommand(Player carrier, dev.tkkr.moonbase.link.SignedCommands.Decision decision) {
+        return send(carrier, new Action(Type.SIGNED_INPUT, dev.tkkr.moonbase.link.SignedCommands.encode(decision)));
     }
 
     private CompletableFuture<Boolean> send(Player carrier, Action action) {
@@ -702,7 +784,7 @@ public final class NetworkUtilities implements AutoCloseable {
             if (error instanceof java.util.concurrent.TimeoutException && connection.getPlayer().isActive()) {
                 log.warnLimited("timeout-" + server, "Backend \"" + server + "\" did not answer a " + action.type()
                         + " action for " + connection.getPlayer().getUsername() + " within 5 seconds. Check that it runs "
-                        + "the same Apolune version with the same APOLUNE_LINK_SECRET and APOLUNE_PROXY_URL set.");
+                        + "the same Moonbase version with the same MOONBASE_LINK_SECRET and MOONBASE_PROXY_URL set.");
             }
         });
         try {
@@ -766,7 +848,7 @@ public final class NetworkUtilities implements AutoCloseable {
         String value = args.length == 0 ? "" : args[0];
         Player target = player;
         if (!value.isEmpty() && !"on".equalsIgnoreCase(value) && !"off".equalsIgnoreCase(value)) {
-            if (!access.hasPermission(player, "apolune.command." + command + ".others")) {
+            if (!access.hasPermission(player, "moonbase.command." + command + ".others")) {
                 tell(player, "no-permission", "<red>You do not have permission to do that.</red>");
                 return;
             }
@@ -785,9 +867,9 @@ public final class NetworkUtilities implements AutoCloseable {
         Player changed = target;
         preferences.update(changed.getUniqueId(), command.equals("tpauto"), requested).whenComplete((next, error) -> {
             if (error != null) {
-                log.warnLimited("teleport-preferences", "Could not save Apolune teleport preferences: " + error);
+                log.warnLimited("teleport-preferences", "Could not save Moonbase teleport preferences: " + error);
                 tell(player, "storage-error",
-                        "<red>Apolune could not save that change. Please try again or contact an administrator.</red>");
+                        "<red>Moonbase could not save that change. Please try again or contact an administrator.</red>");
                 return;
             }
             toggled(changed, command, next);
@@ -848,7 +930,7 @@ public final class NetworkUtilities implements AutoCloseable {
         proxy.getChannelRegistrar().unregister(channel);
         COMMANDS.forEach(name -> {
             proxy.getCommandManager().unregister(name);
-            proxy.getCommandManager().unregister("apolune:" + name);
+            proxy.getCommandManager().unregister("moonbase:" + name);
         });
         pending.values().forEach(request -> request.result().complete(null));
         preferences.close();

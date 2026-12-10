@@ -1,11 +1,11 @@
-package dev.tkkr.apolune.velocity.command;
+package dev.tkkr.moonbase.velocity.command;
 
 import com.velocitypowered.api.command.SimpleCommand;
 import com.velocitypowered.api.proxy.Player;
-import dev.tkkr.apolune.core.model.ChannelDefinition;
-import dev.tkkr.apolune.velocity.config.ResponseKey;
-import dev.tkkr.apolune.velocity.service.ResponseService;
-import dev.tkkr.apolune.velocity.service.VelocityChatService;
+import dev.tkkr.moonbase.core.model.ChannelDefinition;
+import dev.tkkr.moonbase.velocity.config.ResponseKey;
+import dev.tkkr.moonbase.velocity.service.ResponseService;
+import dev.tkkr.moonbase.velocity.service.VelocityChatService;
 
 public final class QuickChannelCommand implements SimpleCommand {
     private final ChannelDefinition channel;

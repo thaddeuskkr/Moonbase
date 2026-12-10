@@ -1,8 +1,8 @@
-package dev.tkkr.apolune.velocity;
+package dev.tkkr.moonbase.velocity;
 
-import dev.tkkr.apolune.core.model.ApprovedMessage;
-import dev.tkkr.apolune.core.service.LocalMessageTransport;
-import dev.tkkr.apolune.core.service.MessageTransport;
+import dev.tkkr.moonbase.core.model.ApprovedMessage;
+import dev.tkkr.moonbase.core.service.LocalMessageTransport;
+import dev.tkkr.moonbase.core.service.MessageTransport;
 import org.slf4j.Logger;
 
 import java.util.concurrent.CompletionStage;

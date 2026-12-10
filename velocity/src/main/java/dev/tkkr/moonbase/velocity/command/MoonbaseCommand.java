@@ -1,9 +1,9 @@
-package dev.tkkr.apolune.velocity.command;
+package dev.tkkr.moonbase.velocity.command;
 
 import com.velocitypowered.api.command.CommandSource;
 import com.velocitypowered.api.command.SimpleCommand;
-import dev.tkkr.apolune.velocity.config.ResponseKey;
-import dev.tkkr.apolune.velocity.service.ResponseService;
+import dev.tkkr.moonbase.velocity.config.ResponseKey;
+import dev.tkkr.moonbase.velocity.service.ResponseService;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -14,10 +14,10 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 
-public final class ApoluneCommand implements SimpleCommand {
+public final class MoonbaseCommand implements SimpleCommand {
     private static final String HELP_NAME = "help";
     private static final Help HELP = new Help(
-            "/apolune help [command]",
+            "/moonbase help [command]",
             "Show the commands available to you, or detailed help for one command.",
             List.of());
 
@@ -28,7 +28,7 @@ public final class ApoluneCommand implements SimpleCommand {
             aliases = aliases == null
                     ? List.of()
                     : aliases.stream()
-                    .map(ApoluneCommand::normalize)
+                    .map(MoonbaseCommand::normalize)
                     .distinct()
                     .toList();
         }
@@ -51,7 +51,7 @@ public final class ApoluneCommand implements SimpleCommand {
     private final String version;
     private final ResponseService responses;
 
-    public ApoluneCommand(
+    public MoonbaseCommand(
             List<Child> children,
             String version,
             ResponseService responses
@@ -59,11 +59,11 @@ public final class ApoluneCommand implements SimpleCommand {
         LinkedHashMap<String, Child> indexed = new LinkedHashMap<>();
         for (Child child : children) {
             if (HELP_NAME.equals(child.name())) {
-                throw new IllegalArgumentException("The apolune help subcommand is reserved");
+                throw new IllegalArgumentException("The moonbase help subcommand is reserved");
             }
             if (indexed.put(child.name(), child) != null) {
                 throw new IllegalArgumentException(
-                        "Duplicate apolune subcommand " + child.name());
+                        "Duplicate moonbase subcommand " + child.name());
             }
         }
 
@@ -73,7 +73,7 @@ public final class ApoluneCommand implements SimpleCommand {
                 Child existing = targets.putIfAbsent(alias, child);
                 if (existing != null && existing != child) {
                     throw new IllegalArgumentException(
-                            "Ambiguous apolune help target " + alias);
+                            "Ambiguous moonbase help target " + alias);
                 }
             }
         }

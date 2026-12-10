@@ -1,4 +1,4 @@
-package dev.tkkr.apolune.velocity.link;
+package dev.tkkr.moonbase.velocity.link;
 
 import com.velocitypowered.api.event.EventTask;
 import com.velocitypowered.api.event.Subscribe;
@@ -6,7 +6,7 @@ import com.velocitypowered.api.event.command.CommandExecuteEvent;
 import com.velocitypowered.api.event.player.PlayerChatEvent;
 import com.velocitypowered.api.proxy.Player;
 import com.velocitypowered.api.proxy.ProxyServer;
-import dev.tkkr.apolune.link.SignedCommands;
+import dev.tkkr.moonbase.link.SignedCommands;
 
 /** Applies proxy decisions after the backend has processed the original signed input. */
 public final class SignedInputBridge {

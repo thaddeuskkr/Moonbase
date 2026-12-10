@@ -1,4 +1,4 @@
-package dev.tkkr.apolune.link;
+package dev.tkkr.moonbase.link;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;

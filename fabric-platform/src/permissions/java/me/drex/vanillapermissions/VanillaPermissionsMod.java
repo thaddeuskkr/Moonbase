@@ -1,7 +1,7 @@
 package me.drex.vanillapermissions;
 
 import com.mojang.brigadier.tree.CommandNode;
-import dev.tkkr.apolune.fabric.FabricCommandChecks;
+import dev.tkkr.moonbase.fabric.FabricCommandChecks;
 import me.drex.vanillapermissions.mixin.CommandNodeAccessor;
 import me.drex.vanillapermissions.util.JoinCache;
 import me.drex.vanillapermissions.util.Permission;

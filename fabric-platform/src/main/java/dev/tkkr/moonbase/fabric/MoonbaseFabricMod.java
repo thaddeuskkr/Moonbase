@@ -1,9 +1,9 @@
-package dev.tkkr.apolune.fabric;
+package dev.tkkr.moonbase.fabric;
 
-import dev.tkkr.apolune.fabric.forwarding.VelocityForwarding;
-import dev.tkkr.apolune.link.BackendLink;
-import dev.tkkr.apolune.minecraft.MinecraftUtilities;
-import dev.tkkr.apolune.minecraft.MinecraftVanish;
+import dev.tkkr.moonbase.fabric.forwarding.VelocityForwarding;
+import dev.tkkr.moonbase.link.BackendLink;
+import dev.tkkr.moonbase.minecraft.MinecraftUtilities;
+import dev.tkkr.moonbase.minecraft.MinecraftVanish;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
@@ -14,8 +14,8 @@ import net.minecraft.network.chat.contents.TranslatableContents;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-public final class ApoluneFabricMod implements DedicatedServerModInitializer {
-    private static final Logger LOGGER = LoggerFactory.getLogger("Apolune");
+public final class MoonbaseFabricMod implements DedicatedServerModInitializer {
+    private static final Logger LOGGER = LoggerFactory.getLogger("Moonbase");
 
     @Override
     public void onInitializeServer() {
@@ -44,6 +44,6 @@ public final class ApoluneFabricMod implements DedicatedServerModInitializer {
                     && !key.equals("multiplayer.player.joined.renamed")
                     && !key.equals("multiplayer.player.left");
         });
-        LOGGER.info("Apolune Fabric bridge enabled");
+        LOGGER.info("Moonbase Fabric bridge enabled");
     }
 }

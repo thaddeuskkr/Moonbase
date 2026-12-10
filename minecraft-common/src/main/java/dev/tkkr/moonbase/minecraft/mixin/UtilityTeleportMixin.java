@@ -1,7 +1,7 @@
-package dev.tkkr.apolune.minecraft.mixin;
+package dev.tkkr.moonbase.minecraft.mixin;
 
-import dev.tkkr.apolune.minecraft.MinecraftUtilities;
-import dev.tkkr.apolune.utility.UtilityCommands.Position;
+import dev.tkkr.moonbase.minecraft.MinecraftUtilities;
+import dev.tkkr.moonbase.utility.UtilityCommands.Position;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.damagesource.DamageSource;
 import org.spongepowered.asm.mixin.Mixin;
@@ -13,11 +13,11 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 @Mixin(ServerPlayer.class)
 abstract class UtilityTeleportMixin {
-    @Unique private Position apolune$beforeTransition;
-    @Unique private Position apolune$beforeTeleport;
+    @Unique private Position moonbase$beforeTransition;
+    @Unique private Position moonbase$beforeTeleport;
 
     @Inject(method = "die", at = @At("TAIL"))
-    private void apolune$rememberDeathPosition(DamageSource source, CallbackInfo callback) {
+    private void moonbase$rememberDeathPosition(DamageSource source, CallbackInfo callback) {
         ServerPlayer player = (ServerPlayer) (Object) this;
         if (player.isDeadOrDying()) {
             MinecraftUtilities.died(player);
@@ -26,29 +26,29 @@ abstract class UtilityTeleportMixin {
 
     @Inject(method = "teleport(Lnet/minecraft/world/level/portal/TeleportTransition;)Lnet/minecraft/server/level/ServerPlayer;",
             at = @At("HEAD"))
-    private void apolune$beforeTransition(CallbackInfoReturnable<ServerPlayer> callback) {
-        apolune$beforeTransition = MinecraftUtilities.capturePosition((ServerPlayer) (Object) this);
+    private void moonbase$beforeTransition(CallbackInfoReturnable<ServerPlayer> callback) {
+        moonbase$beforeTransition = MinecraftUtilities.capturePosition((ServerPlayer) (Object) this);
     }
 
     @Inject(method = "teleport(Lnet/minecraft/world/level/portal/TeleportTransition;)Lnet/minecraft/server/level/ServerPlayer;",
             at = @At("RETURN"))
-    private void apolune$afterTransition(CallbackInfoReturnable<ServerPlayer> callback) {
+    private void moonbase$afterTransition(CallbackInfoReturnable<ServerPlayer> callback) {
         if (callback.getReturnValue() != null) {
-            MinecraftUtilities.rememberTeleport(callback.getReturnValue(), apolune$beforeTransition);
+            MinecraftUtilities.rememberTeleport(callback.getReturnValue(), moonbase$beforeTransition);
         }
-        apolune$beforeTransition = null;
+        moonbase$beforeTransition = null;
     }
 
     @Inject(method = "teleportTo(Lnet/minecraft/server/level/ServerLevel;DDDLjava/util/Set;FFZ)Z", at = @At("HEAD"))
-    private void apolune$beforeTeleport(CallbackInfoReturnable<Boolean> callback) {
-        apolune$beforeTeleport = MinecraftUtilities.capturePosition((ServerPlayer) (Object) this);
+    private void moonbase$beforeTeleport(CallbackInfoReturnable<Boolean> callback) {
+        moonbase$beforeTeleport = MinecraftUtilities.capturePosition((ServerPlayer) (Object) this);
     }
 
     @Inject(method = "teleportTo(Lnet/minecraft/server/level/ServerLevel;DDDLjava/util/Set;FFZ)Z", at = @At("RETURN"))
-    private void apolune$afterTeleport(CallbackInfoReturnable<Boolean> callback) {
+    private void moonbase$afterTeleport(CallbackInfoReturnable<Boolean> callback) {
         if (callback.getReturnValueZ()) {
-            MinecraftUtilities.rememberTeleport((ServerPlayer) (Object) this, apolune$beforeTeleport);
+            MinecraftUtilities.rememberTeleport((ServerPlayer) (Object) this, moonbase$beforeTeleport);
         }
-        apolune$beforeTeleport = null;
+        moonbase$beforeTeleport = null;
     }
 }

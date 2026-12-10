@@ -1,9 +1,9 @@
-package dev.tkkr.apolune.fabric;
+package dev.tkkr.moonbase.fabric;
 
 import com.mojang.brigadier.CommandDispatcher;
-import dev.tkkr.apolune.minecraft.MinecraftUtilities;
-import dev.tkkr.apolune.utility.ChatCommandNames;
-import dev.tkkr.apolune.utility.UtilityCommands;
+import dev.tkkr.moonbase.minecraft.MinecraftUtilities;
+import dev.tkkr.moonbase.utility.ChatCommandNames;
+import dev.tkkr.moonbase.utility.UtilityCommands;
 import net.minecraft.SharedConstants;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
@@ -37,7 +37,7 @@ class CommandRegistrationTest {
         assertSame(vanillaSay, dispatcher.getRoot().getChild("say"));
         assertNull(dispatcher.getRoot().getChild("minecraft:say"));
         for (String name : UtilityCommands.backendCommands(false)) {
-            assertNotNull(dispatcher.getRoot().getChild("apolune:" + name), name);
+            assertNotNull(dispatcher.getRoot().getChild("moonbase:" + name), name);
             assertNotNull(dispatcher.getRoot().getChild(name), name);
         }
     }
@@ -48,7 +48,7 @@ class CommandRegistrationTest {
         MinecraftUtilities.register(dispatcher, FabricCommandChecks::wrap, FabricCommandChecks.arguments(), true);
 
         for (String name : UtilityCommands.COMMANDS) {
-            var command = dispatcher.getRoot().getChild("apolune:" + name);
+            var command = dispatcher.getRoot().getChild("moonbase:" + name);
             if (UtilityCommands.PROXY_COMMANDS.contains(name) || UtilityCommands.NETWORK_ACTIVITY_COMMANDS.contains(name)) {
                 assertNull(command, name);
             } else {
@@ -56,7 +56,7 @@ class CommandRegistrationTest {
             }
         }
         for (String name : ChatCommandNames.COMMANDS) {
-            assertNull(dispatcher.getRoot().getChild("apolune:" + name), name);
+            assertNull(dispatcher.getRoot().getChild("moonbase:" + name), name);
         }
     }
 }

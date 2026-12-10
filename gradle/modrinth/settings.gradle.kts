@@ -1,1 +1,1 @@
-rootProject.name = "apolune-modrinth"
+rootProject.name = "moonbase-modrinth"

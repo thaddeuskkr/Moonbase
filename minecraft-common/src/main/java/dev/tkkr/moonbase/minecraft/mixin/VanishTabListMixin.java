@@ -1,6 +1,6 @@
-package dev.tkkr.apolune.minecraft.mixin;
+package dev.tkkr.moonbase.minecraft.mixin;
 
-import dev.tkkr.apolune.minecraft.MinecraftVanish;
+import dev.tkkr.moonbase.minecraft.MinecraftVanish;
 import net.minecraft.network.Connection;
 import net.minecraft.network.protocol.game.ClientboundPlayerInfoUpdatePacket;
 import net.minecraft.server.level.ServerPlayer;
@@ -19,7 +19,7 @@ abstract class VanishTabListMixin {
             at = @At(value = "INVOKE", ordinal = 0, target =
                     "Lnet/minecraft/network/protocol/game/ClientboundPlayerInfoUpdatePacket;createPlayerInitializing(Ljava/util/Collection;)Lnet/minecraft/network/protocol/game/ClientboundPlayerInfoUpdatePacket;")
     )
-    private ClientboundPlayerInfoUpdatePacket apolune$initialTabList(Collection<ServerPlayer> players,
+    private ClientboundPlayerInfoUpdatePacket moonbase$initialTabList(Collection<ServerPlayer> players,
             Connection connection, ServerPlayer viewer, CommonListenerCookie cookie) {
         return ClientboundPlayerInfoUpdatePacket.createPlayerInitializing(MinecraftVanish.visiblePlayers(viewer, players));
     }

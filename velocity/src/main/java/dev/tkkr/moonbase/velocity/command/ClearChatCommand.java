@@ -1,14 +1,14 @@
-package dev.tkkr.apolune.velocity.command;
+package dev.tkkr.moonbase.velocity.command;
 
 import com.velocitypowered.api.command.SimpleCommand;
 import com.velocitypowered.api.proxy.Player;
-import dev.tkkr.apolune.core.model.ChannelDefinition;
-import dev.tkkr.apolune.core.model.ChannelScope;
-import dev.tkkr.apolune.core.service.ChannelRegistry;
-import dev.tkkr.apolune.velocity.config.ResponseKey;
-import dev.tkkr.apolune.velocity.integration.VelocityAccessController;
-import dev.tkkr.apolune.velocity.service.NetworkMessageService;
-import dev.tkkr.apolune.velocity.service.ResponseService;
+import dev.tkkr.moonbase.core.model.ChannelDefinition;
+import dev.tkkr.moonbase.core.model.ChannelScope;
+import dev.tkkr.moonbase.core.service.ChannelRegistry;
+import dev.tkkr.moonbase.velocity.config.ResponseKey;
+import dev.tkkr.moonbase.velocity.integration.VelocityAccessController;
+import dev.tkkr.moonbase.velocity.service.NetworkMessageService;
+import dev.tkkr.moonbase.velocity.service.ResponseService;
 
 import java.util.List;
 import java.util.Locale;

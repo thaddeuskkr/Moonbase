@@ -1,4 +1,4 @@
-package dev.tkkr.apolune.velocity.delivery;
+package dev.tkkr.moonbase.velocity.delivery;
 
 import com.velocitypowered.api.event.Subscribe;
 import com.velocitypowered.api.event.connection.DisconnectEvent;
@@ -7,19 +7,19 @@ import com.velocitypowered.api.event.player.configuration.PlayerEnterConfigurati
 import com.velocitypowered.api.event.player.configuration.PlayerEnteredConfigurationEvent;
 import com.velocitypowered.api.proxy.Player;
 import com.velocitypowered.api.proxy.ProxyServer;
-import dev.tkkr.apolune.core.model.ApprovedMessage;
-import dev.tkkr.apolune.core.model.ChannelDefinition;
-import dev.tkkr.apolune.core.model.ChannelScope;
-import dev.tkkr.apolune.core.model.Coordinates;
-import dev.tkkr.apolune.core.model.ItemLink;
-import dev.tkkr.apolune.core.model.RouteKind;
-import dev.tkkr.apolune.core.service.ChannelRegistry;
-import dev.tkkr.apolune.velocity.Permissions;
-import dev.tkkr.apolune.velocity.config.AppConfig;
-import dev.tkkr.apolune.velocity.service.PlayerFormattingService;
-import dev.tkkr.apolune.velocity.state.PlayerStateService;
-import dev.tkkr.apolune.velocity.state.SocialSpyService;
-import dev.tkkr.apolune.velocity.transport.RecentMessageIds;
+import dev.tkkr.moonbase.core.model.ApprovedMessage;
+import dev.tkkr.moonbase.core.model.ChannelDefinition;
+import dev.tkkr.moonbase.core.model.ChannelScope;
+import dev.tkkr.moonbase.core.model.Coordinates;
+import dev.tkkr.moonbase.core.model.ItemLink;
+import dev.tkkr.moonbase.core.model.RouteKind;
+import dev.tkkr.moonbase.core.service.ChannelRegistry;
+import dev.tkkr.moonbase.velocity.Permissions;
+import dev.tkkr.moonbase.velocity.config.AppConfig;
+import dev.tkkr.moonbase.velocity.service.PlayerFormattingService;
+import dev.tkkr.moonbase.velocity.state.PlayerStateService;
+import dev.tkkr.moonbase.velocity.state.SocialSpyService;
+import dev.tkkr.moonbase.velocity.transport.RecentMessageIds;
 import net.kyori.adventure.key.Key;
 import net.kyori.adventure.sound.Sound;
 import net.kyori.adventure.text.Component;
@@ -63,7 +63,7 @@ public final class VelocityDeliveryService {
     private volatile ChannelRegistry channels;
     private final BiPredicate<Player, String> hasPermission;
     private volatile AppConfig.Formats formats;
-    private volatile Component apolunePrefix;
+    private volatile Component moonbasePrefix;
     private volatile AppConfig.Notifications notifications;
     private volatile MentionSettings mentions;
     private volatile AppConfig.ItemLinks itemLinks;
@@ -97,7 +97,7 @@ public final class VelocityDeliveryService {
         this.channels = channels;
         this.hasPermission = hasPermission;
         this.formats = formats;
-        this.apolunePrefix = miniMessage.deserialize(formats.responsePrefix);
+        this.moonbasePrefix = miniMessage.deserialize(formats.responsePrefix);
         this.notifications = notifications;
         this.mentions = new MentionSettings(mentions);
         this.itemLinks = itemLinks;
@@ -121,7 +121,7 @@ public final class VelocityDeliveryService {
     ) {
         this.channels = channels;
         this.formats = formats;
-        this.apolunePrefix = miniMessage.deserialize(formats.responsePrefix);
+        this.moonbasePrefix = miniMessage.deserialize(formats.responsePrefix);
         this.notifications = notifications;
         this.mentions = new MentionSettings(mentions);
         this.itemLinks = itemLinks;
@@ -288,7 +288,7 @@ public final class VelocityDeliveryService {
                 return false;
             }
             return message.routeKind() != RouteKind.GROUP
-                    || hasPermission.test(player, "apolune.channel.group.receive")
+                    || hasPermission.test(player, "moonbase.channel.group.receive")
                     || hasPermission.test(player, Permissions.BYPASS_CHANNEL_RESTRICTIONS);
         }
         if (message.channelScope() == ChannelScope.SERVER && !isOnServer(player, message.senderServerId())) {
@@ -421,7 +421,7 @@ public final class VelocityDeliveryService {
             PreparedMessage prepared
     ) {
         TagResolver.Builder placeholders = TagResolver.builder()
-                .resolver(Placeholder.component("apolune_prefix", apolunePrefix))
+                .resolver(Placeholder.component("moonbase_prefix", moonbasePrefix))
                 .resolver(Placeholder.component("prefix", prepared.prefix()))
                 .resolver(Placeholder.unparsed("name", message.senderName()))
                 .resolver(Placeholder.unparsed("user", message.senderName()))
@@ -444,7 +444,7 @@ public final class VelocityDeliveryService {
                         .append(Component.text(message.senderName() + " ", NamedTextColor.WHITE))
                         .append(content);
             }
-            return Component.text("[Apolune] ", NamedTextColor.DARK_GRAY)
+            return Component.text("[Moonbase] ", NamedTextColor.DARK_GRAY)
                     .append(Component.text(message.senderName() + ": ", NamedTextColor.WHITE))
                     .append(content);
         }

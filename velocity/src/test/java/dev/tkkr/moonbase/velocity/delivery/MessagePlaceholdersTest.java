@@ -1,7 +1,7 @@
-package dev.tkkr.apolune.velocity.delivery;
+package dev.tkkr.moonbase.velocity.delivery;
 
-import dev.tkkr.apolune.core.model.ResolvedPlaceholder;
-import dev.tkkr.apolune.velocity.service.PlayerFormattingService;
+import dev.tkkr.moonbase.core.model.ResolvedPlaceholder;
+import dev.tkkr.moonbase.velocity.service.PlayerFormattingService;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.minimessage.MiniMessage;
 import net.kyori.adventure.text.minimessage.tag.resolver.TagResolver;

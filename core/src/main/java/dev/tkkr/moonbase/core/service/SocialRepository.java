@@ -1,11 +1,11 @@
-package dev.tkkr.apolune.core.service;
+package dev.tkkr.moonbase.core.service;
 
-import dev.tkkr.apolune.core.model.Group;
-import dev.tkkr.apolune.core.model.GroupLeaveResult;
-import dev.tkkr.apolune.core.model.GroupMembership;
-import dev.tkkr.apolune.core.model.GroupVisibility;
-import dev.tkkr.apolune.core.model.PlayerSettings;
-import dev.tkkr.apolune.core.model.PlayerSocialState;
+import dev.tkkr.moonbase.core.model.Group;
+import dev.tkkr.moonbase.core.model.GroupLeaveResult;
+import dev.tkkr.moonbase.core.model.GroupMembership;
+import dev.tkkr.moonbase.core.model.GroupVisibility;
+import dev.tkkr.moonbase.core.model.PlayerSettings;
+import dev.tkkr.moonbase.core.model.PlayerSocialState;
 
 import java.time.Instant;
 import java.util.List;

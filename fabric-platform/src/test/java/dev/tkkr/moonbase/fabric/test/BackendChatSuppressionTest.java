@@ -1,6 +1,6 @@
-package dev.tkkr.apolune.fabric.test;
+package dev.tkkr.moonbase.fabric.test;
 
-import dev.tkkr.apolune.fabric.ApoluneFabricMod;
+import dev.tkkr.moonbase.fabric.MoonbaseFabricMod;
 import net.minecraft.SharedConstants;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.network.chat.ChatType;
@@ -40,7 +40,7 @@ class BackendChatSuppressionTest {
     static void bootstrap() {
         SharedConstants.tryDetectVersion();
         Bootstrap.bootStrap();
-        new ApoluneFabricMod().onInitializeServer();
+        new MoonbaseFabricMod().onInitializeServer();
     }
 
     @BeforeEach

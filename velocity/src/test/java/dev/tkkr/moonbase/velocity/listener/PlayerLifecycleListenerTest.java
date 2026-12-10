@@ -1,4 +1,4 @@
-package dev.tkkr.apolune.velocity.listener;
+package dev.tkkr.moonbase.velocity.listener;
 
 import com.velocitypowered.api.event.connection.DisconnectEvent;
 import com.velocitypowered.api.event.player.ServerPostConnectEvent;
@@ -7,21 +7,21 @@ import com.velocitypowered.api.proxy.ProxyServer;
 import com.velocitypowered.api.proxy.ServerConnection;
 import com.velocitypowered.api.proxy.server.RegisteredServer;
 import com.velocitypowered.api.proxy.server.ServerInfo;
-import dev.tkkr.apolune.core.model.AccessDecision;
-import dev.tkkr.apolune.core.model.ApprovedMessage;
-import dev.tkkr.apolune.core.model.ChannelDefinition;
-import dev.tkkr.apolune.core.model.ChannelScope;
-import dev.tkkr.apolune.core.service.ChannelRegistry;
-import dev.tkkr.apolune.core.service.ChatPolicy;
-import dev.tkkr.apolune.core.service.ChatRouter;
-import dev.tkkr.apolune.core.service.InMemorySocialRepository;
-import dev.tkkr.apolune.core.service.MessageTransport;
-import dev.tkkr.apolune.velocity.Permissions;
-import dev.tkkr.apolune.velocity.service.NetworkMessageService;
-import dev.tkkr.apolune.velocity.service.VelocityChatService;
-import dev.tkkr.apolune.velocity.state.ConversationTracker;
-import dev.tkkr.apolune.velocity.state.PlayerStateService;
-import dev.tkkr.apolune.velocity.state.SocialSpyService;
+import dev.tkkr.moonbase.core.model.AccessDecision;
+import dev.tkkr.moonbase.core.model.ApprovedMessage;
+import dev.tkkr.moonbase.core.model.ChannelDefinition;
+import dev.tkkr.moonbase.core.model.ChannelScope;
+import dev.tkkr.moonbase.core.service.ChannelRegistry;
+import dev.tkkr.moonbase.core.service.ChatPolicy;
+import dev.tkkr.moonbase.core.service.ChatRouter;
+import dev.tkkr.moonbase.core.service.InMemorySocialRepository;
+import dev.tkkr.moonbase.core.service.MessageTransport;
+import dev.tkkr.moonbase.velocity.Permissions;
+import dev.tkkr.moonbase.velocity.service.NetworkMessageService;
+import dev.tkkr.moonbase.velocity.service.VelocityChatService;
+import dev.tkkr.moonbase.velocity.state.ConversationTracker;
+import dev.tkkr.moonbase.velocity.state.PlayerStateService;
+import dev.tkkr.moonbase.velocity.state.SocialSpyService;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -96,7 +96,7 @@ class PlayerLifecycleListenerTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {Permissions.SOCIAL_SPY_DEFAULT, "apolune.command.socialspy"})
+    @ValueSource(strings = {Permissions.SOCIAL_SPY_DEFAULT, "moonbase.command.socialspy"})
     void socialSpyStartsDisabledIfEitherPermissionIsMissing(String grantedPermission) {
         Player player = playerOnServer(UUID.randomUUID(), "Player", "alpha", grantedPermission);
         LifecycleFixture fixture = lifecycleFixture(proxyWithPlayer(() -> player));

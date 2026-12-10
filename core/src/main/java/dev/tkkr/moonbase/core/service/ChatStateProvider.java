@@ -1,7 +1,7 @@
-package dev.tkkr.apolune.core.service;
+package dev.tkkr.moonbase.core.service;
 
-import dev.tkkr.apolune.core.model.Group;
-import dev.tkkr.apolune.core.model.PlayerSettings;
+import dev.tkkr.moonbase.core.model.Group;
+import dev.tkkr.moonbase.core.model.PlayerSettings;
 
 import java.util.Optional;
 import java.util.Set;

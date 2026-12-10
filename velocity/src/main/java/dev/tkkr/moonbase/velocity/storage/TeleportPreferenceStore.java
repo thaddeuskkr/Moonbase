@@ -1,4 +1,4 @@
-package dev.tkkr.apolune.velocity.storage;
+package dev.tkkr.moonbase.velocity.storage;
 
 import java.util.UUID;
 import java.util.concurrent.CompletionStage;

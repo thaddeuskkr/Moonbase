@@ -1,6 +1,6 @@
-package dev.tkkr.apolune.forge;
+package dev.tkkr.moonbase.forge;
 
-import dev.tkkr.apolune.minecraft.NativePlaceholderProtocol;
+import dev.tkkr.moonbase.minecraft.NativePlaceholderProtocol;
 
 import org.junit.jupiter.api.Test;
 

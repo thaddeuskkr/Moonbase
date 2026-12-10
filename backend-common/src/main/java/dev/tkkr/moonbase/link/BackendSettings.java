@@ -1,4 +1,6 @@
-package dev.tkkr.apolune.link;
+package dev.tkkr.moonbase.link;
+
+import dev.tkkr.moonbase.utility.UtilitySettings;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -15,38 +17,41 @@ import java.util.Set;
 import java.util.TreeSet;
 
 /**
- * Utility settings a backend applies. {@code vanillaOverrides} names the vanilla commands, such as {@code gamemode},
- * that Apolune's own command replaces for players on this server.
+ * Settings a backend applies. {@code vanillaOverrides} names the vanilla commands, such as {@code gamemode}, that
+ * Moonbase's own command replaces for players on this server.
  */
-public record BackendSettings(String prefix, boolean utilitiesEnabled, int teleportRequestTimeoutSeconds,
-                              Map<String, String> messages, Set<String> vanillaOverrides) {
+public record BackendSettings(String prefix, boolean utilitiesEnabled, Map<String, String> messages,
+                              Set<String> vanillaOverrides, UtilitySettings utilities) {
     public static final int MAX_BYTES = 64 * 1024;
-    public static final BackendSettings UNAVAILABLE = new BackendSettings("", false, 60, Map.of());
+    public static final BackendSettings UNAVAILABLE = new BackendSettings("", false, Map.of());
 
     public BackendSettings {
-        if (teleportRequestTimeoutSeconds < 5 || teleportRequestTimeoutSeconds > 600) {
-            throw new IllegalArgumentException("Teleport request timeout must be between 5 and 600 seconds");
-        }
         messages = Map.copyOf(messages);
         vanillaOverrides = Set.copyOf(vanillaOverrides);
+        java.util.Objects.requireNonNull(utilities, "utilities");
     }
 
-    public BackendSettings(String prefix, boolean utilitiesEnabled, int teleportRequestTimeoutSeconds,
-                           Map<String, String> messages) {
-        this(prefix, utilitiesEnabled, teleportRequestTimeoutSeconds, messages, Set.of());
+    public BackendSettings(String prefix, boolean utilitiesEnabled, Map<String, String> messages) {
+        this(prefix, utilitiesEnabled, messages, Set.of(), UtilitySettings.DEFAULTS);
     }
 
-    /** Reports whether Apolune handles {@code command}, a vanilla command name, for players on this server. */
+    /** Reports whether Moonbase handles {@code command}, a vanilla command name, for players on this server. */
     public boolean overrides(String command) {
-        return utilitiesEnabled && vanillaOverrides.contains(command.equals("teleport") ? "tp" : command);
+        return utilitiesEnabled && !utilities.disabled(command)
+                && vanillaOverrides.contains(command.equals("teleport") ? "tp" : command);
+    }
+
+    /** Reports whether players can use the utility command {@code command} here. Chat commands are never disabled. */
+    public boolean available(String command) {
+        return !utilities.disabled(command);
     }
 
     public byte[] encode() throws IOException {
         Properties values = new Properties();
         values.setProperty("prefix", prefix);
         values.setProperty("utilities-enabled", String.valueOf(utilitiesEnabled));
-        values.setProperty("teleport-request-timeout-seconds", Integer.toString(teleportRequestTimeoutSeconds));
         values.setProperty("vanilla-overrides", String.join(",", new TreeSet<>(vanillaOverrides)));
+        utilities.write(values);
         messages.forEach((key, value) -> values.setProperty("message." + key, value));
         var bytes = new ByteArrayOutputStream();
         try (var writer = new OutputStreamWriter(bytes, StandardCharsets.UTF_8)) {
@@ -64,7 +69,7 @@ public record BackendSettings(String prefix, boolean utilitiesEnabled, int telep
         String prefix = values.getProperty("prefix");
         String utilities = values.getProperty("utilities-enabled");
         if (prefix == null || !("true".equals(utilities) || "false".equals(utilities))) {
-            throw new IOException("Invalid backend configuration");
+            throw new IOException("Invalid backend configuration: prefix and utilities-enabled are required");
         }
         Map<String, String> messages = new HashMap<>();
         for (String key : values.stringPropertyNames()) {
@@ -72,17 +77,17 @@ public record BackendSettings(String prefix, boolean utilitiesEnabled, int telep
                 messages.put(key.substring("message.".length()), values.getProperty(key));
             }
         }
-        try {
-            int requestTimeout = Integer.parseInt(values.getProperty("teleport-request-timeout-seconds", "60"));
-            Set<String> overrides = new HashSet<>();
-            for (String name : values.getProperty("vanilla-overrides", "").split(",")) {
-                if (!name.isBlank()) {
-                    overrides.add(name.strip().toLowerCase(Locale.ROOT));
-                }
+        Set<String> overrides = new HashSet<>();
+        for (String name : values.getProperty("vanilla-overrides", "").split(",")) {
+            if (!name.isBlank()) {
+                overrides.add(name.strip().toLowerCase(Locale.ROOT));
             }
-            return new BackendSettings(prefix, Boolean.parseBoolean(utilities), requestTimeout, messages, overrides);
+        }
+        try {
+            return new BackendSettings(prefix, Boolean.parseBoolean(utilities), messages, overrides,
+                    UtilitySettings.read(values));
         } catch (IllegalArgumentException malformed) {
-            throw new IOException("Invalid teleport request timeout", malformed);
+            throw new IOException("Invalid backend configuration: " + malformed.getMessage(), malformed);
         }
     }
 }

@@ -1,10 +1,10 @@
-package dev.tkkr.apolune.velocity.storage;
+package dev.tkkr.moonbase.velocity.storage;
 
-import dev.tkkr.apolune.core.model.GroupException;
-import dev.tkkr.apolune.core.model.GroupFailure;
-import dev.tkkr.apolune.core.model.GroupVisibility;
-import dev.tkkr.apolune.core.service.GroupChannels;
-import dev.tkkr.apolune.velocity.config.AppConfig;
+import dev.tkkr.moonbase.core.model.GroupException;
+import dev.tkkr.moonbase.core.model.GroupFailure;
+import dev.tkkr.moonbase.core.model.GroupVisibility;
+import dev.tkkr.moonbase.core.service.GroupChannels;
+import dev.tkkr.moonbase.velocity.config.AppConfig;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -26,21 +26,21 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
-/** Runs only when the APOLUNE_TEST_MARIADB_* environment variables are supplied. */
+/** Runs only when the MOONBASE_TEST_MARIADB_* environment variables are supplied. */
 class MariaDbSocialRepositoryIntegrationTest {
     private AppConfig.MariaDb config;
     private MariaDbSocialRepository repository;
 
     @BeforeEach
     void connect() throws Exception {
-        String jdbcUrl = System.getenv("APOLUNE_TEST_MARIADB_URL");
+        String jdbcUrl = System.getenv("MOONBASE_TEST_MARIADB_URL");
         assumeTrue(jdbcUrl != null && !jdbcUrl.isBlank(),
                 "MariaDB integration environment is not configured");
         config = new AppConfig.MariaDb();
         config.jdbcUrl = jdbcUrl;
-        config.username = requiredEnvironment("APOLUNE_TEST_MARIADB_USERNAME");
-        config.password = requiredEnvironment("APOLUNE_TEST_MARIADB_PASSWORD");
-        config.tablePrefix = "apolune_it_" + UUID.randomUUID().toString().substring(0, 8);
+        config.username = requiredEnvironment("MOONBASE_TEST_MARIADB_USERNAME");
+        config.password = requiredEnvironment("MOONBASE_TEST_MARIADB_PASSWORD");
+        config.tablePrefix = "moonbase_it_" + UUID.randomUUID().toString().substring(0, 8);
         config.maximumPoolSize = 4;
         config.minimumIdle = 0;
         config.workerThreads = 4;

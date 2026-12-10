@@ -1,4 +1,4 @@
-package dev.tkkr.apolune.core.model;
+package dev.tkkr.moonbase.core.model;
 
 public enum GroupVisibility {
     PUBLIC,

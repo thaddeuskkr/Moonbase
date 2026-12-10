@@ -1,7 +1,7 @@
-package dev.tkkr.apolune.fabric;
+package dev.tkkr.moonbase.fabric;
 
 import com.mojang.serialization.JsonOps;
-import dev.tkkr.apolune.placeholder.PlaceholderToken;
+import dev.tkkr.moonbase.placeholder.PlaceholderToken;
 import eu.pb4.placeholders.api.Placeholders;
 import eu.pb4.placeholders.api.ServerPlaceholderContext;
 import net.minecraft.network.chat.ComponentSerialization;

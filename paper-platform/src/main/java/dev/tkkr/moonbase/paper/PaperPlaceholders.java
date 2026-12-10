@@ -1,7 +1,7 @@
-package dev.tkkr.apolune.paper;
+package dev.tkkr.moonbase.paper;
 
-import dev.tkkr.apolune.placeholder.MiniPlaceholderResolver;
-import dev.tkkr.apolune.placeholder.PlaceholderToken;
+import dev.tkkr.moonbase.placeholder.MiniPlaceholderResolver;
+import dev.tkkr.moonbase.placeholder.PlaceholderToken;
 import me.clip.placeholderapi.PlaceholderAPI;
 import org.bukkit.entity.Player;
 import org.bukkit.plugin.Plugin;
@@ -20,7 +20,7 @@ final class PaperPlaceholders {
             try {
                 resolver = new MiniPlaceholderResolver(plugin.getClass().getClassLoader());
             } catch (ReflectiveOperationException | LinkageError unavailable) {
-                logger.warn("Apolune could not load the MiniPlaceholders API", unavailable);
+                logger.warn("Moonbase could not load the MiniPlaceholders API", unavailable);
             }
         }
         this.mini = resolver;

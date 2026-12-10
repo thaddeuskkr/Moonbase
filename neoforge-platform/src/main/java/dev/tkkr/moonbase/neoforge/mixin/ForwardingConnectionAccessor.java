@@ -1,4 +1,4 @@
-package dev.tkkr.apolune.neoforge.mixin;
+package dev.tkkr.moonbase.neoforge.mixin;
 
 import net.minecraft.network.Connection;
 import org.spongepowered.asm.mixin.Mixin;
@@ -9,5 +9,5 @@ import java.net.SocketAddress;
 @Mixin(Connection.class)
 interface ForwardingConnectionAccessor {
     @Accessor("address")
-    void apolune$address(SocketAddress address);
+    void moonbase$address(SocketAddress address);
 }

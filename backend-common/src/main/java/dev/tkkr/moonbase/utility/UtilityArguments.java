@@ -1,4 +1,4 @@
-package dev.tkkr.apolune.utility;
+package dev.tkkr.moonbase.utility;
 
 import java.util.Locale;
 

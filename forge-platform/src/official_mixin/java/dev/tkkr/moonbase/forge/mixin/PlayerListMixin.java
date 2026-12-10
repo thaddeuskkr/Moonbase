@@ -1,6 +1,6 @@
-package dev.tkkr.apolune.forge.mixin;
+package dev.tkkr.moonbase.forge.mixin;
 
-import dev.tkkr.apolune.link.BackendLink;
+import dev.tkkr.moonbase.link.BackendLink;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.contents.TranslatableContents;
 import net.minecraft.server.players.PlayerList;
@@ -17,7 +17,7 @@ abstract class PlayerListMixin {
             cancellable = true,
             remap = false
     )
-    private void apolune$suppressVanillaLifecycleMessage(
+    private void moonbase$suppressVanillaLifecycleMessage(
             Component message,
             boolean overlay,
             CallbackInfo callback

@@ -1,8 +1,8 @@
-package dev.tkkr.apolune.velocity.service;
+package dev.tkkr.moonbase.velocity.service;
 
-import dev.tkkr.apolune.core.model.DenialReason;
-import dev.tkkr.apolune.velocity.config.ResponseKey;
-import dev.tkkr.apolune.velocity.config.ResponseMessages;
+import dev.tkkr.moonbase.core.model.DenialReason;
+import dev.tkkr.moonbase.velocity.config.ResponseKey;
+import dev.tkkr.moonbase.velocity.config.ResponseMessages;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.minimessage.MiniMessage;
 import net.kyori.adventure.text.minimessage.tag.resolver.Placeholder;

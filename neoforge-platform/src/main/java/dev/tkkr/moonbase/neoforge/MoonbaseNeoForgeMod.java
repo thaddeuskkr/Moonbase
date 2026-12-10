@@ -1,8 +1,8 @@
-package dev.tkkr.apolune.neoforge;
+package dev.tkkr.moonbase.neoforge;
 
-import dev.tkkr.apolune.link.BackendLink;
-import dev.tkkr.apolune.minecraft.MinecraftUtilities;
-import dev.tkkr.apolune.minecraft.MinecraftVanish;
+import dev.tkkr.moonbase.link.BackendLink;
+import dev.tkkr.moonbase.minecraft.MinecraftUtilities;
+import dev.tkkr.moonbase.minecraft.MinecraftVanish;
 import net.minecraft.server.level.ServerPlayer;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.fml.common.Mod;
@@ -15,11 +15,11 @@ import net.neoforged.neoforge.event.server.ServerStoppingEvent;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-@Mod(value = "apolune", dist = Dist.DEDICATED_SERVER)
-public final class ApoluneNeoForgeMod {
-    private static final Logger LOGGER = LoggerFactory.getLogger("Apolune");
+@Mod(value = "moonbase", dist = Dist.DEDICATED_SERVER)
+public final class MoonbaseNeoForgeMod {
+    private static final Logger LOGGER = LoggerFactory.getLogger("Moonbase");
 
-    public ApoluneNeoForgeMod() {
+    public MoonbaseNeoForgeMod() {
         NeoForgeForwarding.validate();
 
         NeoForge.EVENT_BUS.addListener(this::start);

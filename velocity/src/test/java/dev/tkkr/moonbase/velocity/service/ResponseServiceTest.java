@@ -1,8 +1,8 @@
-package dev.tkkr.apolune.velocity.service;
+package dev.tkkr.moonbase.velocity.service;
 
-import dev.tkkr.apolune.velocity.config.AppConfig;
-import dev.tkkr.apolune.velocity.config.ConfigLoader;
-import dev.tkkr.apolune.velocity.config.ResponseKey;
+import dev.tkkr.moonbase.velocity.config.AppConfig;
+import dev.tkkr.moonbase.velocity.config.ConfigLoader;
+import dev.tkkr.moonbase.velocity.config.ResponseKey;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -22,7 +22,7 @@ class ResponseServiceTest {
         ResponseService responses = new ResponseService(
                 config.formats.responsePrefix, config.messages);
 
-        assertEquals("Apolune » Active channel set to <red>literal</red>.", plain(
+        assertEquals("Moonbase » Active channel set to <red>literal</red>.", plain(
                 responses.message(
                         ResponseKey.CHANNEL_ACTIVE_SET,
                         ResponseService.text("channel", "<red>literal</red>"))));

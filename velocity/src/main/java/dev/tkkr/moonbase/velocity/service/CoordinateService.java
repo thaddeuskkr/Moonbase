@@ -1,4 +1,4 @@
-package dev.tkkr.apolune.velocity.service;
+package dev.tkkr.moonbase.velocity.service;
 
 import com.velocitypowered.api.event.Subscribe;
 import com.velocitypowered.api.event.connection.PluginMessageEvent;
@@ -6,10 +6,10 @@ import com.velocitypowered.api.proxy.Player;
 import com.velocitypowered.api.proxy.ProxyServer;
 import com.velocitypowered.api.proxy.ServerConnection;
 import com.velocitypowered.api.proxy.messages.MinecraftChannelIdentifier;
-import dev.tkkr.apolune.core.model.ApprovedMessage;
-import dev.tkkr.apolune.core.model.Coordinates;
-import dev.tkkr.apolune.placeholder.PlaceholderProtocol;
-import dev.tkkr.apolune.velocity.config.AppConfig;
+import dev.tkkr.moonbase.core.model.ApprovedMessage;
+import dev.tkkr.moonbase.core.model.Coordinates;
+import dev.tkkr.moonbase.placeholder.PlaceholderProtocol;
+import dev.tkkr.moonbase.velocity.config.AppConfig;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -26,7 +26,7 @@ import java.util.concurrent.TimeUnit;
 
 public final class CoordinateService implements AutoCloseable {
     public static final MinecraftChannelIdentifier CHANNEL =
-            MinecraftChannelIdentifier.create("apolune", "coords");
+            MinecraftChannelIdentifier.create("moonbase", "coords");
     private static final int PROTOCOL_VERSION = 1;
     private static final int REQUEST = 0;
     private static final int RESPONSE = 1;
@@ -65,7 +65,7 @@ public final class CoordinateService implements AutoCloseable {
         if (!backend.sendPluginMessage(CHANNEL, request(requestId))) {
             pending.remove(requestId);
             return CompletableFuture.failedFuture(new CoordinateException(
-                    "This backend does not have the Apolune coordinate bridge."));
+                    "This backend does not have the Moonbase coordinate bridge."));
         }
 
         CompletableFuture.delayedExecutor(current.responseTimeoutMillis, TimeUnit.MILLISECONDS)
@@ -109,7 +109,7 @@ public final class CoordinateService implements AutoCloseable {
     public void close() {
         proxy.getChannelRegistrar().unregister(CHANNEL);
         pending.values().forEach(request -> request.response.completeExceptionally(
-                new CoordinateException("Apolune is shutting down.")));
+                new CoordinateException("Moonbase is shutting down.")));
         pending.clear();
     }
 

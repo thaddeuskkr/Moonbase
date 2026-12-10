@@ -1,8 +1,8 @@
-package dev.tkkr.apolune.neoforge;
+package dev.tkkr.moonbase.neoforge;
 
-import dev.tkkr.apolune.link.BackendActions;
-import dev.tkkr.apolune.minecraft.NativePlaceholderProtocol;
-import dev.tkkr.apolune.minecraft.SignedInput;
+import dev.tkkr.moonbase.link.BackendActions;
+import dev.tkkr.moonbase.minecraft.NativePlaceholderProtocol;
+import dev.tkkr.moonbase.minecraft.SignedInput;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
@@ -16,8 +16,8 @@ import java.util.Set;
 import java.util.UUID;
 
 public record NeoForgeProxyPayload(Identifier channel, byte[] data) implements CustomPacketPayload {
-    private static final String ITEMS = "apolune:item";
-    private static final String COORDINATES = "apolune:coords";
+    private static final String ITEMS = "moonbase:item";
+    private static final String COORDINATES = "moonbase:coords";
     private static final Set<String> CHANNELS = Set.of(ITEMS, COORDINATES, BackendActions.CHANNEL);
 
     public static StreamCodec<FriendlyByteBuf, NeoForgeProxyPayload> codec(Identifier channel) {
@@ -28,7 +28,7 @@ public record NeoForgeProxyPayload(Identifier channel, byte[] data) implements C
                 buffer -> {
                     int count = buffer.readableBytes();
                     if (count > BackendActions.MAX_BYTES) {
-                        throw new IllegalArgumentException("Apolune payload is too large");
+                        throw new IllegalArgumentException("Moonbase payload is too large");
                     }
                     byte[] data = new byte[count];
                     buffer.readBytes(data);

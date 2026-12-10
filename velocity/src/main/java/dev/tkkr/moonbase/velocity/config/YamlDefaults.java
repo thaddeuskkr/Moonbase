@@ -1,4 +1,4 @@
-package dev.tkkr.apolune.velocity.config;
+package dev.tkkr.moonbase.velocity.config;
 
 import org.yaml.snakeyaml.DumperOptions;
 import org.yaml.snakeyaml.LoaderOptions;

@@ -1,4 +1,4 @@
-package dev.tkkr.apolune.minecraft.forwarding;
+package dev.tkkr.moonbase.minecraft.forwarding;
 
 import com.google.common.collect.ImmutableMultimap;
 import com.google.common.net.InetAddresses;

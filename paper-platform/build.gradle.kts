@@ -45,7 +45,7 @@ tasks {
         )
     }
     jar {
-        archiveFileName.set("Apolune-Paper-26.3-$artifactVersion.jar")
+        archiveFileName.set("Moonbase-Paper-26.3-$artifactVersion.jar")
     }
 }
 

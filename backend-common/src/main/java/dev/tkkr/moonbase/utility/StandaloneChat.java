@@ -1,12 +1,12 @@
-package dev.tkkr.apolune.utility;
+package dev.tkkr.moonbase.utility;
 
-import dev.tkkr.apolune.core.model.Group;
-import dev.tkkr.apolune.core.model.GroupException;
-import dev.tkkr.apolune.core.model.GroupVisibility;
-import dev.tkkr.apolune.core.model.PlayerSettings;
-import dev.tkkr.apolune.core.service.GroupChannels;
-import dev.tkkr.apolune.core.service.StandaloneSocialRepository;
-import dev.tkkr.apolune.link.BackendLink;
+import dev.tkkr.moonbase.core.model.Group;
+import dev.tkkr.moonbase.core.model.GroupException;
+import dev.tkkr.moonbase.core.model.GroupVisibility;
+import dev.tkkr.moonbase.core.model.PlayerSettings;
+import dev.tkkr.moonbase.core.service.GroupChannels;
+import dev.tkkr.moonbase.core.service.StandaloneSocialRepository;
+import dev.tkkr.moonbase.link.BackendLink;
 
 import java.io.IOException;
 import java.nio.file.Path;
@@ -24,7 +24,7 @@ import java.util.concurrent.CompletionStage;
 import java.util.function.Consumer;
 
 public final class StandaloneChat<P> {
-    private static final String PREFIX = "apolune.command.";
+    private static final String PREFIX = "moonbase.command.";
     private static final Set<String> CHANNELS = Set.of("local", "global");
     private final UtilityCommands.Platform<P> platform;
     private final BackendLink link;
@@ -51,16 +51,16 @@ public final class StandaloneChat<P> {
 
     public static boolean publiclyAvailable(String permission) {
         return switch (permission) {
-            case PREFIX + "apolune", PREFIX + "channel", PREFIX + "message", PREFIX + "reply", PREFIX + "me",
+            case PREFIX + "moonbase", PREFIX + "channel", PREFIX + "message", PREFIX + "reply", PREFIX + "me",
                     PREFIX + "group", PREFIX + "groupchat", PREFIX + "ignore", PREFIX + "dmtoggle",
-                    "apolune.channel.local.send", "apolune.channel.local.receive", "apolune.channel.global.send",
-                    "apolune.channel.global.receive", "apolune.channel.group.send", "apolune.channel.group.receive" -> true;
+                    "moonbase.channel.local.send", "moonbase.channel.local.receive", "moonbase.channel.global.send",
+                    "moonbase.channel.global.receive", "moonbase.channel.group.send", "moonbase.channel.group.receive" -> true;
             default -> false;
         };
     }
 
     public void joined(P player) {
-        if (platform.allowed(player, "apolune.socialspy.default") && platform.allowed(player, PREFIX + "socialspy")) {
+        if (platform.allowed(player, "moonbase.socialspy.default") && platform.allowed(player, PREFIX + "socialspy")) {
             spies.add(platform.id(player));
         }
     }
@@ -84,7 +84,7 @@ public final class StandaloneChat<P> {
         try {
             state.save();
         } catch (IOException error) {
-            logger.accept("Could not save standalone Apolune chat state: " + error.getMessage());
+            logger.accept("Could not save standalone Moonbase chat state: " + error.getMessage());
         }
     }
 
@@ -94,12 +94,12 @@ public final class StandaloneChat<P> {
             tell(sender, "no-permission", "<red>You do not have permission to do that.</red>", Map.of());
             return;
         }
-        if (command.equals("apolune")) {
+        if (command.equals("moonbase")) {
             root(sender, args, utilities);
             return;
         }
         if (!link.settings().utilitiesEnabled()) {
-            tell(sender, "disabled", "<red>Apolune utilities are currently unavailable on this server.</red>", Map.of());
+            tell(sender, "disabled", "<red>Moonbase utilities are currently unavailable on this server.</red>", Map.of());
             return;
         }
         try {
@@ -137,7 +137,7 @@ public final class StandaloneChat<P> {
             }
         } catch (CompletionException failure) {
             String message = failure.getCause() instanceof GroupException groupFailure
-                    ? groupFailure.getMessage() : "Apolune could not complete that action.";
+                    ? groupFailure.getMessage() : "Moonbase could not complete that action.";
             tell(sender, "standalone-chat-error", "<red><message></red>", Map.of("message", message));
         } catch (IllegalArgumentException invalid) {
             tell(sender, "standalone-chat-error", "<red><message></red>", Map.of("message", invalid.getMessage()));
@@ -156,7 +156,7 @@ public final class StandaloneChat<P> {
         }
         String target = channel.equals("local") ? "Local" : "Global";
         for (P viewer : platform.players()) {
-            if (!platform.allowed(viewer, "apolune.bypass.chat_clear")) {
+            if (!platform.allowed(viewer, "moonbase.bypass.chat_clear")) {
                 for (int line = 0; line < 50; line++) {
                     platform.message(viewer, "", "", Map.of());
                 }
@@ -174,11 +174,11 @@ public final class StandaloneChat<P> {
             }
             try {
                 link.reloadStandalone(UtilityDefaults.standalone(directory));
-                tell(sender, "standalone-reload", "<green>Apolune configuration reloaded.</green>", Map.of());
+                tell(sender, "standalone-reload", "<green>Moonbase configuration reloaded.</green>", Map.of());
             } catch (IOException | RuntimeException failure) {
-                logger.accept("Could not reload standalone Apolune configuration: " + failure.getMessage());
+                logger.accept("Could not reload standalone Moonbase configuration: " + failure.getMessage());
                 tell(sender, "standalone-reload-failed",
-                        "<red>Apolune could not reload config.properties. Check the server console for details.</red>", Map.of());
+                        "<red>Moonbase could not reload config.properties. Check the server console for details.</red>", Map.of());
             }
             return;
         }
@@ -186,16 +186,16 @@ public final class StandaloneChat<P> {
             String names = java.util.stream.Stream.concat(
                     ChatCommandNames.COMMANDS.stream().filter(alias -> platform.allowed(sender, permission(alias))),
                     utilities.stream().filter(alias -> platform.allowed(sender, PREFIX + UtilityCommands.canonical(alias))))
-                    .filter(alias -> !alias.equals("apolune"))
-                    .map(alias -> "/apolune:" + alias).sorted().collect(java.util.stream.Collectors.joining(", "));
+                    .filter(alias -> !alias.equals("moonbase"))
+                    .map(alias -> "/moonbase:" + alias).sorted().collect(java.util.stream.Collectors.joining(", "));
             tell(sender, "standalone-help", "<gray>Available commands: <commands></gray>", Map.of("commands", names));
             return;
         }
         String alias = args[0].toLowerCase(Locale.ROOT);
-        if (ChatCommandNames.COMMANDS.contains(alias) && !alias.equals("apolune")) {
+        if (ChatCommandNames.COMMANDS.contains(alias) && !alias.equals("moonbase")) {
             execute(sender, alias, Arrays.copyOfRange(args, 1, args.length), utilities);
         } else {
-            usage(sender, "/apolune help");
+            usage(sender, "/moonbase help");
         }
     }
 
@@ -321,7 +321,7 @@ public final class StandaloneChat<P> {
                 groupNotice(sender, group == null ? "You are not in a group." : "Group: " + group.name());
             }
             case "list" -> groupNotice(sender, "Groups: " + done(state.listGroups(
-                    platform.allowed(sender, "apolune.bypass.private_groups"))).stream()
+                    platform.allowed(sender, "moonbase.bypass.private_groups"))).stream()
                     .map(Group::name).collect(java.util.stream.Collectors.joining(", ")));
             case "create" -> {
                 if (args.length < 2 || args.length > 3 || CHANNELS.contains(args[1].toLowerCase(Locale.ROOT))
@@ -341,7 +341,7 @@ public final class StandaloneChat<P> {
                 }
                 Group group = action.equals("accept") ? done(state.acceptInvite(actor, args[1], clock.instant()))
                         : done(state.joinGroup(actor, args[1], args.length == 3 ? args[2] : null,
-                        platform.allowed(sender, "apolune.bypass.private_groups"), clock.instant()));
+                        platform.allowed(sender, "moonbase.bypass.private_groups"), clock.instant()));
                 groupNotice(sender, "Joined " + group.name() + ".");
             }
             case "invite" -> {
@@ -412,8 +412,8 @@ public final class StandaloneChat<P> {
     }
 
     private boolean channelAllowed(P player, String route, String direction) {
-        return platform.allowed(player, "apolune.channel." + route + "." + direction)
-                || platform.allowed(player, "apolune.bypass.channel_restrictions");
+        return platform.allowed(player, "moonbase.channel." + route + "." + direction)
+                || platform.allowed(player, "moonbase.bypass.channel_restrictions");
     }
 
     private boolean ignored(P viewer, P sender) {

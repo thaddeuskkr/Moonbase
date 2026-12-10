@@ -1,20 +1,20 @@
-package dev.tkkr.apolune.velocity.command;
+package dev.tkkr.moonbase.velocity.command;
 
 import com.velocitypowered.api.command.CommandSource;
 import com.velocitypowered.api.command.SimpleCommand;
 import com.velocitypowered.api.proxy.Player;
 import com.velocitypowered.api.proxy.ProxyServer;
-import dev.tkkr.apolune.core.model.ChannelDefinition;
-import dev.tkkr.apolune.core.model.ChannelScope;
-import dev.tkkr.apolune.core.model.GroupVisibility;
-import dev.tkkr.apolune.core.service.ChannelRegistry;
-import dev.tkkr.apolune.core.service.InMemorySocialRepository;
-import dev.tkkr.apolune.core.service.SocialRepository;
-import dev.tkkr.apolune.velocity.Permissions;
-import dev.tkkr.apolune.velocity.config.AppConfig;
-import dev.tkkr.apolune.velocity.config.ConfigLoader;
-import dev.tkkr.apolune.velocity.service.ResponseService;
-import dev.tkkr.apolune.velocity.state.PlayerStateService;
+import dev.tkkr.moonbase.core.model.ChannelDefinition;
+import dev.tkkr.moonbase.core.model.ChannelScope;
+import dev.tkkr.moonbase.core.model.GroupVisibility;
+import dev.tkkr.moonbase.core.service.ChannelRegistry;
+import dev.tkkr.moonbase.core.service.InMemorySocialRepository;
+import dev.tkkr.moonbase.core.service.SocialRepository;
+import dev.tkkr.moonbase.velocity.Permissions;
+import dev.tkkr.moonbase.velocity.config.AppConfig;
+import dev.tkkr.moonbase.velocity.config.ConfigLoader;
+import dev.tkkr.moonbase.velocity.service.ResponseService;
+import dev.tkkr.moonbase.velocity.state.PlayerStateService;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.TextComponent;
 import net.kyori.adventure.text.format.NamedTextColor;
@@ -63,8 +63,8 @@ class GroupCommandTest {
 
         ChannelRegistry channels = new ChannelRegistry(List.of(new ChannelDefinition(
                 "global", "Global", ChannelScope.GLOBAL,
-                "apolune.channel.global.send", "apolune.channel.global.receive",
-                "apolune.bypass.channel_restrictions", List.of("g"), "<message>")));
+                "moonbase.channel.global.send", "moonbase.channel.global.receive",
+                "moonbase.bypass.channel_restrictions", List.of("g"), "<message>")));
         PlayerStateService states = new PlayerStateService(repository, channels, "global");
         states.activate(owner.id());
         states.load(owner.id()).toCompletableFuture().join();
@@ -80,9 +80,9 @@ class GroupCommandTest {
         command.execute(invocation(owner.player(), "group"));
 
         assertEquals(List.of(
-                "Apolune » Group: Builders · private [Switch channel]",
-                "Apolune » Owner: Owner",
-                "Apolune » Members: Owner, Member (offline), Pending [invited] (offline)"),
+                "Moonbase » Group: Builders · private [Switch channel]",
+                "Moonbase » Owner: Owner",
+                "Moonbase » Members: Owner, Member (offline), Pending [invited] (offline)"),
                 plain(owner.messages()));
         assertEquals(NamedTextColor.WHITE,
                 textColor(owner.messages().get(2), "Owner", null).orElseThrow());
@@ -126,8 +126,8 @@ class GroupCommandTest {
                 });
         ChannelRegistry channels = new ChannelRegistry(List.of(new ChannelDefinition(
                 "global", "Global", ChannelScope.GLOBAL,
-                "apolune.channel.global.send", "apolune.channel.global.receive",
-                "apolune.bypass.channel_restrictions", List.of("g"), "<message>")));
+                "moonbase.channel.global.send", "moonbase.channel.global.receive",
+                "moonbase.bypass.channel_restrictions", List.of("g"), "<message>")));
         PlayerStateService states = new PlayerStateService(repository, channels, "global");
         states.activate(viewer.id());
         states.load(viewer.id(), viewer.player().getUsername()).toCompletableFuture().join();
@@ -143,9 +143,9 @@ class GroupCommandTest {
         command.execute(invocation(viewer.player(), "group", "list"));
 
         assertEquals(List.of(
-                "Apolune » Public groups:",
-                "Apolune »  • Builders · Owner: OfflineOwner (offline) [Join]",
-                "Apolune »  • Creators · Owner: OnlineOwner [Join]"),
+                "Moonbase » Public groups:",
+                "Moonbase »  • Builders · Owner: OfflineOwner (offline) [Join]",
+                "Moonbase »  • Creators · Owner: OnlineOwner [Join]"),
                 plain(viewer.messages()));
         assertEquals(NamedTextColor.GRAY,
                 textColor(viewer.messages().get(1), "OfflineOwner", null).orElseThrow());
@@ -170,8 +170,8 @@ class GroupCommandTest {
 
         ChannelRegistry channels = new ChannelRegistry(List.of(new ChannelDefinition(
                 "global", "Global", ChannelScope.GLOBAL,
-                "apolune.channel.global.send", "apolune.channel.global.receive",
-                "apolune.bypass.channel_restrictions", List.of("g"), "<message>")));
+                "moonbase.channel.global.send", "moonbase.channel.global.receive",
+                "moonbase.bypass.channel_restrictions", List.of("g"), "<message>")));
         PlayerStateService states = new PlayerStateService(repository, channels, "global");
         states.activate(viewer.id());
         states.load(viewer.id(), viewer.player().getUsername()).toCompletableFuture().join();
@@ -187,9 +187,9 @@ class GroupCommandTest {
         command.execute(invocation(viewer.player(), "group", "list"));
 
         assertEquals(List.of(
-                "Apolune » Groups:",
-                "Apolune »  • Open (public) · Owner: PublicOwner (offline) [Join]",
-                "Apolune »  • Secret (private) · Owner: PrivateOwner (offline) [Join]"),
+                "Moonbase » Groups:",
+                "Moonbase »  • Open (public) · Owner: PublicOwner (offline) [Join]",
+                "Moonbase »  • Secret (private) · Owner: PrivateOwner (offline) [Join]"),
                 plain(viewer.messages()));
     }
 
@@ -222,8 +222,8 @@ class GroupCommandTest {
                 });
         ChannelRegistry channels = new ChannelRegistry(List.of(new ChannelDefinition(
                 "global", "Global", ChannelScope.GLOBAL,
-                "apolune.channel.global.send", "apolune.channel.global.receive",
-                "apolune.bypass.channel_restrictions", List.of("g"), "<message>")));
+                "moonbase.channel.global.send", "moonbase.channel.global.receive",
+                "moonbase.bypass.channel_restrictions", List.of("g"), "<message>")));
         PlayerStateService states = new PlayerStateService(repository, channels, "global");
         states.activate(inviter.id());
         states.load(inviter.id(), inviter.player().getUsername()).toCompletableFuture().join();
@@ -238,10 +238,10 @@ class GroupCommandTest {
 
         command.execute(invocation(inviter.player(), "group", "invite", "Target"));
 
-        assertEquals(List.of("Apolune » Invited Target to your group."), plain(inviter.messages()));
+        assertEquals(List.of("Moonbase » Invited Target to your group."), plain(inviter.messages()));
         assertEquals(List.of(
-                "Apolune » Member invited you to Builders. [Accept]",
-                "Apolune » Current members: Owner (offline), Member"),
+                "Moonbase » Member invited you to Builders. [Accept]",
+                "Moonbase » Current members: Owner (offline), Member"),
                 plain(target.messages()));
         assertEquals(NamedTextColor.GRAY,
                 textColor(target.messages().get(1), "Owner", null).orElseThrow());
@@ -272,10 +272,10 @@ class GroupCommandTest {
 
         command.execute(invocation(joining.player(), "group", "join", "Builders"));
 
-        assertEquals(List.of("Apolune » Joined Builders. [Switch channel]"),
+        assertEquals(List.of("Moonbase » Joined Builders. [Switch channel]"),
                 plain(joining.messages()));
-        assertEquals(List.of("Apolune » Joining joined Builders."), plain(owner.messages()));
-        assertEquals(List.of("Apolune » Joining joined Builders."), plain(member.messages()));
+        assertEquals(List.of("Moonbase » Joining joined Builders."), plain(owner.messages()));
+        assertEquals(List.of("Moonbase » Joining joined Builders."), plain(member.messages()));
     }
 
     @Test
@@ -301,10 +301,10 @@ class GroupCommandTest {
 
         command.execute(invocation(joining.player(), "group", "accept", "Builders"));
 
-        assertEquals(List.of("Apolune » Joined Builders. [Switch channel]"),
+        assertEquals(List.of("Moonbase » Joined Builders. [Switch channel]"),
                 plain(joining.messages()));
-        assertEquals(List.of("Apolune » Joining joined Builders."), plain(owner.messages()));
-        assertEquals(List.of("Apolune » Joining joined Builders."), plain(member.messages()));
+        assertEquals(List.of("Moonbase » Joining joined Builders."), plain(owner.messages()));
+        assertEquals(List.of("Moonbase » Joining joined Builders."), plain(member.messages()));
     }
 
     @Test
@@ -324,7 +324,7 @@ class GroupCommandTest {
 
         command.execute(invocation(joining.player(), "group", "join", "Builders"));
 
-        assertEquals(List.of("Apolune » Joined Builders. [Switch channel]"),
+        assertEquals(List.of("Moonbase » Joined Builders. [Switch channel]"),
                 plain(joining.messages()));
         assertEquals(List.of(), plain(owner.messages()));
     }
@@ -345,7 +345,7 @@ class GroupCommandTest {
 
         command.execute(invocation(joining.player(), "group", "join", "Builders"));
 
-        assertEquals(List.of("Apolune » Admin joined Builders."), plain(owner.messages()));
+        assertEquals(List.of("Moonbase » Admin joined Builders."), plain(owner.messages()));
     }
 
     @Test
@@ -365,7 +365,7 @@ class GroupCommandTest {
 
         command.execute(invocation(joining.player(), "group", "join", "Builders"));
 
-        assertEquals(List.of("Apolune » Joined Builders. [Switch channel]"),
+        assertEquals(List.of("Moonbase » Joined Builders. [Switch channel]"),
                 plain(joining.messages()));
         assertEquals(List.of(), plain(owner.messages()));
     }
@@ -373,8 +373,8 @@ class GroupCommandTest {
     private ChannelRegistry channels() {
         return new ChannelRegistry(List.of(new ChannelDefinition(
                 "global", "Global", ChannelScope.GLOBAL,
-                "apolune.channel.global.send", "apolune.channel.global.receive",
-                "apolune.bypass.channel_restrictions", List.of("g"), "<message>")));
+                "moonbase.channel.global.send", "moonbase.channel.global.receive",
+                "moonbase.bypass.channel_restrictions", List.of("g"), "<message>")));
     }
 
     private PlayerStateService loadedStates(

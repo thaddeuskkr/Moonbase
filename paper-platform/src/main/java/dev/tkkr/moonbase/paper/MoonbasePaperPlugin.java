@@ -1,12 +1,12 @@
-package dev.tkkr.apolune.paper;
+package dev.tkkr.moonbase.paper;
 
-import dev.tkkr.apolune.placeholder.PlaceholderProtocol;
-import dev.tkkr.apolune.link.ApoluneLog;
-import dev.tkkr.apolune.link.BackendActions;
-import dev.tkkr.apolune.link.BackendLink;
-import dev.tkkr.apolune.link.LinkAuthentication;
-import dev.tkkr.apolune.utility.UtilityDefaults;
-import dev.tkkr.apolune.link.SignedCommands;
+import dev.tkkr.moonbase.placeholder.PlaceholderProtocol;
+import dev.tkkr.moonbase.link.MoonbaseLog;
+import dev.tkkr.moonbase.link.BackendActions;
+import dev.tkkr.moonbase.link.BackendLink;
+import dev.tkkr.moonbase.link.LinkAuthentication;
+import dev.tkkr.moonbase.utility.UtilityDefaults;
+import dev.tkkr.moonbase.link.SignedCommands;
 import org.bukkit.event.player.PlayerCommandPreprocessEvent;
 
 import io.papermc.paper.event.player.AsyncChatEvent;
@@ -27,24 +27,24 @@ import java.io.DataOutputStream;
 import java.io.IOException;
 import java.util.UUID;
 
-public final class ApolunePaperPlugin extends JavaPlugin implements Listener, PluginMessageListener {
-    private static final String ITEM_CHANNEL = "apolune:item";
-    private static final String COORDINATE_CHANNEL = "apolune:coords";
+public final class MoonbasePaperPlugin extends JavaPlugin implements Listener, PluginMessageListener {
+    private static final String ITEM_CHANNEL = "moonbase:item";
+    private static final String COORDINATE_CHANNEL = "moonbase:coords";
     private PaperPlaceholders placeholders;
     private BackendLink link;
     private SignedCommands signedCommands;
     private BackendActions actions;
     private PaperUtilities utilities;
-    private ApoluneLog log;
+    private MoonbaseLog log;
 
     @Override
     public void onEnable() {
         try {
-            log = new ApoluneLog(getSLF4JLogger()::info, getSLF4JLogger()::warn);
+            log = new MoonbaseLog(getSLF4JLogger()::info, getSLF4JLogger()::warn);
             link = BackendLink.start(UtilityDefaults.standalone(getDataPath()), log);
             initializeUtilities(link);
         } catch (IOException error) {
-            throw new IllegalStateException("Could not initialize Apolune backend utilities", error);
+            throw new IllegalStateException("Could not initialize Moonbase backend utilities", error);
         }
         signedCommands = link.networked() ? new SignedCommands() : null;
         getServer().getPluginManager().registerEvents(this, this);
@@ -55,11 +55,11 @@ public final class ApolunePaperPlugin extends JavaPlugin implements Listener, Pl
         getServer().getMessenger().registerOutgoingPluginChannel(this, COORDINATE_CHANNEL);
         placeholders = new PaperPlaceholders(getServer().getPluginManager(), getSLF4JLogger());
         if (signedCommands != null) {
-            actions = new BackendActions(LinkAuthentication.secret(System.getenv("APOLUNE_LINK_SECRET")), log);
+            actions = new BackendActions(LinkAuthentication.secret(System.getenv("MOONBASE_LINK_SECRET")), log);
             getServer().getMessenger().registerIncomingPluginChannel(this, BackendActions.CHANNEL, this);
             getServer().getMessenger().registerOutgoingPluginChannel(this, BackendActions.CHANNEL);
         }
-        getSLF4JLogger().info("Apolune Paper bridge enabled");
+        getSLF4JLogger().info("Moonbase Paper bridge enabled");
     }
 
     void initializeUtilities(BackendLink backendLink) throws IOException {
@@ -125,7 +125,7 @@ public final class ApolunePaperPlugin extends JavaPlugin implements Listener, Pl
             }
             player.sendPluginMessage(this, ITEM_CHANNEL, bytes.toByteArray());
         } catch (IOException malformedRequest) {
-            getSLF4JLogger().warn("Ignored a malformed Apolune placeholder request");
+            getSLF4JLogger().warn("Ignored a malformed Moonbase placeholder request");
         }
     }
 
@@ -156,7 +156,7 @@ public final class ApolunePaperPlugin extends JavaPlugin implements Listener, Pl
 
     @EventHandler(priority = EventPriority.HIGHEST)
     public void suppressBackendChat(AsyncChatEvent event) {
-        // Velocity has already validated, enriched, and delivered the server-authored Apolune copy.
+        // Velocity has already validated, enriched, and delivered the server-authored Moonbase copy.
         // Cancelling here prevents Paper from also sending the original player-chat packet. This
         // remains a safe fallback when SignedVelocity cannot recognize Paper's current call stack.
         if (link.networked()) {

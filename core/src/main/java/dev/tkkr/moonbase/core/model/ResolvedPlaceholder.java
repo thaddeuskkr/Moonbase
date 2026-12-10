@@ -1,13 +1,13 @@
-package dev.tkkr.apolune.core.model;
+package dev.tkkr.moonbase.core.model;
 
-import dev.tkkr.apolune.placeholder.PlaceholderProtocol;
-import dev.tkkr.apolune.placeholder.PlaceholderToken;
+import dev.tkkr.moonbase.placeholder.PlaceholderProtocol;
+import dev.tkkr.moonbase.placeholder.PlaceholderToken;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 
 public record ResolvedPlaceholder(String token, String value, boolean playerInput) {
-    static final String MARKER_PREFIX = "apolune:placeholder:";
+    static final String MARKER_PREFIX = "moonbase:placeholder:";
     private static final Base64.Encoder ENCODER = Base64.getUrlEncoder().withoutPadding();
     private static final Base64.Decoder DECODER = Base64.getUrlDecoder();
 

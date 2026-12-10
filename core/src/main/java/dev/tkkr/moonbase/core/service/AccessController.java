@@ -1,7 +1,7 @@
-package dev.tkkr.apolune.core.service;
+package dev.tkkr.moonbase.core.service;
 
-import dev.tkkr.apolune.core.model.AccessDecision;
-import dev.tkkr.apolune.core.model.SenderContext;
+import dev.tkkr.moonbase.core.model.AccessDecision;
+import dev.tkkr.moonbase.core.model.SenderContext;
 
 import java.util.concurrent.CompletionStage;
 

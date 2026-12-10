@@ -1,4 +1,4 @@
-package dev.tkkr.apolune.velocity.config;
+package dev.tkkr.moonbase.velocity.config;
 
 public enum ResponseKey {
     GENERAL_NO_PERMISSION("general.no-permission"),

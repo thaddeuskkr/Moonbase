@@ -1,23 +1,23 @@
-package dev.tkkr.apolune.velocity.command;
+package dev.tkkr.moonbase.velocity.command;
 
 import com.velocitypowered.api.command.SimpleCommand;
 import com.velocitypowered.api.proxy.Player;
 import com.velocitypowered.api.proxy.ProxyServer;
-import dev.tkkr.apolune.core.model.Group;
-import dev.tkkr.apolune.core.model.GroupException;
-import dev.tkkr.apolune.core.model.GroupFailure;
-import dev.tkkr.apolune.core.model.GroupRole;
-import dev.tkkr.apolune.core.model.GroupVisibility;
-import dev.tkkr.apolune.core.service.ChannelRegistry;
-import dev.tkkr.apolune.core.service.GroupNames;
-import dev.tkkr.apolune.core.service.GroupPasswords;
-import dev.tkkr.apolune.core.service.SocialRepository;
-import dev.tkkr.apolune.velocity.Permissions;
-import dev.tkkr.apolune.velocity.config.ResponseKey;
-import dev.tkkr.apolune.velocity.integration.VelocityAccessController;
-import dev.tkkr.apolune.velocity.service.ResponseService;
-import dev.tkkr.apolune.velocity.service.VelocityChatService;
-import dev.tkkr.apolune.velocity.state.PlayerStateService;
+import dev.tkkr.moonbase.core.model.Group;
+import dev.tkkr.moonbase.core.model.GroupException;
+import dev.tkkr.moonbase.core.model.GroupFailure;
+import dev.tkkr.moonbase.core.model.GroupRole;
+import dev.tkkr.moonbase.core.model.GroupVisibility;
+import dev.tkkr.moonbase.core.service.ChannelRegistry;
+import dev.tkkr.moonbase.core.service.GroupNames;
+import dev.tkkr.moonbase.core.service.GroupPasswords;
+import dev.tkkr.moonbase.core.service.SocialRepository;
+import dev.tkkr.moonbase.velocity.Permissions;
+import dev.tkkr.moonbase.velocity.config.ResponseKey;
+import dev.tkkr.moonbase.velocity.integration.VelocityAccessController;
+import dev.tkkr.moonbase.velocity.service.ResponseService;
+import dev.tkkr.moonbase.velocity.service.VelocityChatService;
+import dev.tkkr.moonbase.velocity.state.PlayerStateService;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.event.ClickEvent;
@@ -97,7 +97,7 @@ public final class GroupCommand implements SimpleCommand {
             return;
         }
         if (!states.isLoaded(player.getUniqueId())) {
-            player.sendMessage(responses.denial(dev.tkkr.apolune.core.model.DenialReason.NOT_READY));
+            player.sendMessage(responses.denial(dev.tkkr.moonbase.core.model.DenialReason.NOT_READY));
             return;
         }
         String[] args = invocation.arguments();
@@ -470,13 +470,13 @@ public final class GroupCommand implements SimpleCommand {
     private Component acceptButton(Group group) {
         return actionButton(
                 ResponseKey.GROUP_ACTION_ACCEPT_LABEL,
-                "/apolune group accept " + group.normalizedName(),
+                "/moonbase group accept " + group.normalizedName(),
                 ResponseKey.GROUP_ACTION_ACCEPT_HOVER,
                 group);
     }
 
     private Component joinButton(Group group, boolean bypass) {
-        String command = "/apolune group join " + group.normalizedName();
+        String command = "/moonbase group join " + group.normalizedName();
         ResponseKey hover = group.visibility() == GroupVisibility.PRIVATE && !bypass
                 ? ResponseKey.GROUP_ACTION_JOIN_PRIVATE_HOVER
                 : ResponseKey.GROUP_ACTION_JOIN_HOVER;
@@ -486,7 +486,7 @@ public final class GroupCommand implements SimpleCommand {
     private Component switchButton(Group group) {
         return actionButton(
                 ResponseKey.GROUP_ACTION_SWITCH_LABEL,
-                "/apolune channel " + group.normalizedName(),
+                "/moonbase channel " + group.normalizedName(),
                 ResponseKey.GROUP_ACTION_SWITCH_HOVER,
                 group);
     }

@@ -1,4 +1,4 @@
-package dev.tkkr.apolune.velocity.service;
+package dev.tkkr.moonbase.velocity.service;
 
 import com.velocitypowered.api.command.CommandSource;
 import com.velocitypowered.api.event.Subscribe;
@@ -6,13 +6,13 @@ import com.velocitypowered.api.event.connection.PluginMessageEvent;
 import com.velocitypowered.api.proxy.Player;
 import com.velocitypowered.api.proxy.ServerConnection;
 import com.velocitypowered.api.permission.Tristate;
-import dev.tkkr.apolune.core.model.ApprovedMessage;
-import dev.tkkr.apolune.core.model.ResolvedPlaceholder;
-import dev.tkkr.apolune.placeholder.MiniPlaceholderResolver;
-import dev.tkkr.apolune.placeholder.PlaceholderProtocol;
-import dev.tkkr.apolune.placeholder.PlaceholderToken;
-import dev.tkkr.apolune.velocity.Permissions;
-import dev.tkkr.apolune.velocity.config.AppConfig;
+import dev.tkkr.moonbase.core.model.ApprovedMessage;
+import dev.tkkr.moonbase.core.model.ResolvedPlaceholder;
+import dev.tkkr.moonbase.placeholder.MiniPlaceholderResolver;
+import dev.tkkr.moonbase.placeholder.PlaceholderProtocol;
+import dev.tkkr.moonbase.placeholder.PlaceholderToken;
+import dev.tkkr.moonbase.velocity.Permissions;
+import dev.tkkr.moonbase.velocity.config.AppConfig;
 import net.kyori.adventure.text.minimessage.tag.standard.StandardTags;
 
 import java.io.IOException;
@@ -165,7 +165,7 @@ public final class ExternalPlaceholderService implements AutoCloseable {
     }
 
     private static IllegalStateException shuttingDown() {
-        return new IllegalStateException("Apolune is shutting down");
+        return new IllegalStateException("Moonbase is shutting down");
     }
 
     private static ApprovedMessage withValues(ApprovedMessage message,

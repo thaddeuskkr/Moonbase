@@ -1,12 +1,12 @@
-package dev.tkkr.apolune.fabric.forwarding;
+package dev.tkkr.moonbase.fabric.forwarding;
 
 import com.mojang.authlib.GameProfile;
 import net.minecraft.network.Connection;
 
 public interface ForwardedLogin {
-    Connection apolune$connection();
+    Connection moonbase$connection();
 
-    GameProfile apolune$profile();
+    GameProfile moonbase$profile();
 
-    void apolune$setProfile(GameProfile profile);
+    void moonbase$setProfile(GameProfile profile);
 }

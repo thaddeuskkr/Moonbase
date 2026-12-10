@@ -1,7 +1,7 @@
-package dev.tkkr.apolune.velocity.service;
+package dev.tkkr.moonbase.velocity.service;
 
 import com.velocitypowered.api.proxy.Player;
-import dev.tkkr.apolune.velocity.Permissions;
+import dev.tkkr.moonbase.velocity.Permissions;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.TextDecoration;
 import net.kyori.adventure.text.minimessage.Context;

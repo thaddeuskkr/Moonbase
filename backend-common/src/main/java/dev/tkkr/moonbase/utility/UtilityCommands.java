@@ -1,7 +1,7 @@
-package dev.tkkr.apolune.utility;
+package dev.tkkr.moonbase.utility;
 
-import dev.tkkr.apolune.link.BackendSettings;
-import dev.tkkr.apolune.link.BackendActions.Type;
+import dev.tkkr.moonbase.link.BackendSettings;
+import dev.tkkr.moonbase.link.BackendActions.Type;
 
 import java.io.IOException;
 import java.time.Clock;
@@ -12,7 +12,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
-import dev.tkkr.apolune.utility.TeleportRequests.Request;
+import dev.tkkr.moonbase.utility.TeleportRequests.Request;
 import java.util.function.Supplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -23,7 +23,7 @@ public final class UtilityCommands<P> {
             "tpauto", "tptoggle", "tp", "teleport", "tele", "tp2p", "call", "tpask", "tpo", "tphere", "s", "tpohere",
             "tpall", "tpoffline", "otp", "offlinetp", "tpoff", "back", "return", "sudo", "vanish", "v");
     /**
-     * Vanilla command names Apolune can take over for players. {@code tp} also covers vanilla's {@code teleport}.
+     * Vanilla command names Moonbase can take over for players. {@code tp} also covers vanilla's {@code teleport}.
      * The vanilla command stays available as {@code /minecraft:<name>}.
      */
     public static final List<String> VANILLA_OVERRIDES = List.of(
@@ -115,7 +115,8 @@ public final class UtilityCommands<P> {
          * Returns the current display value of a setting a command is about to change, or null when it has none:
          * {@code walkspeed} and {@code flyspeed} on the 0–10 command scale, {@code gamemode}, {@code weather}
          * ({@code clear}, {@code rain}, or {@code thunder}), the held item's custom {@code itemname},
-         * {@code itemlore:<line>}, and {@code enchant:<id>} as the held item's level.
+         * {@code itemlore:<line>}, {@code enchant:<id>} as the held item's level, and {@code enchanted} as
+         * {@code true} when the held item has any enchantment.
          */
         String current(P player, String setting);
         boolean command(P player, String command);
@@ -124,6 +125,8 @@ public final class UtilityCommands<P> {
         boolean vanish(P player);
         boolean canSee(P viewer, P target);
         void message(P player, String prefix, String template, Map<String, String> values);
+        /** Runs {@code task} on the game thread after at least {@code millis} milliseconds. */
+        void schedule(long millis, Runnable task);
     }
 
     private static final Pattern NAME = Pattern.compile("[a-zA-Z0-9_-]{1,32}");
@@ -187,6 +190,18 @@ public final class UtilityCommands<P> {
     private final Map<UUID, Previous> previous = new HashMap<>();
     private final TeleportPreferences preferences;
     private final Map<UUID, java.util.Set<String>> unlimited = new HashMap<>();
+    private final Clock clock;
+    private final boolean networked;
+    /** When each player's teleport cooldown ends, in epoch milliseconds. Kept across reconnects. */
+    private final Map<UUID, Long> cooldowns = new java.util.concurrent.ConcurrentHashMap<>();
+    private final Map<UUID, Warmup> warmups = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /**
+     * A pending teleport. {@code complete} moves the player when the warmup ends; it is null for a warmup Velocity
+     * started, which Velocity confirms with {@link Type#TRAVEL_CHECK} before it moves the player.
+     */
+    private record Warmup(String token, Position start, long deadline, Runnable complete) {
+    }
 
     public UtilityCommands(Platform<P> platform, Supplier<BackendSettings> settings,
                            java.nio.file.Path directory, boolean networked, Clock clock,
@@ -198,6 +213,8 @@ public final class UtilityCommands<P> {
         logout = new LogoutPositions(directory.resolve("logout-positions"));
         preferences = networked ? null : new TeleportPreferences(directory.resolve("teleport-preferences.properties"));
         this.logger = logger;
+        this.clock = clock;
+        this.networked = networked;
         this.requests = new TeleportRequests(clock);
     }
 
@@ -205,7 +222,11 @@ public final class UtilityCommands<P> {
         String command = canonical(alias);
         args = implied(player, alias, args);
         if (!settings.get().utilitiesEnabled()) {
-            respond(player, "disabled", "<red>Apolune utilities are currently unavailable on this server.</red>");
+            respond(player, "disabled", "<red>Moonbase utilities are currently unavailable on this server.</red>");
+            return;
+        }
+        if (utilities().disabled(command)) {
+            respond(player, "command-disabled", "<red>That command is disabled on this server.</red>");
             return;
         }
         if (!allowed(player, command)) {
@@ -222,7 +243,7 @@ public final class UtilityCommands<P> {
                 case "tpa", "tpahere" -> request(player, first, command.equals("tpahere"), true);
                 case "tpaccept", "tpdeny" -> answer(player, first, command.equals("tpaccept"));
                 case "tpaall" -> {
-                    if (!first.isEmpty() && !platform.allowed(player, "apolune.command.tpaall.others")) {
+                    if (!first.isEmpty() && !platform.allowed(player, "moonbase.command.tpaall.others")) {
                         respond(player, "no-permission", "<red>You do not have permission to do that.</red>");
                         return;
                     }
@@ -245,14 +266,14 @@ public final class UtilityCommands<P> {
                 case "setspawn" -> save(player, "spawn", new Feedback("spawn-set",
                         "<green>Spawn location set to <coords> in <world>.</green>"));
                 case "spawn" -> spawn(player, args);
-                case "back" -> move(player, previous(player) == null ? null : previous(player).position(),
+                case "back" -> travel(player, () -> previous(player) == null ? null : previous(player).position(),
                         new Feedback("back-missing", "<red>You have no previous location to return to.</red>"),
                         new Feedback("teleported-back",
                                 "<green>Teleported you back to your previous location at <coords> in <world>.</green>"));
                 case "world" -> move(player, platform.world(player, first, true),
                         new Feedback("world-missing", "<red>That world does not exist or has no safe place to land.</red>"),
                         new Feedback("teleported-world", "<green>Teleported you to <world> at <coords>.</green>"));
-                case "bed" -> move(player, platform.bed(player), BED_MISSING, TELEPORTED_BED);
+                case "bed" -> travel(player, () -> platform.bed(player), BED_MISSING, TELEPORTED_BED);
                 case "top" -> move(player, platform.top(player),
                         new Feedback("top-missing", "<red>There is no safe block to stand on above you.</red>"),
                         new Feedback("teleported-top",
@@ -272,11 +293,18 @@ public final class UtilityCommands<P> {
                 case "compass", "depth", "getpos" -> positionInfo(player, command, first);
                 case "itemdb" -> itemInfo(player, first);
                 case "give" -> give(player, args);
+                case "item" -> {
+                    if (itemAllowed(player, args)) {
+                        operation(player, player, command, args, true);
+                    }
+                }
                 case "exp" -> experience(player, args);
-                case "item", "more", "hat", "time", "weather", "day", "night", "serverinfo",
+                case "more", "hat", "time", "weather", "day", "night", "serverinfo",
                         "itemname", "itemlore", "enchant" -> operation(player, player, command, args, true);
                 case "near" -> nearby(player);
-                case "rules", "motd" -> respond(player, command, "<gray>No " + command + " have been configured.</gray>");
+                case "motd" -> lines(player, utilities().motd(), "motd",
+                        "<gray>No message of the day has been configured.</gray>");
+                case "rules" -> lines(player, utilities().rules(), "rules", "<gray>No rules have been configured.</gray>");
                 case "repair" -> gameplay(player, player, command, true);
                 case "enderchest", "workbench", "anvil", "grindstone", "stonecutter", "cartographytable",
                         "smithingtable", "loom", "wastebin" -> openMenu(player, command);
@@ -292,7 +320,7 @@ public final class UtilityCommands<P> {
                 default -> throw new IllegalArgumentException("Unknown utility " + command);
             }
         } catch (IOException failure) {
-            respond(player, "storage-error", "<red>Apolune could not save that change. Please try again or contact an administrator.</red>");
+            respond(player, "storage-error", "<red>Moonbase could not save that change. Please try again or contact an administrator.</red>");
         }
     }
 
@@ -339,6 +367,26 @@ public final class UtilityCommands<P> {
                     return "";
                 }
                 case TELEPORT_OFFLINE -> token = teleportOffline(player, UUID.fromString(value));
+                case TRAVEL_START -> {
+                    if (!cooledDown(player)) {
+                        return null;
+                    }
+                    int delay = warmupSeconds(player);
+                    return delay == 0 ? "" : warmup(player, delay, null) + " " + delay * 1000L;
+                }
+                case TRAVEL_CHECK -> {
+                    Warmup warmup = warmups.get(platform.id(player));
+                    if (warmup == null || warmup.complete() != null || !warmup.token().equals(value)
+                            || cancelled(player, warmup)) {
+                        return null;
+                    }
+                    warmups.remove(platform.id(player), warmup);
+                    return "";
+                }
+                case TRAVEL_DONE -> {
+                    startCooldown(player);
+                    return "";
+                }
                 case BACK -> {
                     Previous saved = previous(player);
                     token = saved != null && saved.token().toString().equals(value) ? teleport(player, saved.position()) : null;
@@ -349,7 +397,7 @@ public final class UtilityCommands<P> {
             }
             return token == null ? null : token.toString();
         } catch (IOException failure) {
-            logger.accept("Could not read Apolune logout position: " + failure.getMessage());
+            logger.accept("Could not read Moonbase logout position: " + failure.getMessage());
             return null;
         }
     }
@@ -357,6 +405,17 @@ public final class UtilityCommands<P> {
     public void connected(P player) {
         if (activity != null) {
             activity.connect(platform.id(player), platform.name(player), "local", player);
+        }
+        if (!networked && settings.get().utilitiesEnabled() && utilities().motdOnJoin() && !utilities().disabled("motd")) {
+            utilities().motd().forEach(line -> platform.message(player, "", line, Map.of("name", platform.name(player))));
+        }
+    }
+
+    /** Records where the player died for {@code /back}, when the server and the player allow it. */
+    public void died(P player) {
+        if (settings.get().utilitiesEnabled() && utilities().teleport().backOnDeath()
+                && platform.allowed(player, "moonbase.command.back.death")) {
+            recordPrevious(player, platform.position(player));
         }
     }
 
@@ -368,9 +427,10 @@ public final class UtilityCommands<P> {
         try {
             logout.write(id, platform.position(player));
         } catch (IOException failure) {
-            logger.accept("Could not store Apolune logout position for " + id + ": " + failure.getMessage());
+            logger.accept("Could not store Moonbase logout position for " + id + ": " + failure.getMessage());
         }
         requests.disconnect(id);
+        warmups.remove(id);
         previous.remove(id);
         unlimited.remove(id);
     }
@@ -380,7 +440,7 @@ public final class UtilityCommands<P> {
             try {
                 activity.flush();
             } catch (IOException failure) {
-                logger.accept("Could not checkpoint Apolune player activity: " + failure.getMessage());
+                logger.accept("Could not checkpoint Moonbase player activity: " + failure.getMessage());
             }
         }
     }
@@ -390,7 +450,7 @@ public final class UtilityCommands<P> {
             try {
                 activity.close();
             } catch (IOException failure) {
-                logger.accept("Could not save Apolune player activity: " + failure.getMessage());
+                logger.accept("Could not save Moonbase player activity: " + failure.getMessage());
             }
         }
     }
@@ -445,7 +505,7 @@ public final class UtilityCommands<P> {
                     Map.of("player", platform.name(recipient)));
             return;
         }
-        int timeout = settings.get().teleportRequestTimeoutSeconds();
+        int timeout = utilities().teleport().requestTimeoutSeconds();
         Request request = requests.create(senderId, targetId, here, timeout);
         if (preferences.autoAccept(targetId)) {
             finish(recipient, request, true, true, true);
@@ -525,7 +585,13 @@ public final class UtilityCommands<P> {
         }
         P moving = request.here() ? recipient : requester;
         P destination = request.here() ? requester : recipient;
-        moveToPlayer(moving, destination);
+        UUID destinationId = platform.id(destination);
+        travel(moving, () -> {
+            P current = platform.find(destinationId);
+            return current == null ? null : platform.position(current);
+        }, new Feedback("target-unavailable", "<red>That player is not online or cannot be targeted.</red>"),
+                new Feedback("teleported-to-player", "<green>Teleported you to <player>.</green>",
+                        Map.of("player", platform.name(destination))));
         return true;
     }
 
@@ -569,7 +635,7 @@ public final class UtilityCommands<P> {
         String value = args.length == 0 ? "" : args[0];
         P target = player;
         if (!value.isEmpty() && !value.equalsIgnoreCase("on") && !value.equalsIgnoreCase("off")) {
-            if (!platform.allowed(player, "apolune.command." + command + ".others")) {
+            if (!platform.allowed(player, "moonbase.command." + command + ".others")) {
                 respond(player, "no-permission", "<red>You do not have permission to do that.</red>");
                 return;
             }
@@ -602,7 +668,7 @@ public final class UtilityCommands<P> {
         P owner = player;
         P traveler = player;
         if (home && name.contains(":")) {
-            if (!platform.allowed(player, "apolune.command." + command + ".others")) {
+            if (!platform.allowed(player, "moonbase.command." + command + ".others")) {
                 respond(player, "no-permission", "<red>You do not have permission to do that.</red>");
                 return;
             }
@@ -613,7 +679,7 @@ public final class UtilityCommands<P> {
             }
             name = parts[1];
         } else if (command.equals("warp") && args.length == 2) {
-            if (!platform.allowed(player, "apolune.command.warp.others")) {
+            if (!platform.allowed(player, "moonbase.command.warp.others")) {
                 respond(player, "no-permission", "<red>You do not have permission to do that.</red>");
                 return;
             }
@@ -627,7 +693,7 @@ public final class UtilityCommands<P> {
         if (command.equals("homes") || command.equals("warps") || (command.equals("warp") && name.isEmpty())
                 || (command.equals("home") && name.isEmpty() && locations.get(namespace + "home") == null
                 && locations.list(namespace).size() > 1)) {
-            List<String> saved = locations.list(namespace);
+            List<String> saved = locations.list(namespace).stream().filter(warp -> home || warpAllowed(player, warp)).toList();
             String destinations = saved.isEmpty() ? "none" : String.join(", ", saved);
             if (home) {
                 respond(player, "home-list", "<gray>Homes: <destinations></gray>",
@@ -640,18 +706,20 @@ public final class UtilityCommands<P> {
         if (name.isEmpty() && home) {
             List<String> saved = locations.list(namespace);
             if (command.equals("home") && saved.isEmpty()) {
-                Position bed = platform.bed(player);
-                if (bed == null) {
-                    move(player, platform.spawn(player), SPAWN_MISSING, TELEPORTED_SPAWN);
+                if (!utilities().homes().bedOrSpawnFallback()) {
+                    respond(player, "home-none", "<red>You have not set a home. Use /sethome to set one.</red>");
+                } else if (platform.bed(player) == null) {
+                    travel(player, () -> spawnPosition(player), SPAWN_MISSING, TELEPORTED_SPAWN);
                 } else {
-                    move(player, bed, BED_MISSING, TELEPORTED_BED);
+                    travel(player, () -> platform.bed(player), BED_MISSING, TELEPORTED_BED);
                 }
                 return;
             }
             name = command.equals("home") && saved.size() == 1 ? saved.getFirst() : "home";
         }
         if (command.equals("home") && name.equalsIgnoreCase("bed")) {
-            move(player, platform.bed(owner), BED_MISSING, TELEPORTED_BED);
+            P bedOwner = owner;
+            travel(player, () -> platform.bed(bedOwner), BED_MISSING, TELEPORTED_BED);
             return;
         }
         if (!NAME.matcher(name).matches()) {
@@ -664,7 +732,20 @@ public final class UtilityCommands<P> {
         Feedback missing = home
                 ? new Feedback("home-missing", "<red>Home <home> doesn't exist!</red>", named)
                 : new Feedback("warp-missing", "<red>That warp does not exist.</red>", named);
+        if (!home && !command.startsWith("set") && !command.startsWith("del") && !warpAllowed(player, name)) {
+            respond(player, "no-permission", "<red>You do not have permission to do that.</red>");
+            return;
+        }
         if (command.startsWith("set")) {
+            if (home && same(owner, player) && locations.get(key) == null) {
+                int limit = utilities().homes().limit(permission -> platform.allowed(player, permission));
+                if (locations.list(namespace).size() >= limit) {
+                    respond(player, "home-limit",
+                            "<red>You can only set <limit> home(s). Remove one with /delhome or replace an existing one.</red>",
+                            Map.of("limit", Integer.toString(limit)));
+                    return;
+                }
+            }
             save(player, key, home
                     ? new Feedback("home-set", "<green>Home <home> set to your current location at <coords> in <world>.</green>", named)
                     : new Feedback("warp-set", "<green>Warp <warp> set at <coords> in <world>.</green>", named));
@@ -696,8 +777,11 @@ public final class UtilityCommands<P> {
         } else if (!home && !same(traveler, player) && teleportDisabled(traveler)) {
             respond(player, "target-unavailable", "<red>That player is not online or cannot be targeted.</red>");
         } else if (home) {
-            move(traveler, locations.get(key), missing,
+            travel(traveler, () -> locations.get(key), missing,
                     new Feedback("teleported-home", "<green>Teleported you to home <home> at <coords> in <world>.</green>", named));
+        } else if (same(traveler, player)) {
+            travel(player, () -> locations.get(key), missing,
+                    new Feedback("teleported-warp", "<green>Teleported you to warp <warp> at <coords> in <world>.</green>", named));
         } else if (move(traveler, locations.get(key), missing,
                 new Feedback("teleported-warp", "<green>Teleported you to warp <warp> at <coords> in <world>.</green>", named))
                 && !same(traveler, player)) {
@@ -722,7 +806,7 @@ public final class UtilityCommands<P> {
     private void spawn(P player, String[] args) {
         P subject = player;
         if (args.length == 1) {
-            if (!platform.allowed(player, "apolune.command.spawn.others")) {
+            if (!platform.allowed(player, "moonbase.command.spawn.others")) {
                 respond(player, "no-permission", "<red>You do not have permission to do that.</red>");
                 return;
             }
@@ -738,12 +822,163 @@ public final class UtilityCommands<P> {
             respond(player, "spawn-usage", "<red>Usage: /spawn [player]</red>");
             return;
         }
-        Position configured = locations.get("spawn");
-        if (move(subject, configured == null ? platform.spawn(subject) : configured, SPAWN_MISSING, TELEPORTED_SPAWN)
-                && !same(subject, player)) {
+        if (same(subject, player)) {
+            travel(player, () -> spawnPosition(player), SPAWN_MISSING, TELEPORTED_SPAWN);
+        } else if (move(subject, spawnPosition(subject), SPAWN_MISSING, TELEPORTED_SPAWN)) {
             respond(player, "teleported-other-spawn", "<green>Teleported <player> to spawn.</green>",
                     Map.of("player", platform.name(subject)));
         }
+    }
+
+    private Position spawnPosition(P player) {
+        Position configured = locations.get("spawn");
+        return configured == null ? platform.spawn(player) : configured;
+    }
+
+    private boolean warpAllowed(P player, String warp) {
+        return !utilities().perWarpPermissions()
+                || platform.allowed(player, "moonbase.warps." + warp.toLowerCase(Locale.ROOT));
+    }
+
+    /**
+     * Moves {@code player} with one of their own travel commands, such as {@code /home}, after the teleport cooldown
+     * and warmup. {@code destination} is read again when the warmup ends.
+     */
+    private void travel(P player, Supplier<Position> destination, Feedback missing, Feedback arrived) {
+        if (!cooledDown(player)) {
+            return;
+        }
+        if (destination.get() == null) {
+            respond(player, missing.key(), missing.fallback(), missing.values());
+            return;
+        }
+        Runnable go = () -> {
+            if (move(player, destination.get(), missing, arrived)) {
+                startCooldown(player);
+            }
+        };
+        int delay = warmupSeconds(player);
+        if (delay == 0) {
+            go.run();
+        } else {
+            warmup(player, delay, go);
+        }
+    }
+
+    /** Tells the player and returns false while their teleport cooldown is running. */
+    private boolean cooledDown(P player) {
+        Long until = cooldowns.get(platform.id(player));
+        long remaining = until == null ? 0 : until - clock.millis();
+        if (remaining <= 0 || platform.allowed(player, "moonbase.bypass.teleport_cooldown")) {
+            return true;
+        }
+        respond(player, "teleport-cooldown", "<red>You must wait <seconds> more second(s) before teleporting again.</red>",
+                Map.of("seconds", Long.toString((remaining + 999) / 1000)));
+        return false;
+    }
+
+    private void startCooldown(P player) {
+        int seconds = utilities().teleport().cooldownSeconds();
+        if (seconds == 0 || platform.allowed(player, "moonbase.bypass.teleport_cooldown")) {
+            return;
+        }
+        long now = clock.millis();
+        if (cooldowns.size() >= 256) {
+            cooldowns.values().removeIf(until -> until <= now);
+        }
+        cooldowns.put(platform.id(player), now + seconds * 1000L);
+    }
+
+    private int warmupSeconds(P player) {
+        int delay = utilities().teleport().delaySeconds();
+        return delay == 0 || platform.allowed(player, "moonbase.bypass.teleport_delay") ? 0 : delay;
+    }
+
+    /** Starts a warmup, replacing any the player already has, and returns its token. */
+    private String warmup(P player, int seconds, Runnable complete) {
+        UUID id = platform.id(player);
+        Warmup warmup = new Warmup(UUID.randomUUID().toString(), platform.position(player),
+                clock.millis() + seconds * 1000L, complete);
+        warmups.put(id, warmup);
+        Map<String, String> values = Map.of("seconds", Integer.toString(seconds));
+        if (utilities().teleport().cancelOnMove()) {
+            respond(player, "teleport-warmup-still", "<gray>Teleporting in <seconds> second(s). Don't move.</gray>", values);
+        } else {
+            respond(player, "teleport-warmup", "<gray>Teleporting in <seconds> second(s).</gray>", values);
+        }
+        platform.schedule(Math.min(250, seconds * 1000L), () -> sample(id, warmup));
+        return warmup.token();
+    }
+
+    /** Checks a warmup for movement, finishing it at its deadline. Velocity confirms its own warmups. */
+    private void sample(UUID id, Warmup warmup) {
+        if (warmups.get(id) != warmup) {
+            return;
+        }
+        P player = platform.find(id);
+        if (player == null) {
+            warmups.remove(id, warmup);
+            return;
+        }
+        if (cancelled(player, warmup)) {
+            return;
+        }
+        long now = clock.millis();
+        if (now < warmup.deadline()) {
+            platform.schedule(Math.min(250, warmup.deadline() - now), () -> sample(id, warmup));
+        } else if (warmup.complete() != null) {
+            warmups.remove(id, warmup);
+            warmup.complete().run();
+        } else if (now < warmup.deadline() + 10_000) {
+            platform.schedule(250, () -> sample(id, warmup));
+        } else {
+            warmups.remove(id, warmup);
+        }
+    }
+
+    /** Cancels the warmup and tells the player when they moved during it. */
+    private boolean cancelled(P player, Warmup warmup) {
+        if (!utilities().teleport().cancelOnMove() || !moved(warmup.start(), platform.position(player))) {
+            return false;
+        }
+        warmups.remove(platform.id(player), warmup);
+        respond(player, "teleport-warmup-cancelled", "<red>Teleport cancelled because you moved.</red>");
+        return true;
+    }
+
+    /** Reports a move off the spot, allowing a jump in place and turning the head. */
+    private static boolean moved(Position from, Position to) {
+        double x = from.x() - to.x();
+        double z = from.z() - to.z();
+        return !from.world().equals(to.world()) || x * x + z * z > 0.25 || Math.abs(from.y() - to.y()) > 1.5;
+    }
+
+    private void lines(P player, List<String> lines, String key, String fallback) {
+        if (lines.isEmpty()) {
+            respond(player, key, fallback);
+            return;
+        }
+        Map<String, String> values = Map.of("name", platform.name(player));
+        lines.forEach(line -> platform.message(player, "", line, values));
+    }
+
+    /** Checks an {@code /item} or {@code /give} request against the amount limit and item blacklist. */
+    private boolean itemAllowed(P player, String[] args) {
+        if (args.length == 0) {
+            return true;
+        }
+        int max = utilities().maxItemAmount();
+        if (UtilityArguments.itemCount(args) > max) {
+            respond(player, "item-limit", "<red>You can only spawn up to <max> items at once.</red>",
+                    Map.of("max", Integer.toString(max)));
+            return false;
+        }
+        String id = platform.itemId(player, args[0]);
+        if (id != null && utilities().blacklisted(id) && !platform.allowed(player, "moonbase.bypass.item_blacklist")) {
+            respond(player, "item-blacklisted", "<red><item> cannot be spawned on this server.</red>", Map.of("item", id));
+            return false;
+        }
+        return true;
     }
 
     /**
@@ -785,6 +1020,7 @@ public final class UtilityCommands<P> {
 
     private void nearby(P player) {
         Position center = platform.position(player);
+        double radius = utilities().nearRadius();
         List<String> visible = platform.players().stream()
                 .filter(other -> !platform.id(other).equals(platform.id(player)) && platform.canSee(player, other))
                 .filter(other -> {
@@ -792,7 +1028,7 @@ public final class UtilityCommands<P> {
                     double x = center.x() - at.x();
                     double y = center.y() - at.y();
                     double z = center.z() - at.z();
-                    return center.world().equals(at.world()) && x * x + y * y + z * z <= 64 * 64;
+                    return center.world().equals(at.world()) && x * x + y * y + z * z <= radius * radius;
                 }).map(platform::name).sorted().toList();
         respond(player, "nearby", "<gray>Players nearby: <players></gray>",
                 Map.of("players", visible.isEmpty() ? "—" : String.join(", ", visible)));
@@ -811,6 +1047,12 @@ public final class UtilityCommands<P> {
         try {
             if (args.length == index + 1) {
                 int speed = Integer.parseInt(args[index]);
+                int max = kind.equals("flyspeed") ? utilities().maxFlySpeed() : utilities().maxWalkSpeed();
+                if (speed > max && speed <= 10) {
+                    respond(sender, "speed-limit", "<red>That speed is too high. The highest allowed is <max>.</red>",
+                            Map.of("max", Integer.toString(max)));
+                    return;
+                }
                 if (speed >= 0 && speed <= 10) {
                     String previous = platform.current(player, kind);
                     Map<String, String> values = Map.of("player", platform.name(player),
@@ -846,7 +1088,7 @@ public final class UtilityCommands<P> {
             "invuln", "clearinventory", "walkspeed", "flyspeed", "speed");
 
     /**
-     * Runs a command that accepts an optional EssentialsX-style target after its own arguments: a player name or
+     * Runs a command that accepts an optional target after its own arguments: a player name or
      * unique prefix, {@code @s} or {@code @p} for yourself, or {@code *} for everyone online.
      */
     private void targeted(P sender, String command, String[] args) {
@@ -876,13 +1118,13 @@ public final class UtilityCommands<P> {
     }
 
     /**
-     * Resolves an EssentialsX-style target. {@code *} and {@code **} select every online player you can see and need
-     * {@code apolune.command.<command>.all}; targeting someone else needs {@code .others} when {@code othersGated}.
+     * Resolves a command target. {@code *} and {@code **} select every online player you can see and need
+     * {@code moonbase.command.<command>.all}; targeting someone else needs {@code .others} when {@code othersGated}.
      * Returns null after telling the sender why nobody matched.
      */
     private List<P> targets(P sender, String command, String token, boolean othersGated) {
         if (token.equals("*") || token.equals("**")) {
-            if (!platform.allowed(sender, "apolune.command." + command + ".all")) {
+            if (!platform.allowed(sender, "moonbase.command." + command + ".all")) {
                 respond(sender, "no-permission", "<red>You do not have permission to do that.</red>");
                 return null;
             }
@@ -897,7 +1139,7 @@ public final class UtilityCommands<P> {
         if (found == null) {
             return null;
         }
-        if (othersGated && !same(sender, found) && !platform.allowed(sender, "apolune.command." + command + ".others")) {
+        if (othersGated && !same(sender, found) && !platform.allowed(sender, "moonbase.command." + command + ".others")) {
             respond(sender, "no-permission", "<red>You do not have permission to do that.</red>");
             return null;
         }
@@ -906,7 +1148,7 @@ public final class UtilityCommands<P> {
 
     private void direct(P player, String command, String[] args) {
         if (command.equals("tp") && args.length >= 3) {
-            if (platform.allowed(player, "apolune.command.tppos")) {
+            if (platform.allowed(player, "moonbase.command.tppos")) {
                 coordinates(player, args);
             } else {
                 respond(player, "no-permission", "<red>You do not have permission to do that.</red>");
@@ -916,11 +1158,11 @@ public final class UtilityCommands<P> {
         PlayerActivity.View known = activity != null && command.equals("tp") && args.length == 1
                 ? activity.find(args[0]) : null;
         if (known != null && !known.online() && platform.find(args[0]) == null
-                && platform.allowed(player, "apolune.command.tpoffline")) {
+                && platform.allowed(player, "moonbase.command.tpoffline")) {
             try {
                 offline(player, args);
             } catch (IOException failure) {
-                respond(player, "storage-error", "<red>Apolune could not save that change. Please try again or contact an administrator.</red>");
+                respond(player, "storage-error", "<red>Moonbase could not save that change. Please try again or contact an administrator.</red>");
             }
             return;
         }
@@ -931,7 +1173,7 @@ public final class UtilityCommands<P> {
             List<P> found = matches(player, name);
             return found.size() == 1 ? found.getFirst() : null;
         }, platform::canSee, this::teleportDisabled,
-                platform.allowed(player, "apolune.command." + command + ".others"), (moving, destination) -> {
+                platform.allowed(player, "moonbase.command." + command + ".others"), (moving, destination) -> {
                     if (moveToPlayer(moving, destination) && !same(moving, player) && !command.equals("tpall")) {
                         respond(player, "teleported-other-to-player", "<green>Teleported <player> to <target>.</green>",
                                 Map.of("player", platform.name(moving), "target", platform.name(destination)));
@@ -998,7 +1240,7 @@ public final class UtilityCommands<P> {
                     id -> {
                         P target = platform.find(id);
                         return target != null && platform.canSee(player, target);
-                    }, platform.allowed(player, "apolune.command.playtime.others"),
+                    }, platform.allowed(player, "moonbase.command.playtime.others"),
                     (key, fallback, values) -> respond(player, key, fallback, values));
         }
     }
@@ -1013,7 +1255,7 @@ public final class UtilityCommands<P> {
     private void positionInfo(P player, String command, String first) {
         P target = player;
         if (!first.isEmpty() && command.equals("getpos")) {
-            if (!platform.allowed(player, "apolune.command.getpos.others")) {
+            if (!platform.allowed(player, "moonbase.command.getpos.others")) {
                 respond(player, "no-permission", "<red>You do not have permission to do that.</red>");
                 return;
             }
@@ -1070,6 +1312,9 @@ public final class UtilityCommands<P> {
             return;
         }
         String[] item = Arrays.copyOfRange(args, 1, args.length);
+        if (!itemAllowed(player, item)) {
+            return;
+        }
         for (P recipient : recipients) {
             Map<String, String> values = Map.of("player", platform.name(recipient), "sender", platform.name(player),
                     "item", itemName(recipient, item[0]), "amount", Integer.toString(UtilityArguments.itemCount(item)));
@@ -1250,7 +1495,7 @@ public final class UtilityCommands<P> {
         if (subjects == null) {
             return;
         }
-        if (!action.equals("show") && !platform.allowed(player, "apolune.command.exp.change")) {
+        if (!action.equals("show") && !platform.allowed(player, "moonbase.command.exp.change")) {
             respond(player, "no-permission", "<red>You do not have permission to do that.</red>");
             return;
         }
@@ -1284,6 +1529,10 @@ public final class UtilityCommands<P> {
         String item = command.equals("repair") ? itemName(player, "") : "";
         Map<String, String> named = Map.of("player", platform.name(player), "item", item);
         boolean other = !same(sender, player);
+        if (command.equals("repair") && !utilities().repairEnchanted() && "true".equals(platform.current(player, "enchanted"))) {
+            respond(sender, "repair-enchanted", "<red>Enchanted items cannot be repaired on this server.</red>", named);
+            return;
+        }
         if (!platform.gameplay(player, command, 0)) {
             respond(sender, command + "-failed", switch (command) {
                 case "fly" -> "<red>Flight could not be toggled for <player>.</red>";
@@ -1348,7 +1597,7 @@ public final class UtilityCommands<P> {
         if (target == null) {
             return;
         }
-        if (platform.allowed(target, "apolune.sudo.exempt")) {
+        if (platform.allowed(target, "moonbase.sudo.exempt")) {
             respond(sender, "sudo-exempt", "<red>You cannot sudo <player>.</red>", Map.of("player", platform.name(target)));
             return;
         }
@@ -1371,7 +1620,7 @@ public final class UtilityCommands<P> {
     }
 
     /**
-     * Finds a player {@code viewer} can see, EssentialsX style: an exact name, {@code @s} or {@code @p} for the viewer,
+     * Finds a player {@code viewer} can see: an exact name, {@code @s} or {@code @p} for the viewer,
      * or a name prefix that matches exactly one visible player.
      */
     private P target(P viewer, String name) {
@@ -1403,7 +1652,7 @@ public final class UtilityCommands<P> {
                         && platform.name(other).toLowerCase(Locale.ROOT).startsWith(prefix)).limit(2).toList();
     }
 
-    /** Maps an alias, including the EssentialsX-style aliases, to the command that implements it. */
+    /** Maps an alias, such as {@code gm} or {@code v}, to the command that implements it. */
     public static String canonical(String command) {
         return switch (command) {
             case "tpcancel" -> "tpacancel";
@@ -1475,7 +1724,11 @@ public final class UtilityCommands<P> {
     }
 
     public boolean allowed(P player, String command) {
-        return platform.allowed(player, "apolune.command." + canonical(command));
+        return platform.allowed(player, "moonbase.command." + canonical(command));
+    }
+
+    private UtilitySettings utilities() {
+        return settings.get().utilities();
     }
 
     private void respond(P player, String key, String fallback) {

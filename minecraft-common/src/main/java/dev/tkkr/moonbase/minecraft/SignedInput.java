@@ -1,10 +1,10 @@
-package dev.tkkr.apolune.minecraft;
+package dev.tkkr.moonbase.minecraft;
 
-import dev.tkkr.apolune.link.ApoluneLog;
-import dev.tkkr.apolune.link.BackendActions;
-import dev.tkkr.apolune.link.BackendLink;
-import dev.tkkr.apolune.link.LinkAuthentication;
-import dev.tkkr.apolune.link.SignedCommands;
+import dev.tkkr.moonbase.link.MoonbaseLog;
+import dev.tkkr.moonbase.link.BackendActions;
+import dev.tkkr.moonbase.link.BackendLink;
+import dev.tkkr.moonbase.link.LinkAuthentication;
+import dev.tkkr.moonbase.link.SignedCommands;
 import net.minecraft.server.level.ServerPlayer;
 
 import java.util.UUID;
@@ -12,8 +12,8 @@ import java.util.UUID;
 public final class SignedInput {
     private static final SignedCommands BRIDGE = BackendLink.configured() ? new SignedCommands() : null;
     private static final BackendActions ACTIONS = BRIDGE == null ? null
-            : new BackendActions(LinkAuthentication.secret(System.getenv("APOLUNE_LINK_SECRET")), new ApoluneLog(
-                    org.slf4j.LoggerFactory.getLogger("Apolune")::info, org.slf4j.LoggerFactory.getLogger("Apolune")::warn));
+            : new BackendActions(LinkAuthentication.secret(System.getenv("MOONBASE_LINK_SECRET")), new MoonbaseLog(
+                    org.slf4j.LoggerFactory.getLogger("Moonbase")::info, org.slf4j.LoggerFactory.getLogger("Moonbase")::warn));
 
     private SignedInput() {
     }

@@ -1,19 +1,19 @@
-package dev.tkkr.apolune.velocity.command;
+package dev.tkkr.moonbase.velocity.command;
 
 import com.velocitypowered.api.command.CommandSource;
 import com.velocitypowered.api.command.SimpleCommand;
 import com.velocitypowered.api.permission.Tristate;
 import com.velocitypowered.api.proxy.Player;
 import com.velocitypowered.api.proxy.ProxyServer;
-import dev.tkkr.apolune.core.model.ChannelDefinition;
-import dev.tkkr.apolune.core.model.ChannelScope;
-import dev.tkkr.apolune.core.service.ChannelRegistry;
-import dev.tkkr.apolune.core.service.InMemorySocialRepository;
-import dev.tkkr.apolune.velocity.Permissions;
-import dev.tkkr.apolune.velocity.config.AppConfig;
-import dev.tkkr.apolune.velocity.config.ConfigLoader;
-import dev.tkkr.apolune.velocity.service.ResponseService;
-import dev.tkkr.apolune.velocity.state.PlayerStateService;
+import dev.tkkr.moonbase.core.model.ChannelDefinition;
+import dev.tkkr.moonbase.core.model.ChannelScope;
+import dev.tkkr.moonbase.core.service.ChannelRegistry;
+import dev.tkkr.moonbase.core.service.InMemorySocialRepository;
+import dev.tkkr.moonbase.velocity.Permissions;
+import dev.tkkr.moonbase.velocity.config.AppConfig;
+import dev.tkkr.moonbase.velocity.config.ConfigLoader;
+import dev.tkkr.moonbase.velocity.service.ResponseService;
+import dev.tkkr.moonbase.velocity.state.PlayerStateService;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.junit.jupiter.api.Test;
@@ -44,7 +44,7 @@ class ChannelCommandTest {
                 fixture.actor().player(), "channel", "local", "Target"));
 
         assertEquals("global", fixture.states().activeChannel(fixture.target().id()));
-        assertEquals(List.of("Apolune » You do not have permission to use this command."),
+        assertEquals(List.of("Moonbase » You do not have permission to use this command."),
                 plain(fixture.actor().messages()));
         assertEquals(List.of(), fixture.target().messages());
     }
@@ -57,9 +57,9 @@ class ChannelCommandTest {
                 fixture.actor().player(), "channel", "local", "target"));
 
         assertEquals("local", fixture.states().activeChannel(fixture.target().id()));
-        assertEquals(List.of("Apolune » Set Target's active channel to Local."),
+        assertEquals(List.of("Moonbase » Set Target's active channel to Local."),
                 plain(fixture.actor().messages()));
-        assertEquals(List.of("Apolune » Your active channel was set to Local."),
+        assertEquals(List.of("Moonbase » Your active channel was set to Local."),
                 plain(fixture.target().messages()));
     }
 
@@ -100,8 +100,8 @@ class ChannelCommandTest {
     private static ChannelDefinition channel(String id, String displayName, String alias) {
         return new ChannelDefinition(
                 id, displayName, ChannelScope.GLOBAL,
-                "apolune.channel." + id + ".send",
-                "apolune.channel." + id + ".receive",
+                "moonbase.channel." + id + ".send",
+                "moonbase.channel." + id + ".receive",
                 Permissions.BYPASS_CHANNEL_RESTRICTIONS,
                 List.of(alias), "<message>");
     }

@@ -74,8 +74,8 @@ tasks {
         include("**/*Test.class")
         workingDir(layout.buildDirectory.dir("test-run"))
         systemProperty("fabric.side", "server")
-        environment("APOLUNE_PROXY_URL", "http://127.0.0.1:25765")
-        environment("APOLUNE_LINK_SECRET", "local-junit-bridge-secret-value-not-for-production")
+        environment("MOONBASE_PROXY_URL", "http://127.0.0.1:25765")
+        environment("MOONBASE_LINK_SECRET", "local-junit-bridge-secret-value-not-for-production")
         environment("VELOCITY_FORWARDING_SECRET", "local-junit-forwarding-secret")
     }
     processResources {
@@ -85,6 +85,6 @@ tasks {
         filesMatching(listOf("fabric.mod.json", "vanilla-permissions*.mixins.json")) { expand(substitutions) }
     }
     jar {
-        archiveFileName.set("Apolune-Fabric-$minecraftVersion-${project.version}.jar")
+        archiveFileName.set("Moonbase-Fabric-$minecraftVersion-${project.version}.jar")
     }
 }

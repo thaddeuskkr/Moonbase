@@ -1,4 +1,4 @@
-package dev.tkkr.apolune.velocity.service;
+package dev.tkkr.moonbase.velocity.service;
 
 import org.junit.jupiter.api.Test;
 

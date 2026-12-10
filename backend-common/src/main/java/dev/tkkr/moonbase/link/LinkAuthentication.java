@@ -1,4 +1,4 @@
-package dev.tkkr.apolune.link;
+package dev.tkkr.moonbase.link;
 
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
@@ -8,9 +8,9 @@ import java.security.MessageDigest;
 import java.util.Base64;
 
 public final class LinkAuthentication {
-    public static final String BACKEND = "Apolune-Backend";
-    public static final String NONCE = "Apolune-Nonce";
-    public static final String SIGNATURE = "Apolune-Signature";
+    public static final String BACKEND = "Moonbase-Backend";
+    public static final String NONCE = "Moonbase-Nonce";
+    public static final String SIGNATURE = "Moonbase-Signature";
     public static final String CONFIG_PATH = "/v1/config";
 
     private LinkAuthentication() {
@@ -18,11 +18,11 @@ public final class LinkAuthentication {
 
     public static byte[] secret(String value) {
         if (value == null || value.isBlank()) {
-            throw new IllegalArgumentException("Set APOLUNE_LINK_SECRET on Velocity and the linked backend");
+            throw new IllegalArgumentException("Set MOONBASE_LINK_SECRET on Velocity and the linked backend");
         }
         byte[] secret = value.getBytes(StandardCharsets.UTF_8);
         if (secret.length < 32) {
-            throw new IllegalArgumentException("APOLUNE_LINK_SECRET must contain at least 32 bytes");
+            throw new IllegalArgumentException("MOONBASE_LINK_SECRET must contain at least 32 bytes");
         }
         return secret;
     }
@@ -35,7 +35,7 @@ public final class LinkAuthentication {
         try {
             Mac mac = Mac.getInstance("HmacSHA256");
             mac.init(new SecretKeySpec(secret, "HmacSHA256"));
-            mac.update(("apolune-v1\n" + direction + "\n" + backend + "\n" + nonce + "\n")
+            mac.update(("moonbase-v1\n" + direction + "\n" + backend + "\n" + nonce + "\n")
                     .getBytes(StandardCharsets.UTF_8));
             return Base64.getUrlEncoder().withoutPadding().encodeToString(mac.doFinal(body));
         } catch (GeneralSecurityException impossible) {

@@ -1,7 +1,7 @@
-package dev.tkkr.apolune.fabric;
+package dev.tkkr.moonbase.fabric;
 
-import dev.tkkr.apolune.minecraft.SignedInput;
-import dev.tkkr.apolune.minecraft.ActionPayload;
+import dev.tkkr.moonbase.minecraft.SignedInput;
+import dev.tkkr.moonbase.minecraft.ActionPayload;
 import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 

@@ -1,15 +1,15 @@
-package dev.tkkr.apolune.core.service;
+package dev.tkkr.moonbase.core.service;
 
-import dev.tkkr.apolune.core.model.AccessDecision;
-import dev.tkkr.apolune.core.model.ChannelDefinition;
-import dev.tkkr.apolune.core.model.ChannelScope;
-import dev.tkkr.apolune.core.model.DenialReason;
-import dev.tkkr.apolune.core.model.GroupException;
-import dev.tkkr.apolune.core.model.GroupFailure;
-import dev.tkkr.apolune.core.model.GroupVisibility;
-import dev.tkkr.apolune.core.model.RouteDecision;
-import dev.tkkr.apolune.core.model.RouteKind;
-import dev.tkkr.apolune.core.model.SenderContext;
+import dev.tkkr.moonbase.core.model.AccessDecision;
+import dev.tkkr.moonbase.core.model.ChannelDefinition;
+import dev.tkkr.moonbase.core.model.ChannelScope;
+import dev.tkkr.moonbase.core.model.DenialReason;
+import dev.tkkr.moonbase.core.model.GroupException;
+import dev.tkkr.moonbase.core.model.GroupFailure;
+import dev.tkkr.moonbase.core.model.GroupVisibility;
+import dev.tkkr.moonbase.core.model.RouteDecision;
+import dev.tkkr.moonbase.core.model.RouteKind;
+import dev.tkkr.moonbase.core.model.SenderContext;
 import org.junit.jupiter.api.Test;
 
 import java.net.InetAddress;
@@ -251,13 +251,13 @@ class ChatRouterTest {
         return new ChatRouter(
                 new ChannelRegistry(List.of(new ChannelDefinition(
                         "global", "Global", ChannelScope.GLOBAL,
-                        "apolune.channel.global.send", "apolune.channel.global.receive",
-                        "apolune.bypass.channel_restrictions", List.of("g"), "<message>"))),
+                        "moonbase.channel.global.send", "moonbase.channel.global.receive",
+                        "moonbase.bypass.channel_restrictions", List.of("g"), "<message>"))),
                 accessController,
                 repository,
                 new ChatPolicy(256, rateLimit, Duration.ofSeconds(5)),
                 Clock.fixed(NOW, ZoneOffset.UTC),
-                "apolune.bypass.channel_restrictions");
+                "moonbase.bypass.channel_restrictions");
     }
 
     private static SenderContext sender() throws Exception {

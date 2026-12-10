@@ -1,10 +1,10 @@
-package dev.tkkr.apolune.core.service;
+package dev.tkkr.moonbase.core.service;
 
-import dev.tkkr.apolune.core.model.Group;
-import dev.tkkr.apolune.core.model.GroupMembership;
-import dev.tkkr.apolune.core.model.GroupRole;
-import dev.tkkr.apolune.core.model.GroupVisibility;
-import dev.tkkr.apolune.core.model.PlayerSettings;
+import dev.tkkr.moonbase.core.model.Group;
+import dev.tkkr.moonbase.core.model.GroupMembership;
+import dev.tkkr.moonbase.core.model.GroupRole;
+import dev.tkkr.moonbase.core.model.GroupVisibility;
+import dev.tkkr.moonbase.core.model.PlayerSettings;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -71,7 +71,7 @@ public final class StandaloneSocialRepository extends InMemorySocialRepository {
             }
             restore(new Snapshot(0, settings, Map.of(), groups, members, invites, ignores));
         } catch (RuntimeException malformed) {
-            throw new IOException("Could not read standalone Apolune chat state", malformed);
+            throw new IOException("Could not read standalone Moonbase chat state", malformed);
         }
     }
 
@@ -101,7 +101,7 @@ public final class StandaloneSocialRepository extends InMemorySocialRepository {
         Path temporary = Files.createTempFile(path.getParent(), ".social-", ".tmp");
         try {
             try (var writer = Files.newBufferedWriter(temporary)) {
-                data.store(writer, "Apolune standalone chat state");
+                data.store(writer, "Moonbase standalone chat state");
             }
             Files.move(temporary, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
             revision = latest.revision();

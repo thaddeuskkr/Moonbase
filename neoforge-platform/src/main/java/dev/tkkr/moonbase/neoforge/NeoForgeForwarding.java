@@ -1,7 +1,7 @@
-package dev.tkkr.apolune.neoforge;
+package dev.tkkr.moonbase.neoforge;
 
-import dev.tkkr.apolune.link.BackendLink;
-import dev.tkkr.apolune.minecraft.forwarding.ForwardedProfiles;
+import dev.tkkr.moonbase.link.BackendLink;
+import dev.tkkr.moonbase.minecraft.forwarding.ForwardedProfiles;
 import io.netty.buffer.Unpooled;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.protocol.login.custom.CustomQueryAnswerPayload;

@@ -1,7 +1,7 @@
-package dev.tkkr.apolune.velocity.delivery;
+package dev.tkkr.moonbase.velocity.delivery;
 
-import dev.tkkr.apolune.core.model.ResolvedPlaceholder;
-import dev.tkkr.apolune.placeholder.PlaceholderToken;
+import dev.tkkr.moonbase.core.model.ResolvedPlaceholder;
+import dev.tkkr.moonbase.placeholder.PlaceholderToken;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.TextReplacementConfig;
 import net.kyori.adventure.text.minimessage.tag.resolver.Placeholder;
@@ -54,7 +54,7 @@ final class MessagePlaceholders {
         while (matches.find()) {
             Component component = templateValues.get(matches.group());
             if (component != null) {
-                String tagName = "apolune-external-" + index++;
+                String tagName = "moonbase-external-" + index++;
                 tags.resolver(Placeholder.component(tagName, component));
                 matches.appendReplacement(result, "<" + tagName + ">");
             }

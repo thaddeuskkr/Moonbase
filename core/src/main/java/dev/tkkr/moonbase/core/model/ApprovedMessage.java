@@ -1,4 +1,4 @@
-package dev.tkkr.apolune.core.model;
+package dev.tkkr.moonbase.core.model;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
@@ -32,13 +32,13 @@ public record ApprovedMessage(
      * Stored in the existing formatting collection so presentation variants remain wire-compatible
      * with 0.3.x proxies during a rolling upgrade. Older proxies safely ignore unknown keys.
      */
-    private static final String ACTION_MARKER = "apolune:action";
-    private static final String JOIN_MARKER = "apolune:join";
-    private static final String LEAVE_MARKER = "apolune:leave";
-    private static final String GLOBAL_JOIN_MARKER = "apolune:global_join";
-    private static final String GLOBAL_LEAVE_MARKER = "apolune:global_leave";
-    private static final String SERVER_SWITCH_MARKER = "apolune:server_switch";
-    private static final String COORDINATES_MARKER_PREFIX = "apolune:coords:";
+    private static final String ACTION_MARKER = "moonbase:action";
+    private static final String JOIN_MARKER = "moonbase:join";
+    private static final String LEAVE_MARKER = "moonbase:leave";
+    private static final String GLOBAL_JOIN_MARKER = "moonbase:global_join";
+    private static final String GLOBAL_LEAVE_MARKER = "moonbase:global_leave";
+    private static final String SERVER_SWITCH_MARKER = "moonbase:server_switch";
+    private static final String COORDINATES_MARKER_PREFIX = "moonbase:coords:";
 
     public ApprovedMessage {
         messageId = Objects.requireNonNull(messageId, "messageId");

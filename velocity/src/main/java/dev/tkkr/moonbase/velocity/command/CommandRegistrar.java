@@ -1,22 +1,22 @@
-package dev.tkkr.apolune.velocity.command;
+package dev.tkkr.moonbase.velocity.command;
 
 import com.velocitypowered.api.command.CommandManager;
 import com.velocitypowered.api.command.CommandMeta;
 import com.velocitypowered.api.command.SimpleCommand;
 import com.velocitypowered.api.proxy.ProxyServer;
-import dev.tkkr.apolune.core.service.ChannelRegistry;
-import dev.tkkr.apolune.core.service.SocialRepository;
-import dev.tkkr.apolune.utility.UtilityCommands;
-import dev.tkkr.apolune.velocity.Permissions;
-import dev.tkkr.apolune.velocity.config.AppConfig;
-import dev.tkkr.apolune.velocity.config.ConfigReloadResult;
-import dev.tkkr.apolune.velocity.config.ResponseKey;
-import dev.tkkr.apolune.velocity.integration.VelocityAccessController;
-import dev.tkkr.apolune.velocity.service.NetworkMessageService;
-import dev.tkkr.apolune.velocity.service.VelocityChatService;
-import dev.tkkr.apolune.velocity.service.ResponseService;
-import dev.tkkr.apolune.velocity.state.PlayerStateService;
-import dev.tkkr.apolune.velocity.state.SocialSpyService;
+import dev.tkkr.moonbase.core.service.ChannelRegistry;
+import dev.tkkr.moonbase.core.service.SocialRepository;
+import dev.tkkr.moonbase.utility.UtilityCommands;
+import dev.tkkr.moonbase.velocity.Permissions;
+import dev.tkkr.moonbase.velocity.config.AppConfig;
+import dev.tkkr.moonbase.velocity.config.ConfigReloadResult;
+import dev.tkkr.moonbase.velocity.config.ResponseKey;
+import dev.tkkr.moonbase.velocity.integration.VelocityAccessController;
+import dev.tkkr.moonbase.velocity.service.NetworkMessageService;
+import dev.tkkr.moonbase.velocity.service.VelocityChatService;
+import dev.tkkr.moonbase.velocity.service.ResponseService;
+import dev.tkkr.moonbase.velocity.state.PlayerStateService;
+import dev.tkkr.moonbase.velocity.state.SocialSpyService;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -107,33 +107,33 @@ public final class CommandRegistrar {
             Supplier<CompletionStage<ConfigReloadResult>> reload
     ) {
         ChannelCommand channelCommand = new ChannelCommand(proxy, channels, states, access, responses);
-        LinkedHashMap<String, ApoluneCommand.Child> rootChildren = new LinkedHashMap<>();
+        LinkedHashMap<String, MoonbaseCommand.Child> rootChildren = new LinkedHashMap<>();
         ArrayList<CommandSpec> specs = new ArrayList<>();
 
         add(specs, rootChildren, "channel", "channel", Permissions.command("channel"),
                 channelCommand,
-                "/apolune channel [channel] [player]",
+                "/moonbase channel [channel] [player]",
                 "View or choose an active channel; targeting another player requires "
                         + Permissions.CHANNEL_OTHERS + ".",
                 "ch");
         add(specs, rootChildren, "msg", "message", Permissions.command("message"),
                 new MessageCommand(proxy, chat, responses),
-                "/apolune message <player> <message>",
+                "/moonbase message <player> <message>",
                 "Send a private message to an online player.",
                 "tell", "w", "message", "m", "t", "pm", "whisper");
         add(specs, rootChildren, "reply", "reply", Permissions.command("reply"),
                 new ReplyCommand(chat, responses),
-                "/apolune reply <message>",
+                "/moonbase reply <message>",
                 "Reply to the last player you privately messaged.",
                 "r");
         add(specs, rootChildren, "me", "me", Permissions.command("me"),
                 new MeCommand(chat, states, responses, config.chat),
-                "/apolune me <action>",
+                "/moonbase me <action>",
                 "Send an action to your active chat channel.",
                 "action", "describe");
         add(specs, rootChildren, "group", "group", Permissions.command("group"),
                 new GroupCommand(proxy, repository, chat, states, channels, access, responses),
-                "/apolune group <create|list|join|invite|accept|leave|chat>",
+                "/moonbase group <create|list|join|invite|accept|leave|chat>",
                 "Create, browse, join, and manage chat groups.",
                 "party");
         SimpleCommand groupChat = invocation -> {
@@ -144,7 +144,7 @@ public final class CommandRegistrar {
             }
             if (!states.isLoaded(player.getUniqueId())) {
                 player.sendMessage(responses.denial(
-                        dev.tkkr.apolune.core.model.DenialReason.NOT_READY));
+                        dev.tkkr.moonbase.core.model.DenialReason.NOT_READY));
                 return;
             }
             if (invocation.arguments().length == 0) {
@@ -164,31 +164,31 @@ public final class CommandRegistrar {
         };
         add(specs, rootChildren, "groupchat", "groupchat", Permissions.command("groupchat"),
                 groupChat,
-                "/apolune groupchat [message]",
+                "/moonbase groupchat [message]",
                 "Switch to your group channel or send one group message.",
                 "gc", "pc");
         add(specs, rootChildren, "ignore", "ignore", Permissions.command("ignore"),
                 new IgnoreCommand(proxy, states, responses),
-                "/apolune ignore <player>",
+                "/moonbase ignore <player>",
                 "Toggle whether you ignore messages from a player.",
                 "block");
         add(specs, rootChildren, "dmtoggle", "dmtoggle", Permissions.command("dmtoggle"),
                 new DirectMessagesToggleCommand(states, responses),
-                "/apolune dmtoggle",
+                "/moonbase dmtoggle",
                 "Toggle whether you accept private messages.",
                 "msgtoggle");
         add(specs, rootChildren, "broadcast", "broadcast", Permissions.command("broadcast"),
                 new BroadcastCommand(networkMessages, config.chat, responses),
-                "/apolune broadcast <message>",
+                "/moonbase broadcast <message>",
                 "Broadcast a message across the network.",
                 "bc", "bcast", "shout");
         add(specs, rootChildren, "clearchat", "clearchat", Permissions.command("clearchat"),
                 new ClearChatCommand(networkMessages, channels, access, responses),
-                "/apolune clearchat <channel>",
+                "/moonbase clearchat <channel>",
                 "Clear chat on your server or across the network.");
         add(specs, rootChildren, "socialspy", "socialspy", Permissions.command("socialspy"),
                 new SocialSpyCommand(spies, responses),
-                "/apolune socialspy [on|off]",
+                "/moonbase socialspy [on|off]",
                 "Toggle social spy to view eligible messages you would otherwise miss. Use on or off to set it explicitly.",
                 "spy");
 
@@ -196,39 +196,39 @@ public final class CommandRegistrar {
             if (UtilityCommands.COMMANDS.contains(channel.id())
                     || channel.aliases().stream().anyMatch(UtilityCommands.COMMANDS::contains)) {
                 throw new IllegalArgumentException("Configured channel " + channel.id()
-                        + " conflicts with an Apolune utility command");
+                        + " conflicts with an Moonbase utility command");
             }
             add(specs, rootChildren, channel.id(), channel.id(), Permissions.command("channel"),
                     new QuickChannelCommand(channel, channelCommand, chat, responses),
-                    "/apolune " + channel.id() + " [message]",
+                    "/moonbase " + channel.id() + " [message]",
                     "Switch to the " + channel.displayName()
                             + " channel or send one message without switching.",
                     channel.aliases().toArray(String[]::new));
         }
 
-        putRoot(rootChildren, new ApoluneCommand.Child(
+        putRoot(rootChildren, new MoonbaseCommand.Child(
                 "reload",
                 Permissions.command("reload"),
                 new ReloadCommand(reload, responses),
-                new ApoluneCommand.Help(
-                        "/apolune reload",
-                        "Reload Apolune's runtime configuration.",
+                new MoonbaseCommand.Help(
+                        "/moonbase reload",
+                        "Reload Moonbase's runtime configuration.",
                         List.of())));
-        specs.add(new CommandSpec("apolune", "", new ApoluneCommand(
+        specs.add(new CommandSpec("moonbase", "", new MoonbaseCommand(
                 List.copyOf(rootChildren.values()), version, responses), List.of()));
         return List.copyOf(specs);
     }
 
     private static String[] namespacedAliases(CommandSpec spec) {
         var aliases = new ArrayList<>(spec.aliases());
-        aliases.add("apolune:" + spec.name());
-        spec.aliases().forEach(alias -> aliases.add("apolune:" + alias));
+        aliases.add("moonbase:" + spec.name());
+        spec.aliases().forEach(alias -> aliases.add("moonbase:" + alias));
         return aliases.toArray(String[]::new);
     }
 
     private static void add(
             List<CommandSpec> specs,
-            Map<String, ApoluneCommand.Child> rootChildren,
+            Map<String, MoonbaseCommand.Child> rootChildren,
             String standaloneName,
             String rootName,
             String permission,
@@ -241,20 +241,20 @@ public final class CommandRegistrar {
         ArrayList<String> helpAliases = new ArrayList<>();
         helpAliases.add(standaloneName);
         helpAliases.addAll(List.of(aliases));
-        putRoot(rootChildren, new ApoluneCommand.Child(
+        putRoot(rootChildren, new MoonbaseCommand.Child(
                 rootName,
                 permission,
                 command,
-                new ApoluneCommand.Help(usage, description, helpAliases)));
+                new MoonbaseCommand.Help(usage, description, helpAliases)));
     }
 
     private static void putRoot(
-            Map<String, ApoluneCommand.Child> children,
-            ApoluneCommand.Child child
+            Map<String, MoonbaseCommand.Child> children,
+            MoonbaseCommand.Child child
     ) {
         if (children.put(child.name(), child) != null) {
             throw new IllegalArgumentException(
-                    "Configured channel conflicts with /apolune " + child.name());
+                    "Configured channel conflicts with /moonbase " + child.name());
         }
     }
 

@@ -1,6 +1,6 @@
-package dev.tkkr.apolune.neoforge.mixin;
+package dev.tkkr.moonbase.neoforge.mixin;
 
-import dev.tkkr.apolune.neoforge.NeoForgeProxyPayload;
+import dev.tkkr.moonbase.neoforge.NeoForgeProxyPayload;
 import net.minecraft.network.ConnectionProtocol;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
@@ -21,7 +21,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 @Mixin(NetworkRegistry.class)
 abstract class ProxyPayloadCodecMixin {
     @Inject(method = "getCodec", at = @At("HEAD"), cancellable = true)
-    private static void apolune$proxyPayload(Identifier channel, ConnectionProtocol protocol, PacketFlow flow,
+    private static void moonbase$proxyPayload(Identifier channel, ConnectionProtocol protocol, PacketFlow flow,
             CallbackInfoReturnable<StreamCodec<? super FriendlyByteBuf, ? extends CustomPacketPayload>> callback) {
         if (protocol != ConnectionProtocol.PLAY) {
             return;

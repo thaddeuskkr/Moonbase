@@ -1,10 +1,10 @@
-package dev.tkkr.apolune.velocity.link;
+package dev.tkkr.moonbase.velocity.link;
 
-import dev.tkkr.apolune.link.BackendActions;
-import dev.tkkr.apolune.link.BackendActions.Action;
-import dev.tkkr.apolune.link.BackendActions.Type;
-import dev.tkkr.apolune.link.LinkAuthentication;
-import dev.tkkr.apolune.link.SignedCommands;
+import dev.tkkr.moonbase.link.BackendActions;
+import dev.tkkr.moonbase.link.BackendActions.Action;
+import dev.tkkr.moonbase.link.BackendActions.Type;
+import dev.tkkr.moonbase.link.LinkAuthentication;
+import dev.tkkr.moonbase.link.SignedCommands;
 import org.junit.jupiter.api.Test;
 
 import java.util.UUID;
@@ -49,7 +49,7 @@ class BackendProtocolTest {
     @Test
     void rejectedActionFramesExplainTheCauseOncePerMinute() {
         java.util.List<String> warnings = new java.util.ArrayList<>();
-        BackendActions bridge = new BackendActions(secret, new dev.tkkr.apolune.link.ApoluneLog(message -> {}, warnings::add));
+        BackendActions bridge = new BackendActions(secret, new dev.tkkr.moonbase.link.MoonbaseLog(message -> {}, warnings::add));
         BackendActions stranger = new BackendActions(
                 "a-different-link-secret-of-at-least-32-bytes".getBytes(java.nio.charset.StandardCharsets.UTF_8));
         UUID sender = UUID.randomUUID();
@@ -64,7 +64,7 @@ class BackendProtocolTest {
 
         assertEquals(2, warnings.size(), warnings.toString());
         org.junit.jupiter.api.Assertions.assertTrue(warnings.get(0).contains("invalid signature")
-                && warnings.get(0).contains("APOLUNE_LINK_SECRET"));
+                && warnings.get(0).contains("MOONBASE_LINK_SECRET"));
         org.junit.jupiter.api.Assertions.assertTrue(warnings.get(1).contains("repeated VANISH"));
     }
 }

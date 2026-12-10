@@ -5,7 +5,7 @@ plugins {
     id("com.modrinth.minotaur") version "2.10.0"
 }
 
-val metadata = providers.environmentVariable("APOLUNE_MODRINTH_METADATA").get()
+val metadata = providers.environmentVariable("MOONBASE_MODRINTH_METADATA").get()
 val publication = groovy.json.JsonSlurper().parseText(metadata) as Map<*, *>
 fun text(key: String) = publication[key] as String
 fun items(key: String) = (publication[key] as? List<*>)?.map { it as String }.orEmpty()

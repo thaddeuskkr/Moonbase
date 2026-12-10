@@ -1,6 +1,6 @@
-package dev.tkkr.apolune.velocity.storage;
+package dev.tkkr.moonbase.velocity.storage;
 
-import dev.tkkr.apolune.utility.TeleportPreferences;
+import dev.tkkr.moonbase.utility.TeleportPreferences;
 
 import java.io.IOException;
 import java.util.UUID;

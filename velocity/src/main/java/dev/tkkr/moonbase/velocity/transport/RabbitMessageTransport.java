@@ -1,4 +1,4 @@
-package dev.tkkr.apolune.velocity.transport;
+package dev.tkkr.moonbase.velocity.transport;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
@@ -7,9 +7,9 @@ import com.rabbitmq.client.Channel;
 import com.rabbitmq.client.Connection;
 import com.rabbitmq.client.ConnectionFactory;
 import com.rabbitmq.client.DeliverCallback;
-import dev.tkkr.apolune.core.model.ApprovedMessage;
-import dev.tkkr.apolune.core.service.MessageTransport;
-import dev.tkkr.apolune.velocity.config.AppConfig;
+import dev.tkkr.moonbase.core.model.ApprovedMessage;
+import dev.tkkr.moonbase.core.service.MessageTransport;
+import dev.tkkr.moonbase.velocity.config.AppConfig;
 
 import java.io.IOException;
 import java.util.Map;
@@ -43,7 +43,7 @@ public final class RabbitMessageTransport implements MessageTransport {
         factory.setTopologyRecoveryEnabled(true);
         factory.setConnectionTimeout(10_000);
         factory.setRequestedHeartbeat(30);
-        connection = factory.newConnection("Apolune-" + instanceId);
+        connection = factory.newConnection("Moonbase-" + instanceId);
         publisher = connection.createChannel();
         consumer = connection.createChannel();
 

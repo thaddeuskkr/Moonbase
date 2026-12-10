@@ -1,4 +1,4 @@
-package dev.tkkr.apolune.minecraft;
+package dev.tkkr.moonbase.minecraft;
 
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.arguments.ArgumentType;
@@ -11,7 +11,7 @@ import com.mojang.brigadier.suggestion.Suggestions;
 import com.mojang.brigadier.suggestion.SuggestionsBuilder;
 import com.mojang.brigadier.tree.CommandNode;
 import com.mojang.brigadier.tree.RootCommandNode;
-import dev.tkkr.apolune.utility.UtilityCommands;
+import dev.tkkr.moonbase.utility.UtilityCommands;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.server.level.ServerPlayer;
@@ -27,9 +27,9 @@ import java.util.function.UnaryOperator;
 import java.util.stream.Stream;
 
 /**
- * Lets Apolune take vanilla command names, EssentialsX style. Each vanilla command Apolune can replace is copied to
+ * Lets Moonbase take vanilla command names. Each vanilla command Moonbase can replace is copied to
  * {@code /minecraft:<name>} first. The short name then becomes a switch: players on a server whose settings override
- * that command run Apolune's version, and every other source (console, command blocks, functions, or players when
+ * that command run Moonbase's version, and every other source (console, command blocks, functions, or players when
  * the override is off) runs the vanilla copy unchanged.
  */
 final class VanillaOverrides {
@@ -37,14 +37,14 @@ final class VanillaOverrides {
             .toList();
 
     @FunctionalInterface
-    interface Apolune {
+    interface Moonbase {
         int run(ServerPlayer player, String name, String[] args);
     }
 
     private VanillaOverrides() {
     }
 
-    /** Adds {@code /minecraft:<name>} for each vanilla command Apolune can replace. */
+    /** Adds {@code /minecraft:<name>} for each vanilla command Moonbase can replace. */
     static void namespace(CommandDispatcher<CommandSourceStack> dispatcher) {
         for (String name : NAMES) {
             CommandNode<CommandSourceStack> vanilla = dispatcher.getRoot().getChild(name);
@@ -55,12 +55,12 @@ final class VanillaOverrides {
     }
 
     /**
-     * Replaces the vanilla root {@code name} with a switch between Apolune and {@code /minecraft:<name>}. Returns
+     * Replaces the vanilla root {@code name} with a switch between Moonbase and {@code /minecraft:<name>}. Returns
      * false, leaving vanilla in place, when there is no vanilla root or Brigadier cannot be modified.
      */
     static boolean replace(CommandDispatcher<CommandSourceStack> dispatcher, String name,
                            UnaryOperator<Predicate<CommandSourceStack>> wrap, ArgumentType<String> argsType,
-                           BiPredicate<ServerPlayer, String> apoluneHandles, Apolune apolune) {
+                           BiPredicate<ServerPlayer, String> moonbaseHandles, Moonbase moonbase) {
         RootCommandNode<CommandSourceStack> root = dispatcher.getRoot();
         CommandNode<CommandSourceStack> vanilla = root.getChild(name);
         if (vanilla == null || root.getChild("minecraft:" + name) == null || !remove(root, name)) {
@@ -69,20 +69,20 @@ final class VanillaOverrides {
         Predicate<CommandSourceStack> vanillaAllowed = vanilla.getRequirement();
         dispatcher.register(Commands.literal(name)
                 .requires(wrap.apply(source -> vanillaAllowed.test(source)
-                        || source.getEntity() instanceof ServerPlayer player && apoluneHandles.test(player, name)))
-                .executes(context -> route(dispatcher, context, name, "", apoluneHandles, apolune))
+                        || source.getEntity() instanceof ServerPlayer player && moonbaseHandles.test(player, name)))
+                .executes(context -> route(dispatcher, context, name, "", moonbaseHandles, moonbase))
                 .then(Commands.argument("args", argsType)
                         .suggests((context, builder) -> vanillaSuggestions(dispatcher, context, name, builder))
                         .executes(context -> route(dispatcher, context, name,
-                                StringArgumentType.getString(context, "args").strip(), apoluneHandles, apolune))));
+                                StringArgumentType.getString(context, "args").strip(), moonbaseHandles, moonbase))));
         return true;
     }
 
     private static int route(CommandDispatcher<CommandSourceStack> dispatcher, CommandContext<CommandSourceStack> context,
-                             String name, String args, BiPredicate<ServerPlayer, String> apoluneHandles, Apolune apolune) {
+                             String name, String args, BiPredicate<ServerPlayer, String> moonbaseHandles, Moonbase moonbase) {
         CommandSourceStack source = context.getSource();
-        if (source.getEntity() instanceof ServerPlayer player && apoluneHandles.test(player, name)) {
-            return apolune.run(player, name, args.isEmpty() ? new String[0] : args.split("\\s+"));
+        if (source.getEntity() instanceof ServerPlayer player && moonbaseHandles.test(player, name)) {
+            return moonbase.run(player, name, args.isEmpty() ? new String[0] : args.split("\\s+"));
         }
         // Run the vanilla copy through the server so its errors and feedback reach the source as usual.
         source.getServer().getCommands().performPrefixedCommand(source,
@@ -130,8 +130,8 @@ final class VanillaOverrides {
             maps.forEach(map -> map.remove(name));
             return true;
         } catch (ReflectiveOperationException | RuntimeException unavailable) {
-            LoggerFactory.getLogger("Apolune").warn("Apolune could not replace /{}; the vanilla command stays and "
-                    + "Apolune's is available as /apolune:{}", name, name, unavailable);
+            LoggerFactory.getLogger("Moonbase").warn("Moonbase could not replace /{}; the vanilla command stays and "
+                    + "Moonbase's is available as /moonbase:{}", name, name, unavailable);
             return false;
         }
     }

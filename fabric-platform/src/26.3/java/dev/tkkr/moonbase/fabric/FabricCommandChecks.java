@@ -1,4 +1,4 @@
-package dev.tkkr.apolune.fabric;
+package dev.tkkr.moonbase.fabric;
 
 import net.minecraft.commands.CommandSourceStack;
 

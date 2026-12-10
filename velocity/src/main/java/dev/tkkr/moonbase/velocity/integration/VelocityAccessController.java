@@ -1,11 +1,11 @@
-package dev.tkkr.apolune.velocity.integration;
+package dev.tkkr.moonbase.velocity.integration;
 
 import com.velocitypowered.api.proxy.Player;
-import dev.tkkr.apolune.velocity.Permissions;
-import dev.tkkr.apolune.core.model.AccessDecision;
-import dev.tkkr.apolune.core.model.DenialReason;
-import dev.tkkr.apolune.core.model.SenderContext;
-import dev.tkkr.apolune.core.service.AccessController;
+import dev.tkkr.moonbase.velocity.Permissions;
+import dev.tkkr.moonbase.core.model.AccessDecision;
+import dev.tkkr.moonbase.core.model.DenialReason;
+import dev.tkkr.moonbase.core.model.SenderContext;
+import dev.tkkr.moonbase.core.service.AccessController;
 import net.luckperms.api.LuckPerms;
 import net.luckperms.api.LuckPermsProvider;
 import net.luckperms.api.context.MutableContextSet;

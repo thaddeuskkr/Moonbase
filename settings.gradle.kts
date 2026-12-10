@@ -33,7 +33,7 @@ plugins {
     id("fabric-loom") version "1.19.7"
 }
 
-rootProject.name = "Apolune"
+rootProject.name = "Moonbase"
 
 val targetManifest = providers.fileContents(layout.settingsDirectory.file("gradle/platform-targets.json")).asText.get()
 val platformTargets = (JsonSlurper().parseText(targetManifest) as Map<*, *>).map { (platform, targets) ->

@@ -1,6 +1,6 @@
-package dev.tkkr.apolune.velocity.service;
+package dev.tkkr.moonbase.velocity.service;
 
-import dev.tkkr.apolune.core.model.Coordinates;
+import dev.tkkr.moonbase.core.model.Coordinates;
 import org.junit.jupiter.api.Test;
 
 import java.io.ByteArrayInputStream;

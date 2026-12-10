@@ -1,4 +1,4 @@
-package dev.tkkr.apolune.placeholder;
+package dev.tkkr.moonbase.placeholder;
 
 import org.junit.jupiter.api.Test;
 

@@ -1,8 +1,8 @@
-package dev.tkkr.apolune.velocity.listener;
+package dev.tkkr.moonbase.velocity.listener;
 
 import com.velocitypowered.api.event.command.CommandExecuteEvent;
 import com.velocitypowered.api.proxy.Player;
-import dev.tkkr.apolune.velocity.ResponseTestFixtures;
+import dev.tkkr.moonbase.velocity.ResponseTestFixtures;
 import org.junit.jupiter.api.Test;
 
 import java.lang.reflect.Proxy;
@@ -13,7 +13,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 
 class VanillaCommandBypassListenerTest {
     @Test
-    void namespacedDirectMessagesRequireTheApoluneMessagePermission() {
+    void namespacedDirectMessagesRequireTheMoonbaseMessagePermission() {
         AtomicInteger deliveredMessages = new AtomicInteger();
         Player sender = (Player) Proxy.newProxyInstance(
                 Player.class.getClassLoader(),
@@ -38,7 +38,7 @@ class VanillaCommandBypassListenerTest {
     }
 
     @Test
-    void namespacedMeRequiresTheApoluneMePermission() {
+    void namespacedMeRequiresTheMoonbaseMePermission() {
         AtomicInteger deliveredMessages = new AtomicInteger();
         Player sender = (Player) Proxy.newProxyInstance(
                 Player.class.getClassLoader(),

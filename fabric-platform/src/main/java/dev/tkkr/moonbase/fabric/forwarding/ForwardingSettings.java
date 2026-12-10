@@ -1,4 +1,4 @@
-package dev.tkkr.apolune.fabric.forwarding;
+package dev.tkkr.moonbase.fabric.forwarding;
 
 import com.moandjiezana.toml.Toml;
 import net.fabricmc.loader.api.FabricLoader;
@@ -10,7 +10,7 @@ import java.nio.file.Path;
 import java.util.Map;
 import java.util.Objects;
 
-/** Reads the FabricProxy-Lite operator settings alongside the Apolune forwarding secret. */
+/** Reads the FabricProxy-Lite operator settings alongside the Moonbase forwarding secret. */
 record ForwardingSettings(byte[] secret, boolean onlineMode, boolean earlySend, boolean messageChain,
                           String disconnectMessage) {
     static ForwardingSettings load() {
@@ -31,7 +31,7 @@ record ForwardingSettings(byte[] secret, boolean onlineMode, boolean earlySend, 
         if (secret == null) {
             secret = config.getString("secret", "");
         }
-        if (secret.isBlank() && !env.getOrDefault("APOLUNE_PROXY_URL", "").isBlank()) {
+        if (secret.isBlank() && !env.getOrDefault("MOONBASE_PROXY_URL", "").isBlank()) {
             throw new IllegalStateException("Set VELOCITY_FORWARDING_SECRET to the proxy's modern forwarding secret");
         }
         return new ForwardingSettings(secret.getBytes(StandardCharsets.UTF_8),

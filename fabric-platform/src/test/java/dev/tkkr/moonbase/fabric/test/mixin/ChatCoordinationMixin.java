@@ -1,6 +1,6 @@
-package dev.tkkr.apolune.fabric.test.mixin;
+package dev.tkkr.moonbase.fabric.test.mixin;
 
-import dev.tkkr.apolune.fabric.test.ChatCoordination;
+import dev.tkkr.moonbase.fabric.test.ChatCoordination;
 import net.minecraft.server.players.PlayerList;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;

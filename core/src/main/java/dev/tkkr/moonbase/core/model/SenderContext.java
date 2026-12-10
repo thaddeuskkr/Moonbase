@@ -1,4 +1,4 @@
-package dev.tkkr.apolune.core.model;
+package dev.tkkr.moonbase.core.model;
 
 import java.net.InetAddress;
 import java.util.Map;

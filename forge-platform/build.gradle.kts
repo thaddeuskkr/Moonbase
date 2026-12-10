@@ -36,7 +36,7 @@ minecraft {
             args("--nogui")
             systemProperty("eventbus.api.strictRuntimeChecks", "true")
             mods {
-                register("apolune") { source(sourceSets.main.get()) }
+                register("moonbase") { source(sourceSets.main.get()) }
             }
         }
     }
@@ -65,8 +65,8 @@ tasks.processResources {
 }
 
 tasks.jar {
-    archiveFileName.set("Apolune-Forge-26.3-${project.version}.jar")
+    archiveFileName.set("Moonbase-Forge-26.3-${project.version}.jar")
     manifest {
-        attributes["MixinConfigs"] = "apolune-forge.mixins.json,apolune-signed.mixins.json"
+        attributes["MixinConfigs"] = "moonbase-forge.mixins.json,moonbase-signed.mixins.json"
     }
 }

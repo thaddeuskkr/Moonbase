@@ -1,4 +1,4 @@
-package dev.tkkr.apolune.velocity.state;
+package dev.tkkr.moonbase.velocity.state;
 
 import java.util.Set;
 import java.util.UUID;

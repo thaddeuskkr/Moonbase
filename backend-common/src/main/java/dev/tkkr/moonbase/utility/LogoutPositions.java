@@ -1,6 +1,6 @@
-package dev.tkkr.apolune.utility;
+package dev.tkkr.moonbase.utility;
 
-import dev.tkkr.apolune.utility.UtilityCommands.Position;
+import dev.tkkr.moonbase.utility.UtilityCommands.Position;
 
 import java.io.IOException;
 import java.nio.file.Files;

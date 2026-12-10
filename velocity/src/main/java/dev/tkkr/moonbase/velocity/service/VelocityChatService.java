@@ -1,17 +1,17 @@
-package dev.tkkr.apolune.velocity.service;
+package dev.tkkr.moonbase.velocity.service;
 
 import com.velocitypowered.api.proxy.Player;
 import com.velocitypowered.api.proxy.ProxyServer;
 import com.velocitypowered.api.proxy.ServerConnection;
-import dev.tkkr.apolune.core.model.DenialReason;
-import dev.tkkr.apolune.core.model.RouteDecision;
-import dev.tkkr.apolune.core.model.SenderContext;
-import dev.tkkr.apolune.core.service.ChatRouter;
-import dev.tkkr.apolune.core.service.GroupChannels;
-import dev.tkkr.apolune.core.service.MessageTransport;
-import dev.tkkr.apolune.velocity.state.ConversationTracker;
-import dev.tkkr.apolune.velocity.Permissions;
-import dev.tkkr.apolune.velocity.config.ResponseKey;
+import dev.tkkr.moonbase.core.model.DenialReason;
+import dev.tkkr.moonbase.core.model.RouteDecision;
+import dev.tkkr.moonbase.core.model.SenderContext;
+import dev.tkkr.moonbase.core.service.ChatRouter;
+import dev.tkkr.moonbase.core.service.GroupChannels;
+import dev.tkkr.moonbase.core.service.MessageTransport;
+import dev.tkkr.moonbase.velocity.state.ConversationTracker;
+import dev.tkkr.moonbase.velocity.Permissions;
+import dev.tkkr.moonbase.velocity.config.ResponseKey;
 
 import java.util.Map;
 import java.util.UUID;

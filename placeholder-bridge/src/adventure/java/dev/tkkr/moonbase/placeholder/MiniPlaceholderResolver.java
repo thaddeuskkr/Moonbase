@@ -1,4 +1,4 @@
-package dev.tkkr.apolune.placeholder;
+package dev.tkkr.moonbase.placeholder;
 
 import net.kyori.adventure.audience.Audience;
 import net.kyori.adventure.text.Component;

@@ -1,11 +1,11 @@
-package dev.tkkr.apolune.velocity.command;
+package dev.tkkr.moonbase.velocity.command;
 
 import com.velocitypowered.api.command.SimpleCommand;
 import com.velocitypowered.api.proxy.Player;
 import com.velocitypowered.api.proxy.ProxyServer;
-import dev.tkkr.apolune.velocity.config.ResponseKey;
-import dev.tkkr.apolune.velocity.service.ResponseService;
-import dev.tkkr.apolune.velocity.state.PlayerStateService;
+import dev.tkkr.moonbase.velocity.config.ResponseKey;
+import dev.tkkr.moonbase.velocity.service.ResponseService;
+import dev.tkkr.moonbase.velocity.state.PlayerStateService;
 
 import java.util.List;
 
@@ -27,7 +27,7 @@ public final class IgnoreCommand implements SimpleCommand {
             return;
         }
         if (!states.isLoaded(player.getUniqueId())) {
-            player.sendMessage(responses.denial(dev.tkkr.apolune.core.model.DenialReason.NOT_READY));
+            player.sendMessage(responses.denial(dev.tkkr.moonbase.core.model.DenialReason.NOT_READY));
             return;
         }
         Player target = proxy.getPlayer(invocation.arguments()[0]).orElse(null);

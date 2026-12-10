@@ -1,6 +1,6 @@
-package dev.tkkr.apolune.minecraft.mixin;
+package dev.tkkr.moonbase.minecraft.mixin;
 
-import dev.tkkr.apolune.minecraft.MinecraftUtilities;
+import dev.tkkr.moonbase.minecraft.MinecraftUtilities;
 import net.minecraft.network.protocol.game.ClientboundSetPlayerInventoryPacket;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.level.ServerPlayerGameMode;
@@ -17,7 +17,7 @@ import org.spongepowered.asm.mixin.injection.Redirect;
 abstract class UnlimitedBlocksMixin {
     @Redirect(method = "useItemOn", at = @At(value = "INVOKE", target =
             "Lnet/minecraft/world/item/ItemStack;useOn(Lnet/minecraft/world/item/context/UseOnContext;)Lnet/minecraft/world/InteractionResult;"))
-    private InteractionResult apolune$refill(ItemStack stack, UseOnContext context) {
+    private InteractionResult moonbase$refill(ItemStack stack, UseOnContext context) {
         ServerPlayer player = context.getPlayer() instanceof ServerPlayer serverPlayer ? serverPlayer : null;
         boolean refill = player != null && !player.getAbilities().instabuild && MinecraftUtilities.isUnlimited(player, stack);
         int slot = !refill ? -1 : context.getHand() == InteractionHand.OFF_HAND

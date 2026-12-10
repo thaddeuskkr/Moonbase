@@ -1,13 +1,13 @@
-package dev.tkkr.apolune.velocity.storage;
+package dev.tkkr.moonbase.velocity.storage;
 
-import dev.tkkr.apolune.velocity.storage.MariaDbActivityStore.Row;
-import dev.tkkr.apolune.velocity.storage.MariaDbActivityStore.Stored;
+import dev.tkkr.moonbase.velocity.storage.MariaDbActivityStore.Row;
+import dev.tkkr.moonbase.velocity.storage.MariaDbActivityStore.Stored;
 import org.junit.jupiter.api.Test;
 
 import java.util.UUID;
 
-import static dev.tkkr.apolune.velocity.storage.MariaDbActivityStore.STALE_MILLIS;
-import static dev.tkkr.apolune.velocity.storage.MariaDbActivityStore.replaces;
+import static dev.tkkr.moonbase.velocity.storage.MariaDbActivityStore.STALE_MILLIS;
+import static dev.tkkr.moonbase.velocity.storage.MariaDbActivityStore.replaces;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 

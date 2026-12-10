@@ -1,8 +1,8 @@
-package dev.tkkr.apolune.forge;
+package dev.tkkr.moonbase.forge;
 
-import dev.tkkr.apolune.link.BackendLink;
-import dev.tkkr.apolune.minecraft.MinecraftUtilities;
-import dev.tkkr.apolune.minecraft.MinecraftVanish;
+import dev.tkkr.moonbase.link.BackendLink;
+import dev.tkkr.moonbase.minecraft.MinecraftUtilities;
+import dev.tkkr.moonbase.minecraft.MinecraftVanish;
 import net.minecraftforge.event.RegisterCommandsEvent;
 import net.minecraftforge.event.server.ServerStartingEvent;
 import net.minecraftforge.api.distmarker.Dist;
@@ -17,12 +17,12 @@ import net.minecraftforge.fml.loading.FMLEnvironment;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-@Mod(ApoluneForgeMod.MOD_ID)
-public final class ApoluneForgeMod {
-    static final String MOD_ID = "apolune";
-    private static final Logger LOGGER = LoggerFactory.getLogger("Apolune");
+@Mod(MoonbaseForgeMod.MOD_ID)
+public final class MoonbaseForgeMod {
+    static final String MOD_ID = "moonbase";
+    private static final Logger LOGGER = LoggerFactory.getLogger("Moonbase");
 
-    public ApoluneForgeMod() {
+    public MoonbaseForgeMod() {
         if (FMLEnvironment.dist != Dist.DEDICATED_SERVER) {
             return;
         }
@@ -42,6 +42,6 @@ public final class ApoluneForgeMod {
         });
         ServerChatEvent.BUS.addListener(Priority.HIGHEST, (java.util.function.Predicate<ServerChatEvent>) event -> BackendLink.configured());
         ForgePlaceholderBridge.register();
-        LOGGER.info("Apolune Forge bridge enabled");
+        LOGGER.info("Moonbase Forge bridge enabled");
     }
 }

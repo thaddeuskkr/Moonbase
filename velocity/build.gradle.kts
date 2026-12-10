@@ -20,7 +20,7 @@ abstract class GeneratePluginBuildInfo : DefaultTask() {
         val sourceFile = outputFile.get().asFile
         sourceFile.parentFile.mkdirs()
         sourceFile.writeText(
-            """package dev.tkkr.apolune.velocity;
+            """package dev.tkkr.moonbase.velocity;
 
 public final class BuildInfo {
     public static final String VERSION = "$escapedVersion";
@@ -76,7 +76,7 @@ val generatedBuildInfoDirectory = layout.buildDirectory.dir("generated/sources/b
 val generateBuildInfo = tasks.register<GeneratePluginBuildInfo>("generateBuildInfo") {
     pluginVersion.set(artifactVersion)
     outputFile.set(generatedBuildInfoDirectory.map {
-        it.file("dev/tkkr/apolune/velocity/BuildInfo.java")
+        it.file("dev/tkkr/moonbase/velocity/BuildInfo.java")
     })
 }
 
@@ -103,10 +103,10 @@ tasks {
     }
     shadowJar {
         archiveClassifier.set("")
-        archiveFileName.set("Apolune-Velocity-$artifactVersion.jar")
+        archiveFileName.set("Moonbase-Velocity-$artifactVersion.jar")
         duplicatesStrategy = DuplicatesStrategy.INCLUDE
-        relocate("com.zaxxer.hikari", "dev.tkkr.apolune.libs.hikari")
-        relocate("org.mariadb.jdbc", "dev.tkkr.apolune.libs.mariadb")
+        relocate("com.zaxxer.hikari", "dev.tkkr.moonbase.libs.hikari")
+        relocate("org.mariadb.jdbc", "dev.tkkr.moonbase.libs.mariadb")
         mergeServiceFiles()
     }
     build {

@@ -1,4 +1,4 @@
-package dev.tkkr.apolune.core.service;
+package dev.tkkr.moonbase.core.service;
 
 import java.time.Duration;
 import java.time.Instant;

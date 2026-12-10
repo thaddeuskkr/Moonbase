@@ -5,7 +5,7 @@ import com.mojang.authlib.GameProfile;
 import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import com.mojang.brigadier.tree.RootCommandNode;
-import dev.tkkr.apolune.fabric.FabricCommandChecks;
+import dev.tkkr.moonbase.fabric.FabricCommandChecks;
 import me.drex.vanillapermissions.mixin.CommandSourceStackAccessor;
 import me.lucko.fabric.api.permissions.v0.Options;
 import me.lucko.fabric.api.permissions.v0.Permissions;

@@ -1,6 +1,6 @@
-package dev.tkkr.apolune.core.service;
+package dev.tkkr.moonbase.core.service;
 
-import dev.tkkr.apolune.core.model.ChannelDefinition;
+import dev.tkkr.moonbase.core.model.ChannelDefinition;
 
 import java.util.Collection;
 import java.util.LinkedHashMap;

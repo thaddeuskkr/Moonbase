@@ -1,8 +1,8 @@
-package dev.tkkr.apolune.fabric.forwarding;
+package dev.tkkr.moonbase.fabric.forwarding;
 
 import com.mojang.authlib.GameProfile;
-import dev.tkkr.apolune.fabric.mixin.ForwardedConnection;
-import dev.tkkr.apolune.minecraft.forwarding.ForwardedProfiles;
+import dev.tkkr.moonbase.fabric.mixin.ForwardedConnection;
+import dev.tkkr.moonbase.minecraft.forwarding.ForwardedProfiles;
 import io.netty.buffer.Unpooled;
 import me.drex.vanillapermissions.util.JoinCache;
 import net.fabricmc.fabric.api.networking.v1.ServerLoginConnectionEvents;
@@ -42,7 +42,7 @@ public final class VelocityForwarding {
                 ForwardedProfiles.ForwardedPlayer player = ForwardedProfiles.decode(buffer, settings.secret());
                 var ready = server.submit(() -> {
                     ForwardedLogin access = (ForwardedLogin) login;
-                    var connection = access.apolune$connection();
+                    var connection = access.moonbase$connection();
                     if (!connection.isConnected()) {
                         return null;
                     }
@@ -51,12 +51,12 @@ public final class VelocityForwarding {
                         return null;
                     }
                     ((ForwardedConnection) connection)
-                            .apolune$setAddress(new InetSocketAddress(player.address(), original.getPort()));
+                            .moonbase$setAddress(new InetSocketAddress(player.address(), original.getPort()));
                     GameProfile profile = player.profile();
-                    access.apolune$setProfile(profile);
+                    access.moonbase$setProfile(profile);
                     if (settings.earlySend()) {
                         login.handleHello(new ServerboundHelloPacket(profile.name(), profile.id()));
-                        access.apolune$setProfile(profile);
+                        access.moonbase$setProfile(profile);
                     }
                     return connection;
                 });
@@ -86,11 +86,11 @@ public final class VelocityForwarding {
             return false;
         }
         ForwardedLogin access = (ForwardedLogin) login;
-        if (access.apolune$profile() != null || access.apolune$connection().isMemoryConnection()) {
+        if (access.moonbase$profile() != null || access.moonbase$connection().isMemoryConnection()) {
             return false;
         }
         ServerLoginNetworkAddon addon = (ServerLoginNetworkAddon) ((PacketListenerExtensions) login).getAddon();
-        access.apolune$connection().send(addon.createPacket(ForwardedProfiles.CHANNEL, query()));
+        access.moonbase$connection().send(addon.createPacket(ForwardedProfiles.CHANNEL, query()));
         return true;
     }
 

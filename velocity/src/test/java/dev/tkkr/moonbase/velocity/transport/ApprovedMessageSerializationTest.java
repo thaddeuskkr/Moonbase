@@ -1,13 +1,13 @@
-package dev.tkkr.apolune.velocity.transport;
+package dev.tkkr.moonbase.velocity.transport;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
-import dev.tkkr.apolune.core.model.ApprovedMessage;
-import dev.tkkr.apolune.core.model.ChannelScope;
-import dev.tkkr.apolune.core.model.Coordinates;
-import dev.tkkr.apolune.core.model.ItemLink;
-import dev.tkkr.apolune.core.model.ResolvedPlaceholder;
-import dev.tkkr.apolune.core.model.RouteKind;
+import dev.tkkr.moonbase.core.model.ApprovedMessage;
+import dev.tkkr.moonbase.core.model.ChannelScope;
+import dev.tkkr.moonbase.core.model.Coordinates;
+import dev.tkkr.moonbase.core.model.ItemLink;
+import dev.tkkr.moonbase.core.model.ResolvedPlaceholder;
+import dev.tkkr.moonbase.core.model.RouteKind;
 import org.junit.jupiter.api.Test;
 
 import java.time.Instant;
@@ -74,7 +74,7 @@ class ApprovedMessageSerializationTest {
                 UUID.randomUUID(), Instant.parse("2026-07-20T12:00:00Z"), RouteKind.CHANNEL,
                 "global", "Global", "global", ChannelScope.GLOBAL,
                 UUID.randomUUID(), "Alice", "alpha", "", "", "[coords]",
-                Set.of("apolune:coords:not-valid"), null, Set.of());
+                Set.of("moonbase:coords:not-valid"), null, Set.of());
 
         assertFalse(message.findCoordinates().isPresent());
     }

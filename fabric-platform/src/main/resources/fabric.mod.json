@@ -1,16 +1,16 @@
 {
   "schemaVersion": 1,
-  "id": "apolune",
+  "id": "moonbase",
   "version": "${version}",
-  "name": "Apolune",
-  "description": "Fabric backend bridge for the Velocity-led Apolune network chat system",
+  "name": "Moonbase",
+  "description": "Fabric backend bridge for the Velocity-led Moonbase network chat system",
   "authors": ["tkkr"],
   "license": "GPL-3.0-or-later",
   "environment": "*",
   "accessWidener": "vanilla-permissions.accesswidener",
   "mixins": [
-    { "config": "apolune-fabric.mixins.json", "environment": "server" },
-    { "config": "apolune-signed.mixins.json", "environment": "server" },
+    { "config": "moonbase-fabric.mixins.json", "environment": "server" },
+    { "config": "moonbase-signed.mixins.json", "environment": "server" },
     "vanilla-permissions.mixins.json",
     { "config": "vanilla-permissions.client.mixins.json", "environment": "client" }
   ],
@@ -19,7 +19,7 @@
       "me.drex.vanillapermissions.VanillaPermissionsMod"
     ],
     "server": [
-      "dev.tkkr.apolune.fabric.ApoluneFabricMod"
+      "dev.tkkr.moonbase.fabric.MoonbaseFabricMod"
     ]
   },
   "depends": {

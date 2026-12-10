@@ -1,6 +1,6 @@
-package dev.tkkr.apolune.neoforge.mixin;
+package dev.tkkr.moonbase.neoforge.mixin;
 
-import dev.tkkr.apolune.link.BackendLink;
+import dev.tkkr.moonbase.link.BackendLink;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.contents.TranslatableContents;
 import net.minecraft.server.players.PlayerList;
@@ -13,7 +13,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 abstract class PlayerListMixin {
     @Inject(method = "broadcastSystemMessage(Lnet/minecraft/network/chat/Component;Z)V",
             at = @At("HEAD"), cancellable = true)
-    private void apolune$skipNetworkJoinNotice(Component message, boolean overlay, CallbackInfo callback) {
+    private void moonbase$skipNetworkJoinNotice(Component message, boolean overlay, CallbackInfo callback) {
         if (BackendLink.configured() && !overlay && message.getContents() instanceof TranslatableContents text) {
             switch (text.getKey()) {
                 case "multiplayer.player.joined", "multiplayer.player.joined.renamed", "multiplayer.player.left" ->

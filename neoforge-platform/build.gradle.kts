@@ -6,7 +6,7 @@ plugins {
 neoForge {
     version = "26.3.0.119"
     mods {
-        register("apolune") { sourceSet(sourceSets.main.get()) }
+        register("moonbase") { sourceSet(sourceSets.main.get()) }
     }
 }
 
@@ -39,7 +39,7 @@ tasks.processResources {
 }
 
 tasks.jar {
-    archiveFileName.set("Apolune-NeoForge-26.3-${project.version}.jar")
+    archiveFileName.set("Moonbase-NeoForge-26.3-${project.version}.jar")
 }
 
 dependencies { compileOnly("net.luckperms:api:5.5") }

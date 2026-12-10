@@ -6,7 +6,7 @@ plugins {
 }
 
 allprojects {
-    group = "dev.tkkr.apolune"
+    group = "dev.tkkr.moonbase"
     version = providers.gradleProperty("projectVersion").get()
 }
 
@@ -38,7 +38,7 @@ subprojects {
         }
         tasks.withType<Test>().configureEach { useJUnitPlatform() }
         tasks.withType<Jar>().configureEach {
-            from(rootProject.file("LICENSE")) { into("META-INF/licenses"); rename { "Apolune-GPL-3.0.txt" } }
+            from(rootProject.file("LICENSE")) { into("META-INF/licenses"); rename { "Moonbase-GPL-3.0.txt" } }
             from(thirdPartyNotices) { into("META-INF/licenses") }
             isPreserveFileTimestamps = false
             isReproducibleFileOrder = true
@@ -49,13 +49,13 @@ subprojects {
 val releaseProjects = subprojects.filter { it.name != "core" }
 tasks.register<Sync>("releaseArtifacts") {
     group = "build"
-    description = "Stages the selected Apolune runtime jars in build/releases."
+    description = "Stages the selected Moonbase runtime jars in build/releases."
     duplicatesStrategy = DuplicatesStrategy.FAIL
     for (target in releaseProjects) {
         val jarTask = if (target.name == "velocity") "shadowJar" else "jar"
         dependsOn("${target.path}:$jarTask")
         from(target.layout.buildDirectory.dir("libs")) {
-            include("Apolune-*-${target.version}.jar")
+            include("Moonbase-*-${target.version}.jar")
         }
     }
     into(layout.buildDirectory.dir("releases"))

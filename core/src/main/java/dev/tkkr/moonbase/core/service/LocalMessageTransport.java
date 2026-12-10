@@ -1,6 +1,6 @@
-package dev.tkkr.apolune.core.service;
+package dev.tkkr.moonbase.core.service;
 
-import dev.tkkr.apolune.core.model.ApprovedMessage;
+import dev.tkkr.moonbase.core.model.ApprovedMessage;
 
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;

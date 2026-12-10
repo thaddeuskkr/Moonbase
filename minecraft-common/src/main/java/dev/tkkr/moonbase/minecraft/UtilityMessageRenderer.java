@@ -1,4 +1,4 @@
-package dev.tkkr.apolune.minecraft;
+package dev.tkkr.moonbase.minecraft;
 
 import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.Component;

@@ -1,8 +1,8 @@
-package dev.tkkr.apolune.velocity.storage;
+package dev.tkkr.moonbase.velocity.storage;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
-import dev.tkkr.apolune.core.service.InMemorySocialRepository;
+import dev.tkkr.moonbase.core.service.InMemorySocialRepository;
 import org.slf4j.Logger;
 
 import java.io.IOException;
@@ -29,7 +29,7 @@ public final class FileSocialRepository extends InMemorySocialRepository {
             restore(state);
             savedRevision = state.revision();
         }
-        writer = Executors.newSingleThreadScheduledExecutor(Thread.ofVirtual().name("apolune-social-storage").factory());
+        writer = Executors.newSingleThreadScheduledExecutor(Thread.ofVirtual().name("moonbase-social-storage").factory());
         writer.scheduleWithFixedDelay(this::save, 2, 2, TimeUnit.SECONDS);
     }
 
@@ -39,7 +39,7 @@ public final class FileSocialRepository extends InMemorySocialRepository {
             if (state == null) {
                 return;
             }
-            Path temp = Files.createTempFile(file.getParent(), ".apolune-social-", ".tmp");
+            Path temp = Files.createTempFile(file.getParent(), ".moonbase-social-", ".tmp");
             try {
                 mapper.writeValue(temp.toFile(), state);
                 Files.move(temp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
@@ -48,7 +48,7 @@ public final class FileSocialRepository extends InMemorySocialRepository {
                 Files.deleteIfExists(temp);
             }
         } catch (IOException error) {
-            logger.error("Could not save Apolune social state", error);
+            logger.error("Could not save Moonbase social state", error);
         }
     }
 
@@ -59,7 +59,7 @@ public final class FileSocialRepository extends InMemorySocialRepository {
             if (writer.awaitTermination(5, TimeUnit.SECONDS)) {
                 save();
             } else {
-                logger.error("Apolune social storage did not finish before shutdown");
+                logger.error("Moonbase social storage did not finish before shutdown");
             }
         } catch (InterruptedException stopped) {
             Thread.currentThread().interrupt();

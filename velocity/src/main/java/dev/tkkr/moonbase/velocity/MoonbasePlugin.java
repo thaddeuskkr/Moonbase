@@ -1,4 +1,4 @@
-package dev.tkkr.apolune.velocity;
+package dev.tkkr.moonbase.velocity;
 
 import com.google.inject.Inject;
 import com.velocitypowered.api.event.Subscribe;
@@ -11,50 +11,50 @@ import com.velocitypowered.api.plugin.PluginContainer;
 import com.velocitypowered.api.plugin.annotation.DataDirectory;
 import com.velocitypowered.api.proxy.ProxyServer;
 import com.velocitypowered.api.scheduler.ScheduledTask;
-import dev.tkkr.apolune.link.ApoluneLog;
-import dev.tkkr.apolune.core.service.ChannelRegistry;
-import dev.tkkr.apolune.core.service.ChatRouter;
-import dev.tkkr.apolune.core.service.InMemorySocialRepository;
-import dev.tkkr.apolune.core.service.LocalMessageTransport;
-import dev.tkkr.apolune.core.service.MessageTransport;
-import dev.tkkr.apolune.core.service.SocialRepository;
-import dev.tkkr.apolune.placeholder.MiniPlaceholderResolver;
-import dev.tkkr.apolune.velocity.command.CommandRegistrar;
-import dev.tkkr.apolune.velocity.config.AppConfig;
-import dev.tkkr.apolune.velocity.config.ConfigLoader;
-import dev.tkkr.apolune.velocity.config.ConfigReloadResult;
-import dev.tkkr.apolune.velocity.delivery.VelocityDeliveryService;
-import dev.tkkr.apolune.velocity.integration.ChatWarningSuppression;
-import dev.tkkr.apolune.velocity.integration.TabVanishIntegration;
-import dev.tkkr.apolune.velocity.integration.VelocityAccessController;
-import dev.tkkr.apolune.velocity.listener.ChatListener;
-import dev.tkkr.apolune.velocity.link.ConfigAuthority;
-import dev.tkkr.apolune.velocity.link.SignedInputBridge;
-import dev.tkkr.apolune.utility.PlayerActivity;
-import dev.tkkr.apolune.utility.TeleportPreferences;
-import dev.tkkr.apolune.velocity.storage.ActivityStore;
-import dev.tkkr.apolune.velocity.storage.FileActivityStore;
-import dev.tkkr.apolune.velocity.storage.FileTeleportPreferenceStore;
-import dev.tkkr.apolune.velocity.storage.MariaDbActivityStore;
-import dev.tkkr.apolune.velocity.storage.MariaDbTeleportPreferenceStore;
-import dev.tkkr.apolune.velocity.storage.TeleportPreferenceStore;
-import dev.tkkr.apolune.velocity.link.NetworkActivity;
-import dev.tkkr.apolune.velocity.link.NetworkUtilities;
-import dev.tkkr.apolune.velocity.listener.PlayerLifecycleListener;
-import dev.tkkr.apolune.velocity.listener.VanillaCommandBypassListener;
-import dev.tkkr.apolune.velocity.service.VelocityChatService;
-import dev.tkkr.apolune.velocity.service.CoordinateService;
-import dev.tkkr.apolune.velocity.service.ExternalPlaceholderService;
-import dev.tkkr.apolune.velocity.service.ItemLinkService;
-import dev.tkkr.apolune.velocity.service.PlayerFormattingService;
-import dev.tkkr.apolune.velocity.service.ResponseService;
-import dev.tkkr.apolune.velocity.service.NetworkMessageService;
-import dev.tkkr.apolune.velocity.state.ConversationTracker;
-import dev.tkkr.apolune.velocity.state.PlayerStateService;
-import dev.tkkr.apolune.velocity.state.SocialSpyService;
-import dev.tkkr.apolune.velocity.storage.MariaDbSocialRepository;
-import dev.tkkr.apolune.velocity.storage.FileSocialRepository;
-import dev.tkkr.apolune.velocity.transport.RabbitMessageTransport;
+import dev.tkkr.moonbase.link.MoonbaseLog;
+import dev.tkkr.moonbase.core.service.ChannelRegistry;
+import dev.tkkr.moonbase.core.service.ChatRouter;
+import dev.tkkr.moonbase.core.service.InMemorySocialRepository;
+import dev.tkkr.moonbase.core.service.LocalMessageTransport;
+import dev.tkkr.moonbase.core.service.MessageTransport;
+import dev.tkkr.moonbase.core.service.SocialRepository;
+import dev.tkkr.moonbase.placeholder.MiniPlaceholderResolver;
+import dev.tkkr.moonbase.velocity.command.CommandRegistrar;
+import dev.tkkr.moonbase.velocity.config.AppConfig;
+import dev.tkkr.moonbase.velocity.config.ConfigLoader;
+import dev.tkkr.moonbase.velocity.config.ConfigReloadResult;
+import dev.tkkr.moonbase.velocity.delivery.VelocityDeliveryService;
+import dev.tkkr.moonbase.velocity.integration.ChatWarningSuppression;
+import dev.tkkr.moonbase.velocity.integration.TabVanishIntegration;
+import dev.tkkr.moonbase.velocity.integration.VelocityAccessController;
+import dev.tkkr.moonbase.velocity.listener.ChatListener;
+import dev.tkkr.moonbase.velocity.link.ConfigAuthority;
+import dev.tkkr.moonbase.velocity.link.SignedInputBridge;
+import dev.tkkr.moonbase.utility.PlayerActivity;
+import dev.tkkr.moonbase.utility.TeleportPreferences;
+import dev.tkkr.moonbase.velocity.storage.ActivityStore;
+import dev.tkkr.moonbase.velocity.storage.FileActivityStore;
+import dev.tkkr.moonbase.velocity.storage.FileTeleportPreferenceStore;
+import dev.tkkr.moonbase.velocity.storage.MariaDbActivityStore;
+import dev.tkkr.moonbase.velocity.storage.MariaDbTeleportPreferenceStore;
+import dev.tkkr.moonbase.velocity.storage.TeleportPreferenceStore;
+import dev.tkkr.moonbase.velocity.link.NetworkActivity;
+import dev.tkkr.moonbase.velocity.link.NetworkUtilities;
+import dev.tkkr.moonbase.velocity.listener.PlayerLifecycleListener;
+import dev.tkkr.moonbase.velocity.listener.VanillaCommandBypassListener;
+import dev.tkkr.moonbase.velocity.service.VelocityChatService;
+import dev.tkkr.moonbase.velocity.service.CoordinateService;
+import dev.tkkr.moonbase.velocity.service.ExternalPlaceholderService;
+import dev.tkkr.moonbase.velocity.service.ItemLinkService;
+import dev.tkkr.moonbase.velocity.service.PlayerFormattingService;
+import dev.tkkr.moonbase.velocity.service.ResponseService;
+import dev.tkkr.moonbase.velocity.service.NetworkMessageService;
+import dev.tkkr.moonbase.velocity.state.ConversationTracker;
+import dev.tkkr.moonbase.velocity.state.PlayerStateService;
+import dev.tkkr.moonbase.velocity.state.SocialSpyService;
+import dev.tkkr.moonbase.velocity.storage.MariaDbSocialRepository;
+import dev.tkkr.moonbase.velocity.storage.FileSocialRepository;
+import dev.tkkr.moonbase.velocity.transport.RabbitMessageTransport;
 import org.slf4j.Logger;
 
 import java.nio.file.Path;
@@ -68,8 +68,8 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 @Plugin(
-        id = "apolune",
-        name = "Apolune",
+        id = "moonbase",
+        name = "Moonbase",
         version = BuildInfo.VERSION,
         description = "Velocity-led, cross-server channel chat",
         authors = {"tkkr"},
@@ -81,7 +81,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
                 @Dependency(id = "tab", optional = true)
         }
 )
-public final class ApolunePlugin {
+public final class MoonbasePlugin {
     private record InfrastructureSnapshot(
             String instanceId,
             boolean backendLinkEnabled,
@@ -213,7 +213,7 @@ public final class ApolunePlugin {
     private volatile boolean ready;
 
     @Inject
-    public ApolunePlugin(
+    public MoonbasePlugin(
             ProxyServer proxy,
             Logger logger,
             @DataDirectory Path dataDirectory,
@@ -225,18 +225,18 @@ public final class ApolunePlugin {
         this.dataDirectory = dataDirectory;
         this.executor = executor;
         this.version = pluginDescription.getVersion().orElseThrow(() ->
-                new IllegalStateException("Apolune plugin metadata does not contain a version"));
+                new IllegalStateException("Moonbase plugin metadata does not contain a version"));
     }
 
     @Subscribe
     public void onInitialize(ProxyInitializeEvent event) {
         try {
             AppConfig config = new ConfigLoader().load(dataDirectory);
-            ApoluneLog linkLog = new ApoluneLog(logger::info, logger::warn);
+            MoonbaseLog linkLog = new MoonbaseLog(logger::info, logger::warn);
             if (config.backendLink.enabled) {
                 configAuthority = new ConfigAuthority(proxy, config, linkLog);
             } else {
-                logger.info("Apolune backend link is disabled. Backends run standalone, and network utilities "
+                logger.info("Moonbase backend link is disabled. Backends run standalone, and network utilities "
                         + "(/tpa, /vanish, /back across servers) are unavailable. Enable backend-link in config.yml to link them.");
             }
             channels = new ChannelRegistry(config.channelDefinitions());
@@ -302,7 +302,7 @@ public final class ApolunePlugin {
                     try {
                         unregisterTab = TabVanishIntegration.register(proxy, networkUtilities);
                     } catch (LinkageError | RuntimeException unavailable) {
-                        logger.warn("Apolune could not register TAB vanish detection", unavailable);
+                        logger.warn("Moonbase could not register TAB vanish detection", unavailable);
                     }
                 }
             }
@@ -323,21 +323,21 @@ public final class ApolunePlugin {
                     unregisterChatWarningSuppression = ChatWarningSuppression.register(
                             () -> suppressUnsecuredChatWarning);
                 } catch (LinkageError | RuntimeException unavailable) {
-                    logger.warn("Apolune could not register its PacketEvents chat warning listener", unavailable);
+                    logger.warn("Moonbase could not register its PacketEvents chat warning listener", unavailable);
                 }
             }
             configureChatWarningSuppression(config.chat.suppressUnsecuredChatWarning);
             infrastructure = InfrastructureSnapshot.from(config);
             ready = true;
-            logger.info("Apolune {} started with {} channels, {} storage, and {} transport",
+            logger.info("Moonbase {} started with {} channels, {} storage, and {} transport",
                     version, channels.all().size(), repository.getClass().getSimpleName(),
                     transport.getClass().getSimpleName());
-            logger.info("Apolune utilities are {}; optional integrations: TAB {}, MiniPlaceholders {}, PacketEvents {}",
+            logger.info("Moonbase utilities are {}; optional integrations: TAB {}, MiniPlaceholders {}, PacketEvents {}",
                     config.utilities.enabled ? "enabled" : "disabled (utilities.enabled in config.yml)",
                     present("tab"), present("miniplaceholders"), present("packetevents"));
         } catch (Exception error) {
             cleanupRuntime();
-            logger.error("Apolune could not start. Any partially initialized runtime was rolled back.", error);
+            logger.error("Moonbase could not start. Any partially initialized runtime was rolled back.", error);
         }
     }
 
@@ -364,7 +364,7 @@ public final class ApolunePlugin {
             try {
                 return new MiniPlaceholderResolver(plugin.getClass().getClassLoader());
             } catch (ReflectiveOperationException | LinkageError unavailable) {
-                logger.warn("Apolune could not load the MiniPlaceholders API", unavailable);
+                logger.warn("Moonbase could not load the MiniPlaceholders API", unavailable);
             }
         }
         return null;
@@ -373,11 +373,11 @@ public final class ApolunePlugin {
     private CompletionStage<ConfigReloadResult> reloadConfig() {
         if (!ready) {
             return CompletableFuture.failedFuture(
-                    new IllegalStateException("Apolune is not ready"));
+                    new IllegalStateException("Moonbase is not ready"));
         }
         if (!reloading.compareAndSet(false, true)) {
             return CompletableFuture.failedFuture(
-                    new IllegalStateException("A Apolune config reload is already running"));
+                    new IllegalStateException("A Moonbase config reload is already running"));
         }
         try {
             AppConfig config = new ConfigLoader().load(dataDirectory);
@@ -417,9 +417,9 @@ public final class ApolunePlugin {
             ConfigReloadResult result = new ConfigReloadResult(restartRequired);
             return repairs.handle((ignored, repairError) -> {
                 if (repairError != null) {
-                    logger.error("Apolune reloaded, but some active channels could not be repaired", repairError);
+                    logger.error("Moonbase reloaded, but some active channels could not be repaired", repairError);
                 }
-                logger.info("Apolune config reloaded with {} channels{}",
+                logger.info("Moonbase config reloaded with {} channels{}",
                         replacementChannels.all().size(),
                         restartRequired.isEmpty()
                                 ? ""
@@ -428,7 +428,7 @@ public final class ApolunePlugin {
             }).whenComplete((ignored, error) -> reloading.set(false));
         } catch (Exception error) {
             reloading.set(false);
-            logger.error("Apolune config reload failed; the previous config remains active", error);
+            logger.error("Moonbase config reload failed; the previous config remains active", error);
             return CompletableFuture.failedFuture(error);
         }
     }
@@ -516,7 +516,7 @@ public final class ApolunePlugin {
             try {
                 proxy.getEventManager().unregisterListener(this, listener);
             } catch (RuntimeException error) {
-                logger.warn("Could not unregister a Apolune runtime listener", error);
+                logger.warn("Could not unregister a Moonbase runtime listener", error);
             }
         }
         registeredRuntimeListeners.clear();
@@ -524,7 +524,7 @@ public final class ApolunePlugin {
             try {
                 commandRegistrar.unregister();
             } catch (RuntimeException error) {
-                logger.warn("Could not unregister Apolune commands", error);
+                logger.warn("Could not unregister Moonbase commands", error);
             }
             commandRegistrar = null;
         }
@@ -532,7 +532,7 @@ public final class ApolunePlugin {
             try {
                 transport.close();
             } catch (RuntimeException error) {
-                logger.warn("Could not close the Apolune transport", error);
+                logger.warn("Could not close the Moonbase transport", error);
             }
             transport = null;
         }
@@ -540,7 +540,7 @@ public final class ApolunePlugin {
             try {
                 itemLinks.close();
             } catch (RuntimeException error) {
-                logger.warn("Could not close the Apolune item-link bridge", error);
+                logger.warn("Could not close the Moonbase item-link bridge", error);
             }
             itemLinks = null;
         }
@@ -548,7 +548,7 @@ public final class ApolunePlugin {
             try {
                 coordinates.close();
             } catch (RuntimeException error) {
-                logger.warn("Could not close the Apolune coordinate bridge", error);
+                logger.warn("Could not close the Moonbase coordinate bridge", error);
             }
             coordinates = null;
         }
@@ -560,7 +560,7 @@ public final class ApolunePlugin {
             try {
                 repository.close();
             } catch (RuntimeException error) {
-                logger.warn("Could not close Apolune storage", error);
+                logger.warn("Could not close Moonbase storage", error);
             }
             repository = null;
         }

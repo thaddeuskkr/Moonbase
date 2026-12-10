@@ -1,9 +1,9 @@
-package dev.tkkr.apolune.velocity.command;
+package dev.tkkr.moonbase.velocity.command;
 
 import com.velocitypowered.api.command.SimpleCommand;
-import dev.tkkr.apolune.velocity.config.ConfigReloadResult;
-import dev.tkkr.apolune.velocity.config.ResponseKey;
-import dev.tkkr.apolune.velocity.service.ResponseService;
+import dev.tkkr.moonbase.velocity.config.ConfigReloadResult;
+import dev.tkkr.moonbase.velocity.config.ResponseKey;
+import dev.tkkr.moonbase.velocity.service.ResponseService;
 
 import java.util.concurrent.CompletionStage;
 import java.util.function.Supplier;

@@ -1,4 +1,4 @@
-package dev.tkkr.apolune.velocity.delivery;
+package dev.tkkr.moonbase.velocity.delivery;
 
 import com.velocitypowered.api.network.ProtocolState;
 import com.velocitypowered.api.proxy.Player;

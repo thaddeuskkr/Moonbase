@@ -1,12 +1,12 @@
-package dev.tkkr.apolune.velocity.command;
+package dev.tkkr.moonbase.velocity.command;
 
 import com.velocitypowered.api.command.SimpleCommand;
-import dev.tkkr.apolune.velocity.config.AppConfig;
-import dev.tkkr.apolune.velocity.config.ResponseKey;
-import dev.tkkr.apolune.velocity.service.CoordinateService;
-import dev.tkkr.apolune.velocity.service.ItemLinkService;
-import dev.tkkr.apolune.velocity.service.NetworkMessageService;
-import dev.tkkr.apolune.velocity.service.ResponseService;
+import dev.tkkr.moonbase.velocity.config.AppConfig;
+import dev.tkkr.moonbase.velocity.config.ResponseKey;
+import dev.tkkr.moonbase.velocity.service.CoordinateService;
+import dev.tkkr.moonbase.velocity.service.ItemLinkService;
+import dev.tkkr.moonbase.velocity.service.NetworkMessageService;
+import dev.tkkr.moonbase.velocity.service.ResponseService;
 
 import java.util.concurrent.CompletionException;
 

@@ -1,4 +1,4 @@
-package dev.tkkr.apolune.paper;
+package dev.tkkr.moonbase.paper;
 
 import org.junit.jupiter.api.Test;
 
@@ -7,9 +7,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class VanillaNameTest {
     @Test
-    void recognisesTheApoluneNamespaceInParseInput() {
-        assertTrue(PaperUtilities.namespaced("apolune:gamemode creative"));
-        assertTrue(PaperUtilities.namespaced("/APOLUNE:gamemode"));
+    void recognisesTheMoonbaseNamespaceInParseInput() {
+        assertTrue(PaperUtilities.namespaced("moonbase:gamemode creative"));
+        assertTrue(PaperUtilities.namespaced("/MOONBASE:gamemode"));
         assertFalse(PaperUtilities.namespaced("gamemode creative"));
         assertFalse(PaperUtilities.namespaced("minecraft:gamemode creative"));
     }

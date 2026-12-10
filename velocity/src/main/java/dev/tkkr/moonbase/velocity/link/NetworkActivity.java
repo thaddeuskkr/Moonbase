@@ -1,4 +1,4 @@
-package dev.tkkr.apolune.velocity.link;
+package dev.tkkr.moonbase.velocity.link;
 
 import com.velocitypowered.api.command.SimpleCommand;
 import com.velocitypowered.api.event.Subscribe;
@@ -8,13 +8,13 @@ import com.velocitypowered.api.event.player.ServerPostConnectEvent;
 import com.velocitypowered.api.proxy.Player;
 import com.velocitypowered.api.proxy.ProxyServer;
 import com.velocitypowered.api.scheduler.ScheduledTask;
-import dev.tkkr.apolune.utility.ActivityCommands;
-import dev.tkkr.apolune.utility.UtilityDefaults;
-import dev.tkkr.apolune.velocity.config.AppConfig;
-import dev.tkkr.apolune.utility.UtilityCommands;
-import dev.tkkr.apolune.velocity.integration.VelocityAccessController;
-import dev.tkkr.apolune.velocity.service.ResponseService;
-import dev.tkkr.apolune.velocity.storage.ActivityStore;
+import dev.tkkr.moonbase.utility.ActivityCommands;
+import dev.tkkr.moonbase.utility.UtilityDefaults;
+import dev.tkkr.moonbase.velocity.config.AppConfig;
+import dev.tkkr.moonbase.utility.UtilityCommands;
+import dev.tkkr.moonbase.velocity.integration.VelocityAccessController;
+import dev.tkkr.moonbase.velocity.service.ResponseService;
+import dev.tkkr.moonbase.velocity.storage.ActivityStore;
 import net.kyori.adventure.text.minimessage.tag.resolver.TagResolver;
 import org.slf4j.Logger;
 
@@ -48,7 +48,7 @@ public final class NetworkActivity implements AutoCloseable {
         this.logger = logger;
         this.enabled = enabled;
         for (String command : COMMANDS) {
-            proxy.getCommandManager().register(proxy.getCommandManager().metaBuilder(command).aliases("apolune:" + command).plugin(plugin).build(),
+            proxy.getCommandManager().register(proxy.getCommandManager().metaBuilder(command).aliases("moonbase:" + command).plugin(plugin).build(),
                     new SimpleCommand() {
                         @Override
                         public void execute(Invocation invocation) {
@@ -72,16 +72,17 @@ public final class NetworkActivity implements AutoCloseable {
     }
 
     /**
-     * Reports whether Apolune runs {@code command} for {@code player}. The {@code apolune:} name always belongs to
-     * Apolune; a bare vanilla name, such as {@code list}, belongs to it only on servers that override that command.
+     * Reports whether Moonbase runs {@code command} for {@code player}. The {@code moonbase:} name always belongs to
+     * Moonbase; a bare vanilla name, such as {@code list}, belongs to it only on servers that override that command.
      */
     private boolean permitted(Player player, String command, boolean namespaced) {
-        String permission = "apolune.command." + UtilityCommands.canonical(command);
-        return enabled && (namespaced || NetworkUtilities.overridden(utilities, player, command))
+        String permission = "moonbase.command." + UtilityCommands.canonical(command);
+        return enabled && !utilities.settings().disabled(command)
+                && (namespaced || NetworkUtilities.overridden(utilities, player, command))
                 && access.hasPermission(player, permission, UtilityDefaults.isPublic(permission));
     }
 
-    /** Hands {@code /list} to the player's server when Apolune does not run it there. */
+    /** Hands {@code /list} to the player's server when Moonbase does not run it there. */
     @Subscribe
     public void vanillaFallback(CommandExecuteEvent event) {
         if (!event.getResult().isAllowed() || !(event.getCommandSource() instanceof Player player)) {
@@ -137,8 +138,8 @@ public final class NetworkActivity implements AutoCloseable {
             (args.length == 0 ? activity.find(player.getUniqueId()) : activity.find(args[0]))
                     .whenComplete((lookup, failure) -> {
                         if (failure != null) {
-                            logger.warn("Could not read Apolune player activity", failure);
-                            messages.send("storage-read-error", "<red>Apolune could not read that information. Please try "
+                            logger.warn("Could not read Moonbase player activity", failure);
+                            messages.send("storage-read-error", "<red>Moonbase could not read that information. Please try "
                                     + "again or contact an administrator.</red>", Map.of());
                             return;
                         }
@@ -146,8 +147,8 @@ public final class NetworkActivity implements AutoCloseable {
                                 args, id -> proxy.getPlayer(id).map(target -> canSee.test(player, target))
                                         // Connected to another proxy, which reports whether the player is vanished.
                                         .orElseGet(() -> !lookup.hidden()
-                                                || access.hasPermission(player, "apolune.vanish.see")),
-                                access.hasPermission(player, "apolune.command.playtime.others"), messages);
+                                                || access.hasPermission(player, "moonbase.vanish.see")),
+                                access.hasPermission(player, "moonbase.command.playtime.others"), messages);
                     });
         }
     }
@@ -156,7 +157,7 @@ public final class NetworkActivity implements AutoCloseable {
         try {
             activity.checkpoint();
         } catch (Exception failure) {
-            logger.warn("Could not checkpoint Apolune player activity", failure);
+            logger.warn("Could not checkpoint Moonbase player activity", failure);
         }
     }
 
@@ -165,12 +166,12 @@ public final class NetworkActivity implements AutoCloseable {
         checkpoint.cancel();
         COMMANDS.forEach(name -> {
             proxy.getCommandManager().unregister(name);
-            proxy.getCommandManager().unregister("apolune:" + name);
+            proxy.getCommandManager().unregister("moonbase:" + name);
         });
         try {
             activity.close();
         } catch (Exception failure) {
-            logger.warn("Could not save Apolune player activity", failure);
+            logger.warn("Could not save Moonbase player activity", failure);
         }
     }
 }

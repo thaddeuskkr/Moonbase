@@ -1,4 +1,4 @@
-package dev.tkkr.apolune.utility;
+package dev.tkkr.moonbase.utility;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -48,7 +48,7 @@ public final class TeleportPreferences {
             }
             players = Map.copyOf(loaded);
         } catch (IllegalArgumentException malformed) {
-            throw new IOException("Unable to read Apolune teleport preferences at " + path, malformed);
+            throw new IOException("Unable to read Moonbase teleport preferences at " + path, malformed);
         }
     }
 
@@ -86,7 +86,7 @@ public final class TeleportPreferences {
         Path temporary = Files.createTempFile(directory, ".teleport-preferences-", ".tmp");
         try {
             try (var writer = Files.newBufferedWriter(temporary)) {
-                data.store(writer, "Apolune teleport preferences");
+                data.store(writer, "Moonbase teleport preferences");
             }
             Files.move(temporary, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
             players = Map.copyOf(updated);

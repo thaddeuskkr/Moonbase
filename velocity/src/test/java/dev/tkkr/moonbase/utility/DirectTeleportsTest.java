@@ -1,4 +1,4 @@
-package dev.tkkr.apolune.utility;
+package dev.tkkr.moonbase.utility;
 
 import org.junit.jupiter.api.Test;
 

@@ -1,4 +1,4 @@
-package dev.tkkr.apolune.fabric.test;
+package dev.tkkr.moonbase.fabric.test;
 
 public final class ChatCoordination {
     public static int consumed;

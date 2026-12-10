@@ -1,7 +1,7 @@
-package dev.tkkr.apolune.velocity.integration;
+package dev.tkkr.moonbase.velocity.integration;
 
 import com.velocitypowered.api.proxy.ProxyServer;
-import dev.tkkr.apolune.velocity.link.NetworkUtilities;
+import dev.tkkr.moonbase.velocity.link.NetworkUtilities;
 import me.neznamy.tab.api.TabPlayer;
 import me.neznamy.tab.api.integration.VanishIntegration;
 
@@ -10,7 +10,7 @@ public final class TabVanishIntegration extends VanishIntegration {
     private final NetworkUtilities utilities;
 
     private TabVanishIntegration(ProxyServer proxy, NetworkUtilities utilities) {
-        super("Apolune");
+        super("Moonbase");
         this.proxy = proxy;
         this.utilities = utilities;
     }
@@ -32,7 +32,7 @@ public final class TabVanishIntegration extends VanishIntegration {
             return true;
         }
         return proxy.getPlayer(viewer.getUniqueId())
-                .map(player -> player.hasPermission("tab.seevanished") || player.hasPermission("apolune.vanish.see"))
+                .map(player -> player.hasPermission("tab.seevanished") || player.hasPermission("moonbase.vanish.see"))
                 .orElse(false);
     }
 }

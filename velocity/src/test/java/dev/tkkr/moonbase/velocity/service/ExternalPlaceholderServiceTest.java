@@ -1,17 +1,17 @@
-package dev.tkkr.apolune.velocity.service;
+package dev.tkkr.moonbase.velocity.service;
 
 import com.velocitypowered.api.event.connection.PluginMessageEvent;
 import com.velocitypowered.api.permission.Tristate;
 import com.velocitypowered.api.proxy.Player;
 import com.velocitypowered.api.proxy.ServerConnection;
 import com.velocitypowered.api.proxy.server.ServerInfo;
-import dev.tkkr.apolune.core.model.ApprovedMessage;
-import dev.tkkr.apolune.core.model.ChannelScope;
-import dev.tkkr.apolune.core.model.ResolvedPlaceholder;
-import dev.tkkr.apolune.core.model.RouteKind;
-import dev.tkkr.apolune.placeholder.PlaceholderProtocol;
-import dev.tkkr.apolune.placeholder.PlaceholderToken;
-import dev.tkkr.apolune.velocity.config.AppConfig;
+import dev.tkkr.moonbase.core.model.ApprovedMessage;
+import dev.tkkr.moonbase.core.model.ChannelScope;
+import dev.tkkr.moonbase.core.model.ResolvedPlaceholder;
+import dev.tkkr.moonbase.core.model.RouteKind;
+import dev.tkkr.moonbase.placeholder.PlaceholderProtocol;
+import dev.tkkr.moonbase.placeholder.PlaceholderToken;
+import dev.tkkr.moonbase.velocity.config.AppConfig;
 import org.junit.jupiter.api.Test;
 
 import java.lang.reflect.InvocationHandler;
@@ -38,8 +38,8 @@ class ExternalPlaceholderServiceTest {
     void wildcardAndPerPlaceholderPermissionsHonorMoreSpecificDenials() {
         Map<PlaceholderToken, Boolean> tokens = new LinkedHashMap<>();
         var permissions = Map.of(
-                "apolune.placeholder.*", Tristate.TRUE,
-                "apolune.placeholder.papi.server_secret", Tristate.FALSE);
+                "moonbase.placeholder.*", Tristate.TRUE,
+                "moonbase.placeholder.papi.server_secret", Tristate.FALSE);
         Player player = player(null, permissions);
         ExternalPlaceholderService.collectTemplate("<dark_gray>%server_secret%</dark_gray>", tokens);
         ExternalPlaceholderService.collectPlayerInput(player,
@@ -50,13 +50,13 @@ class ExternalPlaceholderServiceTest {
                 .collect(Collectors.toMap(entry -> entry.getKey().text(), Map.Entry::getValue)));
 
         tokens.clear();
-        var granular = player(null, Map.of("apolune.placeholder.fabric.player.displayname", Tristate.TRUE));
+        var granular = player(null, Map.of("moonbase.placeholder.fabric.player.displayname", Tristate.TRUE));
         ExternalPlaceholderService.collectPlayerInput(granular,
                 "%player:displayname% %player:world% %player_name%", tokens);
         assertEquals(Set.of(PlaceholderToken.parse("%player:displayname%")), tokens.keySet());
 
         tokens.clear();
-        var provider = player(null, Map.of("apolune.placeholder.mini.*", Tristate.TRUE));
+        var provider = player(null, Map.of("moonbase.placeholder.mini.*", Tristate.TRUE));
         ExternalPlaceholderService.collectPlayerInput(provider, "<example_name> %player_name%", tokens);
         assertEquals(Set.of(PlaceholderToken.parse("<example_name>")), tokens.keySet());
     }
@@ -66,7 +66,7 @@ class ExternalPlaceholderServiceTest {
         AtomicReference<byte[]> packet = new AtomicReference<>();
         ServerConnection origin = backend("origin", packet);
         ServerConnection replacement = backend("origin", new AtomicReference<>());
-        Player sender = player(origin, Map.of("apolune.placeholder.papi.player_name", Tristate.TRUE));
+        Player sender = player(origin, Map.of("moonbase.placeholder.papi.player_name", Tristate.TRUE));
         ApprovedMessage message = message("%player_name% %player_world%");
         try (var service = new ExternalPlaceholderService(new AppConfig.ExternalPlaceholders(),
                 ignored -> List.of("%server_name% <message>"), null, Runnable::run)) {

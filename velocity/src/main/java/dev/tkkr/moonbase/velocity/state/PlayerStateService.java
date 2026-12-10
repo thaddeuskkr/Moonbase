@@ -1,14 +1,14 @@
-package dev.tkkr.apolune.velocity.state;
+package dev.tkkr.moonbase.velocity.state;
 
-import dev.tkkr.apolune.core.model.Group;
-import dev.tkkr.apolune.core.model.GroupMembership;
-import dev.tkkr.apolune.core.model.GroupRole;
-import dev.tkkr.apolune.core.model.PlayerSettings;
-import dev.tkkr.apolune.core.model.PlayerSocialState;
-import dev.tkkr.apolune.core.service.ChatStateProvider;
-import dev.tkkr.apolune.core.service.ChannelRegistry;
-import dev.tkkr.apolune.core.service.GroupChannels;
-import dev.tkkr.apolune.core.service.SocialRepository;
+import dev.tkkr.moonbase.core.model.Group;
+import dev.tkkr.moonbase.core.model.GroupMembership;
+import dev.tkkr.moonbase.core.model.GroupRole;
+import dev.tkkr.moonbase.core.model.PlayerSettings;
+import dev.tkkr.moonbase.core.model.PlayerSocialState;
+import dev.tkkr.moonbase.core.service.ChatStateProvider;
+import dev.tkkr.moonbase.core.service.ChannelRegistry;
+import dev.tkkr.moonbase.core.service.GroupChannels;
+import dev.tkkr.moonbase.core.service.SocialRepository;
 
 import java.util.Map;
 import java.util.Optional;

@@ -1,4 +1,4 @@
-package dev.tkkr.apolune.core.model;
+package dev.tkkr.moonbase.core.model;
 
 import java.util.Objects;
 import java.util.UUID;

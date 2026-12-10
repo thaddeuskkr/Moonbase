@@ -1,6 +1,6 @@
-package dev.tkkr.apolune.utility;
+package dev.tkkr.moonbase.utility;
 
-import dev.tkkr.apolune.utility.UtilityCommands.Position;
+import dev.tkkr.moonbase.utility.UtilityCommands.Position;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -77,7 +77,7 @@ public final class UtilityLocations {
         Path temp = Files.createTempFile(file.getParent(), ".locations-", ".tmp");
         try {
             try (var output = Files.newBufferedWriter(temp)) {
-                data.store(output, "Apolune runtime data");
+                data.store(output, "Moonbase runtime data");
             }
             Files.move(temp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
             positions = Map.copyOf(replacement);

@@ -1,4 +1,4 @@
-package dev.tkkr.apolune.velocity.service;
+package dev.tkkr.moonbase.velocity.service;
 
 import com.velocitypowered.api.event.Subscribe;
 import com.velocitypowered.api.event.connection.PluginMessageEvent;
@@ -6,9 +6,9 @@ import com.velocitypowered.api.proxy.Player;
 import com.velocitypowered.api.proxy.ProxyServer;
 import com.velocitypowered.api.proxy.ServerConnection;
 import com.velocitypowered.api.proxy.messages.MinecraftChannelIdentifier;
-import dev.tkkr.apolune.core.model.ApprovedMessage;
-import dev.tkkr.apolune.core.model.ItemLink;
-import dev.tkkr.apolune.velocity.config.AppConfig;
+import dev.tkkr.moonbase.core.model.ApprovedMessage;
+import dev.tkkr.moonbase.core.model.ItemLink;
+import dev.tkkr.moonbase.velocity.config.AppConfig;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -25,7 +25,7 @@ import java.util.concurrent.TimeUnit;
 
 public final class ItemLinkService implements AutoCloseable {
     public static final MinecraftChannelIdentifier CHANNEL =
-            MinecraftChannelIdentifier.create("apolune", "item");
+            MinecraftChannelIdentifier.create("moonbase", "item");
     private static final int PROTOCOL_VERSION = 1;
     private static final int REQUEST = 0;
     private static final int RESPONSE = 1;
@@ -60,7 +60,7 @@ public final class ItemLinkService implements AutoCloseable {
         if (!backend.sendPluginMessage(CHANNEL, request(requestId))) {
             pending.remove(requestId);
             return CompletableFuture.failedFuture(
-                    new ItemLinkException("This backend does not have the Apolune item-link bridge."));
+                    new ItemLinkException("This backend does not have the Moonbase item-link bridge."));
         }
 
         CompletableFuture.delayedExecutor(config.responseTimeoutMillis, TimeUnit.MILLISECONDS)
@@ -112,7 +112,7 @@ public final class ItemLinkService implements AutoCloseable {
     public void close() {
         proxy.getChannelRegistrar().unregister(CHANNEL);
         pending.values().forEach(request -> request.response.completeExceptionally(
-                new ItemLinkException("Apolune is shutting down.")));
+                new ItemLinkException("Moonbase is shutting down.")));
         pending.clear();
     }
 

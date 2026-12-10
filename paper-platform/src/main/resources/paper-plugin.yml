@@ -1,7 +1,7 @@
-name: Apolune
+name: Moonbase
 version: '${version}'
-main: dev.tkkr.apolune.paper.ApolunePaperPlugin
-description: Paper backend bridge for Apolune
+main: dev.tkkr.moonbase.paper.MoonbasePaperPlugin
+description: Paper backend bridge for Moonbase
 api-version: '${apiVersion}'
 authors: [tkkr]
 dependencies:

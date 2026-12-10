@@ -12,15 +12,15 @@ me:
 
 root:
   unknown: '<red>Invalid command.</red>'
-  no-available: '<red>You do not have permission to use any Apolune commands.</red>'
-  available: '<gray>Apolune commands: <white><commands></white></gray>'
-  status: '<gray>Running <color:#cba6f7>Apolune v<version></color> by thaddeuskkr</gray>'
-  status-help: '<gray>Use <green>/apolune help</green> to view available commands.</gray>'
-  help-heading: '<gray>Available Apolune commands:</gray>'
+  no-available: '<red>You do not have permission to use any Moonbase commands.</red>'
+  available: '<gray>Moonbase commands: <white><commands></white></gray>'
+  status: '<gray>Running <color:#cba6f7>Moonbase v<version></color> by thaddeuskkr</gray>'
+  status-help: '<gray>Use <green>/moonbase help</green> to view available commands.</gray>'
+  help-heading: '<gray>Available Moonbase commands:</gray>'
   help-entry: '<green><usage></green>'
-  help-usage: '<red>Usage: /apolune help [command]</red>'
+  help-usage: '<red>Usage: /moonbase help [command]</red>'
   help-unknown: '<red>Unknown command, or you do not have permission to use it.</red>'
-  help-detail-heading: '<color:#cba6f7><bold>/apolune <command></bold></color>'
+  help-detail-heading: '<color:#cba6f7><bold>/moonbase <command></bold></color>'
   help-detail-description: '<gray><description></gray>'
   help-detail-usage: '<gray>Usage: <green><usage></green></gray>'
   help-detail-aliases: '<gray>Standalone commands: <white><aliases></white></gray>'
@@ -142,9 +142,9 @@ social-spy:
   disabled: '<green>Social spy is now off.</green>'
 
 reload:
-  usage: '<red>Usage: /apolune reload</red>'
-  failed: '<red>Apolune config reload failed. Check the proxy console.</red>'
-  success: '<green>Apolune configuration reloaded. Linked backends will fetch the new settings automatically.</green>'
+  usage: '<red>Usage: /moonbase reload</red>'
+  failed: '<red>Moonbase config reload failed. Check the proxy console.</red>'
+  success: '<green>Moonbase configuration reloaded. Linked backends will fetch the new settings automatically.</green>'
   restart-required: '<yellow>Restart Velocity to apply changes to: <sections>.</yellow>'
 
 denial:
@@ -173,7 +173,7 @@ feedback:
 
 # Utility feedback is also distributed to linked backends. Standalone servers use the same keys as
 # message.<key> in config.properties. Teleport arrival messages also accept <coords> and <world>.
-# Wording for commands shared with EssentialsX is adapted from EssentialsX's messages.properties
+# Some default wording is adapted from EssentialsX's messages.properties
 # (https://github.com/EssentialsX/Essentials, GPL-3.0).
 backend:
   # Standalone chat
@@ -190,8 +190,8 @@ backend:
   standalone-group-spy: '<gray>[Spy] [<channel>] <sender> »</gray> <message>'
   standalone-help: '<gray>Available commands: <commands></gray>'
   standalone-invite: '<yellow><sender> invited you to <group>. Use /group accept <group>.</yellow>'
-  standalone-reload: '<green>Apolune configuration reloaded.</green>'
-  standalone-reload-failed: '<red>Apolune could not reload config.properties. Check the server console for details.</red>'
+  standalone-reload: '<green>Moonbase configuration reloaded.</green>'
+  standalone-reload-failed: '<red>Moonbase could not reload config.properties. Check the server console for details.</red>'
   standalone-usage: '<gray>Usage: <command></gray>'
   dmtoggle-enabled: '<green>Direct messages are now enabled. Other players can message you.</green>'
   dmtoggle-disabled: '<yellow>Direct messages are now disabled. Use /dmtoggle to turn them back on.</yellow>'
@@ -201,13 +201,19 @@ backend:
   socialspy-disabled: '<yellow>Social spy is now off.</yellow>'
 
   # General
-  disabled: '<red>Apolune utilities are currently unavailable on this server.</red>'
+  disabled: '<red>Moonbase utilities are currently unavailable on this server.</red>'
   no-permission: '<red>You do not have permission to do that.</red>'
+  command-disabled: '<red>That command is disabled on this server.</red>'
   target-unavailable: '<red>That player is not online or cannot be targeted.</red>'
-  storage-error: '<red>Apolune could not save that change. Please try again or contact an administrator.</red>'
-  storage-read-error: '<red>Apolune could not read that information. Please try again or contact an administrator.</red>'
+  storage-error: '<red>Moonbase could not save that change. Please try again or contact an administrator.</red>'
+  storage-read-error: '<red>Moonbase could not read that information. Please try again or contact an administrator.</red>'
   toggle-usage: '<red>Add on or off, or leave it out to toggle the current setting.</red>'
   teleport-failed: '<red>Unable to teleport to that destination.</red>'
+  # Teleport warmup and cooldown from utilities.teleport in config.yml. -still is used with cancel-on-move.
+  teleport-warmup: '<gray>Teleporting in <seconds> second(s).</gray>'
+  teleport-warmup-still: '<gray>Teleporting in <seconds> second(s). Don''t move.</gray>'
+  teleport-warmup-cancelled: '<red>Teleport cancelled because you moved.</red>'
+  teleport-cooldown: '<red>You must wait <seconds> more second(s) before teleporting again.</red>'
 
   # Activity
   activity-unknown: '<red>No activity has been recorded for that player yet.</red>'
@@ -298,6 +304,8 @@ backend:
   home-invalid-name: '<red>Invalid home name! Use 1–32 letters, numbers, underscores, or hyphens.</red>'
   home-renamed: '<green>Home <home> has been renamed to <name>.</green>'
   home-rename-failed: '<red>Home <home> does not exist, or you already have a home named <name>.</red>'
+  home-limit: '<red>You can only set <limit> home(s). Remove one with /delhome or replace an existing one.</red>'
+  home-none: '<red>You have not set a home. Use /sethome to set one.</red>'
   renamehome-usage: '<red>Usage: /renamehome [old name] [new name]</red>'
   warp-list: '<gray>Warps: <destinations></gray>'
   warp-set: '<green>Warp <warp> set at <coords> in <world>.</green>'
@@ -307,9 +315,9 @@ backend:
   warp-invalid-name: '<red>Invalid warp name! Use 1–32 letters, numbers, underscores, or hyphens.</red>'
   warp-info: '<gray>Information for warp <warp>: <x>, <y>, <z> in <world>, yaw <yaw>, pitch <pitch>.</gray>'
 
-  # Player state. These commands accept a target after their own arguments, EssentialsX style: a name or
+  # Player state. These commands accept a target after their own arguments: a name or
   # unique name prefix, @s or @p for yourself, or * for everyone online. Targeting someone else needs
-  # apolune.command.<command>.others, and * also needs apolune.command.<command>.all.
+  # moonbase.command.<command>.others, and * also needs moonbase.command.<command>.all.
   fly-enabled: '<green>Set fly mode enabled for <player>.</green>'
   fly-disabled: '<yellow>Set fly mode disabled for <player>.</yellow>'
   fly-failed: '<red>Flight could not be toggled for <player>.</red>'
@@ -322,6 +330,7 @@ backend:
   flyspeed-failed: '<red>Flying speed could not be changed for <player>.</red>'
   speed-usage: '<red>Usage: /speed [walk|fly] [0–10] [player]</red>'
   flight-speed-usage: '<red>Usage: /flyspeed <0–10> [player]</red>'
+  speed-limit: '<red>That speed is too high. The highest allowed is <max>.</red>'
   heal-complete: '<green>You have been healed.</green>'
   heal-other: '<green>Healed <player>.</green>'
   heal-failed: '<red><player> could not be healed.</red>'
@@ -352,6 +361,8 @@ backend:
   give-received: '<green><sender> gave you <amount> × <item>.</green>'
   give-failed: '<red>That item does not exist or is disabled, or the amount is not between 1 and 2304.</red>'
   give-usage: '<red>Usage: /give [player|*] [item] [amount]</red>'
+  item-limit: '<red>You can only spawn up to <max> items at once.</red>'
+  item-blacklisted: '<red><item> cannot be spawned on this server.</red>'
   item-id: '<gray>Item ID: <item></gray>'
   item-unknown: '<red>That item does not exist. Check the item ID and try again.</red>'
   more-complete: '<green>Filled your stack of <item> to its maximum size.</green>'
@@ -360,6 +371,7 @@ backend:
   hat-failed: '<red>You must have something to wear in your hand.</red>'
   repair-complete: '<green>You have successfully repaired your: <item>.</green>'
   repair-failed: '<red>This item cannot be repaired, or it does not need repairing.</red>'
+  repair-enchanted: '<red>Enchanted items cannot be repaired on this server.</red>'
   itemname-complete: '<green>You have renamed your held item from "<old>" to "<new>".</green>'
   itemname-cleared: '<green>You have cleared this item''s name (was "<old>").</green>'
   itemname-failed: '<red>You need to hold an item to rename it.</red>'

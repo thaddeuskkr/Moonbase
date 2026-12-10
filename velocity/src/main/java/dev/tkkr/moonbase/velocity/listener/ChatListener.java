@@ -1,15 +1,15 @@
-package dev.tkkr.apolune.velocity.listener;
+package dev.tkkr.moonbase.velocity.listener;
 
 import com.velocitypowered.api.event.EventTask;
 import com.velocitypowered.api.event.Subscribe;
 import com.velocitypowered.api.event.player.PlayerChatEvent;
 import com.velocitypowered.api.proxy.Player;
-import dev.tkkr.apolune.core.model.RouteDecision;
-import dev.tkkr.apolune.core.service.GroupChannels;
-import dev.tkkr.apolune.velocity.service.VelocityChatService;
-import dev.tkkr.apolune.velocity.service.ResponseService;
-import dev.tkkr.apolune.velocity.config.ResponseKey;
-import dev.tkkr.apolune.velocity.state.PlayerStateService;
+import dev.tkkr.moonbase.core.model.RouteDecision;
+import dev.tkkr.moonbase.core.service.GroupChannels;
+import dev.tkkr.moonbase.velocity.service.VelocityChatService;
+import dev.tkkr.moonbase.velocity.service.ResponseService;
+import dev.tkkr.moonbase.velocity.config.ResponseKey;
+import dev.tkkr.moonbase.velocity.state.PlayerStateService;
 
 import java.util.concurrent.CompletableFuture;
 

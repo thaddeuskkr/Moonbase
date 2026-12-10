@@ -1,4 +1,4 @@
-package dev.tkkr.apolune.link;
+package dev.tkkr.moonbase.link;
 
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.Test;
@@ -11,13 +11,14 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class BackendLinkTest {
     @Test
     void retriesAnUpdateAfterTheFirstResponseBodyStalls() throws Exception {
         String secret = "local-config-test-secret-at-least-32-bytes";
-        var configured = new BackendSettings("[network]", true, 30, Map.of("hello", "Welcome"));
+        var configured = new BackendSettings("[network]", true, Map.of("hello", "Welcome"));
         byte[] payload = configured.encode();
         var attempts = new AtomicInteger();
         var releaseStalledBody = new CountDownLatch(1);
@@ -47,10 +48,10 @@ class BackendLinkTest {
         server.start();
 
         try (var link = new BackendLink(Map.of(
-                "APOLUNE_PROXY_URL", "http://127.0.0.1:" + server.getAddress().getPort(),
-                "APOLUNE_BACKEND_ID", "lobby",
-                "APOLUNE_LINK_SECRET", secret), BackendSettings.UNAVAILABLE, new ApoluneLog(message -> {
-                    if (message.startsWith("Apolune configuration link is connected")) {
+                "MOONBASE_PROXY_URL", "http://127.0.0.1:" + server.getAddress().getPort(),
+                "MOONBASE_BACKEND_ID", "lobby",
+                "MOONBASE_LINK_SECRET", secret), BackendSettings.UNAVAILABLE, new MoonbaseLog(message -> {
+                    if (message.startsWith("Moonbase configuration link is connected")) {
                         connected.countDown();
                     }
                 }, message -> {}))) {
@@ -75,31 +76,86 @@ class BackendLinkTest {
         var warned = new java.util.concurrent.LinkedBlockingQueue<String>();
         var info = new java.util.ArrayList<String>();
         try (var link = new BackendLink(Map.of(
-                "APOLUNE_PROXY_URL", "http://127.0.0.1:" + server.getAddress().getPort(),
-                "APOLUNE_BACKEND_ID", "lobby",
-                "APOLUNE_LINK_SECRET", "local-config-test-secret-at-least-32-bytes"), BackendSettings.UNAVAILABLE,
-                new ApoluneLog(info::add, warned::add))) {
+                "MOONBASE_PROXY_URL", "http://127.0.0.1:" + server.getAddress().getPort(),
+                "MOONBASE_BACKEND_ID", "lobby",
+                "MOONBASE_LINK_SECRET", "local-config-test-secret-at-least-32-bytes"), BackendSettings.UNAVAILABLE,
+                new MoonbaseLog(info::add, warned::add))) {
             String warning = warned.poll(10, TimeUnit.SECONDS);
-            assertTrue(warning != null && warning.contains("HTTP 403") && warning.contains("APOLUNE_LINK_SECRET")
+            assertTrue(warning != null && warning.contains("HTTP 403") && warning.contains("MOONBASE_LINK_SECRET")
                     && warning.contains("\"lobby\"") && warning.contains("Utilities are unavailable"), warning);
             assertTrue(info.getFirst().contains("linking to Velocity"), info.toString());
         } finally {
             server.stop(0);
         }
         var standalone = new java.util.ArrayList<String>();
-        try (var link = new BackendLink(Map.of(), BackendSettings.UNAVAILABLE, new ApoluneLog(standalone::add, message -> {}))) {
+        try (var link = new BackendLink(Map.of(), BackendSettings.UNAVAILABLE, new MoonbaseLog(standalone::add, message -> {}))) {
             assertTrue(standalone.getFirst().contains("running standalone"), standalone.toString());
         }
     }
 
     @Test
     void carriesVanillaOverridesAndTreatsTeleportAsTp() throws Exception {
-        var settings = new BackendSettings("", true, 60, Map.of(), java.util.Set.of("tp", "gamemode"));
+        var settings = new BackendSettings("", true, Map.of(), java.util.Set.of("tp", "gamemode"), dev.tkkr.moonbase.utility.UtilitySettings.DEFAULTS);
         var decoded = BackendSettings.decode(settings.encode());
 
         assertEquals(settings, decoded);
         assertTrue(decoded.overrides("teleport") && decoded.overrides("gamemode"));
         assertTrue(!decoded.overrides("give") && !BackendSettings.UNAVAILABLE.overrides("gamemode"));
-        assertTrue(BackendSettings.decode(new BackendSettings("", true, 60, Map.of()).encode()).vanillaOverrides().isEmpty());
+        assertTrue(BackendSettings.decode(new BackendSettings("", true, Map.of()).encode()).vanillaOverrides().isEmpty());
+    }
+
+    @Test
+    void carriesUtilitySettingsThroughTheLink() throws Exception {
+        var values = new java.util.Properties();
+        values.setProperty("disabled-commands", "near, tpa");
+        values.setProperty("teleport.delay-seconds", "3");
+        values.setProperty("homes.limit.vip", "5");
+        values.setProperty("item-blacklist", "bedrock,minecraft:barrier");
+        values.setProperty("motd", "First <name>\nSecond");
+        var utilities = dev.tkkr.moonbase.utility.UtilitySettings.read(values);
+        var settings = new BackendSettings("", true, Map.of(), java.util.Set.of("tp"), utilities);
+
+        var decoded = BackendSettings.decode(settings.encode());
+
+        assertEquals(settings, decoded);
+        assertEquals(java.util.List.of("First <name>", "Second"), decoded.utilities().motd());
+        assertTrue(decoded.utilities().blacklisted("minecraft:bedrock") && decoded.utilities().blacklisted("minecraft:barrier"));
+        assertTrue(!decoded.available("nearby") && !decoded.available("call") && decoded.available("home"));
+        assertEquals(5, decoded.utilities().homes().limit(permission -> permission.equals("moonbase.homes.vip")));
+        assertEquals(3, decoded.utilities().homes().limit(permission -> false));
+    }
+
+    @Test
+    void rejectsUtilitySettingsOutsideTheirRange() {
+        var values = new java.util.Properties();
+        values.setProperty("prefix", "");
+        values.setProperty("utilities-enabled", "true");
+        values.setProperty("teleport.delay-seconds", "61");
+        var bytes = new java.io.ByteArrayOutputStream();
+        assertThrows(java.io.IOException.class, () -> {
+            values.store(bytes, null);
+            BackendSettings.decode(bytes.toByteArray());
+        });
+        values.setProperty("teleport.delay-seconds", "0");
+        values.setProperty("disabled-commands", "kill");
+        assertThrows(java.io.IOException.class, () -> {
+            bytes.reset();
+            values.store(bytes, null);
+            BackendSettings.decode(bytes.toByteArray());
+        });
+    }
+
+    @Test
+    void writesEveryUtilitySettingToANewStandaloneFile(@org.junit.jupiter.api.io.TempDir java.nio.file.Path directory)
+            throws Exception {
+        var settings = dev.tkkr.moonbase.utility.UtilityDefaults.standalone(directory);
+        String written = java.nio.file.Files.readString(directory.resolve("config.properties"));
+
+        assertEquals(dev.tkkr.moonbase.utility.UtilitySettings.DEFAULTS, settings.utilities());
+        assertTrue(written.contains("teleport.delay-seconds=0") && written.contains("motd=<gray>Welcome, <name>!</gray>")
+                && written.contains("# Add homes.limit.<tier>=<count>"), written);
+        java.nio.file.Files.writeString(directory.resolve("config.properties"),
+                written.replace("teleport.delay-seconds=0", "teleport.delay-seconds=4"));
+        assertEquals(4, dev.tkkr.moonbase.utility.UtilityDefaults.standalone(directory).utilities().teleport().delaySeconds());
     }
 }

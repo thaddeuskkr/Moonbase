@@ -1,10 +1,10 @@
-package dev.tkkr.apolune.velocity.command;
+package dev.tkkr.moonbase.velocity.command;
 
 import com.velocitypowered.api.command.SimpleCommand;
 import com.velocitypowered.api.proxy.Player;
-import dev.tkkr.apolune.velocity.config.ResponseKey;
-import dev.tkkr.apolune.velocity.service.ResponseService;
-import dev.tkkr.apolune.velocity.state.PlayerStateService;
+import dev.tkkr.moonbase.velocity.config.ResponseKey;
+import dev.tkkr.moonbase.velocity.service.ResponseService;
+import dev.tkkr.moonbase.velocity.state.PlayerStateService;
 
 public final class DirectMessagesToggleCommand implements SimpleCommand {
     private final PlayerStateService states;
@@ -22,7 +22,7 @@ public final class DirectMessagesToggleCommand implements SimpleCommand {
             return;
         }
         if (!states.isLoaded(player.getUniqueId())) {
-            player.sendMessage(responses.denial(dev.tkkr.apolune.core.model.DenialReason.NOT_READY));
+            player.sendMessage(responses.denial(dev.tkkr.moonbase.core.model.DenialReason.NOT_READY));
             return;
         }
         states.toggleDirectMessages(player.getUniqueId())

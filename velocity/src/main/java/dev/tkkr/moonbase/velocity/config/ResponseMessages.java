@@ -1,4 +1,4 @@
-package dev.tkkr.apolune.velocity.config;
+package dev.tkkr.moonbase.velocity.config;
 
 import java.util.Arrays;
 import java.util.Map;

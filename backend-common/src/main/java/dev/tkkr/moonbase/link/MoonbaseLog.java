@@ -1,4 +1,4 @@
-package dev.tkkr.apolune.link;
+package dev.tkkr.moonbase.link;
 
 import java.time.Duration;
 import java.util.Map;
@@ -7,8 +7,8 @@ import java.util.function.Consumer;
 import java.util.function.LongSupplier;
 
 /** Platform-neutral log sink with per-topic rate limiting for repeated link diagnostics. */
-public final class ApoluneLog {
-    public static final ApoluneLog NONE = new ApoluneLog(message -> {}, message -> {});
+public final class MoonbaseLog {
+    public static final MoonbaseLog NONE = new MoonbaseLog(message -> {}, message -> {});
     private static final long INTERVAL_NANOS = Duration.ofMinutes(1).toNanos();
 
     private final Consumer<String> info;
@@ -16,11 +16,11 @@ public final class ApoluneLog {
     private final LongSupplier clock;
     private final Map<String, Long> lastWarned = new ConcurrentHashMap<>();
 
-    public ApoluneLog(Consumer<String> info, Consumer<String> warn) {
+    public MoonbaseLog(Consumer<String> info, Consumer<String> warn) {
         this(info, warn, System::nanoTime);
     }
 
-    ApoluneLog(Consumer<String> info, Consumer<String> warn, LongSupplier clock) {
+    MoonbaseLog(Consumer<String> info, Consumer<String> warn, LongSupplier clock) {
         this.info = info;
         this.warn = warn;
         this.clock = clock;

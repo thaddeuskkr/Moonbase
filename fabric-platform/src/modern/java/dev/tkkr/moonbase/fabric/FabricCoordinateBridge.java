@@ -1,6 +1,6 @@
-package dev.tkkr.apolune.fabric;
+package dev.tkkr.moonbase.fabric;
 
-import dev.tkkr.apolune.placeholder.PlaceholderProtocol;
+import dev.tkkr.moonbase.placeholder.PlaceholderProtocol;
 import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.network.RegistryFriendlyByteBuf;
@@ -60,7 +60,7 @@ final class FabricCoordinateBridge {
 
     private record CoordinatePayload(byte[] data) implements CustomPacketPayload {
         private static final Type<CoordinatePayload> TYPE =
-                new Type<>(Identifier.fromNamespaceAndPath("apolune", "coords"));
+                new Type<>(Identifier.fromNamespaceAndPath("moonbase", "coords"));
         private static final StreamCodec<RegistryFriendlyByteBuf, CoordinatePayload> CODEC =
                 StreamCodec.of(
                         (buffer, payload) -> buffer.writeBytes(payload.data),

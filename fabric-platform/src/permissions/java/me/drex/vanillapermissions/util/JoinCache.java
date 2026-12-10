@@ -1,7 +1,7 @@
 package me.drex.vanillapermissions.util;
 
 import com.mojang.authlib.GameProfile;
-import dev.tkkr.apolune.fabric.forwarding.VelocityForwarding;
+import dev.tkkr.moonbase.fabric.forwarding.VelocityForwarding;
 import me.drex.vanillapermissions.VanillaPermissionsMod;
 import me.drex.vanillapermissions.mixin.cached_permission.ServerCommonPacketListenerImplAccessor;
 import me.drex.vanillapermissions.mixin.cached_permission.ServerLoginPacketListenerImplAccessor;

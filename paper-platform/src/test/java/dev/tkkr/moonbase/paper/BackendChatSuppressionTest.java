@@ -1,4 +1,4 @@
-package dev.tkkr.apolune.paper;
+package dev.tkkr.moonbase.paper;
 
 import io.papermc.paper.chat.ChatRenderer;
 import io.papermc.paper.event.player.AsyncChatEvent;
@@ -23,16 +23,16 @@ class BackendChatSuppressionTest {
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
     void nativeChatStaysCancelledRegardlessOfUpstreamDecision(boolean alreadyCancelled) throws Exception {
-        ApolunePaperPlugin plugin = mock(ApolunePaperPlugin.class, CALLS_REAL_METHODS);
-        var backend = mock(dev.tkkr.apolune.link.BackendLink.class);
+        MoonbasePaperPlugin plugin = mock(MoonbasePaperPlugin.class, CALLS_REAL_METHODS);
+        var backend = mock(dev.tkkr.moonbase.link.BackendLink.class);
         org.mockito.Mockito.when(backend.networked()).thenReturn(true);
-        var field = ApolunePaperPlugin.class.getDeclaredField("link");
+        var field = MoonbasePaperPlugin.class.getDeclaredField("link");
         field.setAccessible(true);
         field.set(plugin, backend);
         Player sender = mock(Player.class);
         Component content = Component.text("repeated chat");
         SignedMessage signed = SignedMessage.system("repeated chat", content);
-        EventHandler registration = ApolunePaperPlugin.class
+        EventHandler registration = MoonbasePaperPlugin.class
                 .getMethod("suppressBackendChat", AsyncChatEvent.class).getAnnotation(EventHandler.class);
         assertEquals(EventPriority.HIGHEST, registration.priority());
         assertFalse(registration.ignoreCancelled());

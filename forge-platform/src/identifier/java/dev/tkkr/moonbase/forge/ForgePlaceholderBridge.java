@@ -1,9 +1,9 @@
-package dev.tkkr.apolune.forge;
+package dev.tkkr.moonbase.forge;
 
-import dev.tkkr.apolune.minecraft.NativePlaceholderProtocol;
+import dev.tkkr.moonbase.minecraft.NativePlaceholderProtocol;
 
-import dev.tkkr.apolune.link.BackendActions;
-import dev.tkkr.apolune.minecraft.SignedInput;
+import dev.tkkr.moonbase.link.BackendActions;
+import dev.tkkr.moonbase.minecraft.SignedInput;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.protocol.common.ClientboundCustomPayloadPacket;
@@ -19,9 +19,9 @@ import java.io.IOException;
 import java.util.UUID;
 
 final class ForgePlaceholderBridge {
-    private static final Logger LOGGER = LoggerFactory.getLogger("Apolune");
-    private static final String ITEM_CHANNEL = "apolune:item";
-    private static final String COORDINATE_CHANNEL = "apolune:coords";
+    private static final Logger LOGGER = LoggerFactory.getLogger("Moonbase");
+    private static final String ITEM_CHANNEL = "moonbase:item";
+    private static final String COORDINATE_CHANNEL = "moonbase:coords";
 
     private ForgePlaceholderBridge() {
     }
@@ -71,7 +71,7 @@ final class ForgePlaceholderBridge {
         try {
             requestId = NativePlaceholderProtocol.requestId(request);
         } catch (IOException malformedRequest) {
-            LOGGER.warn("Ignored a malformed Apolune placeholder request");
+            LOGGER.warn("Ignored a malformed Moonbase placeholder request");
             return;
         }
         var responseChannel = event.getChannel();
@@ -83,7 +83,7 @@ final class ForgePlaceholderBridge {
                 player.connection.send(new ClientboundCustomPayloadPacket(
                         ForgePayload.create(responseChannel, output -> output.writeBytes(response))));
             } catch (IOException responseFailure) {
-                LOGGER.warn("Could not encode a Apolune placeholder response", responseFailure);
+                LOGGER.warn("Could not encode a Moonbase placeholder response", responseFailure);
             }
         });
     }

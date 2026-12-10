@@ -1,8 +1,8 @@
-package dev.tkkr.apolune.velocity.storage;
+package dev.tkkr.moonbase.velocity.storage;
 
-import dev.tkkr.apolune.utility.TeleportPreferences;
-import dev.tkkr.apolune.utility.TeleportPreferences.Preference;
-import dev.tkkr.apolune.velocity.config.AppConfig;
+import dev.tkkr.moonbase.utility.TeleportPreferences;
+import dev.tkkr.moonbase.utility.TeleportPreferences.Preference;
+import dev.tkkr.moonbase.velocity.config.AppConfig;
 import org.slf4j.Logger;
 
 import javax.sql.DataSource;
@@ -68,7 +68,7 @@ public final class MariaDbTeleportPreferenceStore implements TeleportPreferenceS
         importLegacy(legacy);
         executor = new ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS,
                 new ArrayBlockingQueue<>(config.maxQueuedOperations),
-                Thread.ofPlatform().name("apolune-teleport-preferences-", 0).factory(),
+                Thread.ofPlatform().name("moonbase-teleport-preferences-", 0).factory(),
                 new ThreadPoolExecutor.AbortPolicy());
     }
 
@@ -111,7 +111,7 @@ public final class MariaDbTeleportPreferenceStore implements TeleportPreferenceS
         tracked.add(player);
         supply(() -> read(player)).whenComplete((preference, failure) -> {
             if (failure != null) {
-                logger.warn("Apolune could not read teleport preferences for {} from MariaDB", player, failure);
+                logger.warn("Moonbase could not read teleport preferences for {} from MariaDB", player, failure);
             } else {
                 remember(player, preference);
             }

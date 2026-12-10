@@ -1,6 +1,6 @@
-package dev.tkkr.apolune.velocity.config;
+package dev.tkkr.moonbase.velocity.config;
 
-import dev.tkkr.apolune.velocity.Permissions;
+import dev.tkkr.moonbase.velocity.Permissions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -27,7 +27,7 @@ class ConfigLoaderTest {
         assertEquals("local", config.defaultChannel);
         assertFalse(config.mariadb.enabled);
         assertFalse(config.rabbitmq.enabled);
-        assertEquals("apolune.channel.global.send",
+        assertEquals("moonbase.channel.global.send",
                 config.channelDefinitions().getFirst().sendPermission());
         assertEquals("global", config.channelDefinitions().getFirst().id());
         assertTrue(config.channelDefinitions().getFirst().aliases().contains("g"));
@@ -36,7 +36,7 @@ class ConfigLoaderTest {
                 config.channelDefinitions().getFirst().format());
         assertEquals("<prefix><name><suffix> <color:#767676><bold>»</bold></color> <message>",
                 config.channelDefinitions().get(1).format());
-        assertEquals("jdbc:mariadb://127.0.0.1:3306/apolune", config.mariadb.jdbcUrl);
+        assertEquals("jdbc:mariadb://127.0.0.1:3306/moonbase", config.mariadb.jdbcUrl);
         assertEquals(8, config.mariadb.maximumPoolSize);
         assertEquals(2, config.mariadb.minimumIdle);
         assertEquals(10_000, config.mariadb.connectionTimeoutMillis);
@@ -110,9 +110,30 @@ class ConfigLoaderTest {
     }
 
     @Test
+    void utilitySettingsLoadFromNestedSectionsAndAreValidated() throws Exception {
+        AppConfig defaults = new ConfigLoader().load(directory);
+        assertEquals(dev.tkkr.moonbase.utility.UtilitySettings.DEFAULTS, defaults.utilities.settings());
+
+        Path configPath = directory.resolve("config.yml");
+        String bundled = Files.readString(configPath);
+        Files.writeString(configPath, bundled.replace("delay-seconds: 0", "delay-seconds: 3")
+                .replace("limits: {}", "limits:\n      vip: 5")
+                .replace("disabled-commands: []", "disabled-commands: [near]")
+                .replace("item-blacklist: []", "item-blacklist: [bedrock]"));
+        var configured = new ConfigLoader().load(directory).utilities.settings();
+        assertEquals(3, configured.teleport().delaySeconds());
+        assertEquals(java.util.Map.of("vip", 5), configured.homes().limits());
+        assertTrue(configured.disabled("nearby") && configured.blacklisted("minecraft:bedrock"));
+
+        Files.writeString(configPath, bundled.replace("near-radius: 200", "near-radius: 0"));
+        var invalid = assertThrows(IllegalArgumentException.class, () -> new ConfigLoader().load(directory));
+        assertEquals("utilities.near-radius must be between 1 and 1000", invalid.getMessage());
+    }
+
+    @Test
     void vanillaOverridesDefaultToEveryCommandAndCanBeReplacedPerServer() throws Exception {
         AppConfig defaults = new ConfigLoader().load(directory);
-        assertEquals(java.util.Set.copyOf(dev.tkkr.apolune.utility.UtilityCommands.VANILLA_OVERRIDES),
+        assertEquals(java.util.Set.copyOf(dev.tkkr.moonbase.utility.UtilityCommands.VANILLA_OVERRIDES),
                 defaults.utilities.vanillaOverrides("lobby"));
 
         Path configPath = directory.resolve("config.yml");
@@ -135,7 +156,7 @@ class ConfigLoaderTest {
                 + "<prefix><name><suffix><color:#767676><bold>»</bold></color> <message>";
         String oldConfig = Files.readString(configPath).replace(
                 "notifications:\n"
-                        + "  # Viewers with apolune.bypass.global_player_notifications always receive global\n"
+                        + "  # Viewers with moonbase.bypass.global_player_notifications always receive global\n"
                         + "  # network join/leave notices and server-switch notices from every server.\n"
                         + "  local-join: true\n"
                         + "  local-leave: true\n"
@@ -156,7 +177,7 @@ class ConfigLoaderTest {
                 .replace("  join: '<yellow><name> joined the game</yellow>'\n", "")
                 .replace("  leave: '<yellow><name> left the game</yellow>'\n", "")
                 .replace("  # Sent once per server switch, only to viewers with\n"
-                        + "  # apolune.bypass.global_player_notifications. Placeholders: <user> (or <name>),\n"
+                        + "  # moonbase.bypass.global_player_notifications. Placeholders: <user> (or <name>),\n"
                         + "  # <old_server>, and <new_server>.\n"
                         + "  server-switch: '<yellow><user> left <old_server> and joined <new_server>.</yellow>'\n",
                         "");
@@ -245,14 +266,14 @@ class ConfigLoaderTest {
 
     @Test
     void permissionNodesFollowFixedScheme() {
-        assertEquals("apolune.command.broadcast", Permissions.command("Broadcast"));
-        assertEquals("apolune.command.channel.others", Permissions.CHANNEL_OTHERS);
-        assertEquals("apolune.channel.staff_chat.receive", Permissions.channelReceive("Staff-Chat"));
-        assertEquals("apolune.bypass.private_groups", Permissions.BYPASS_PRIVATE_GROUPS);
-        assertEquals("apolune.bypass.group_join_notifications",
+        assertEquals("moonbase.command.broadcast", Permissions.command("Broadcast"));
+        assertEquals("moonbase.command.channel.others", Permissions.CHANNEL_OTHERS);
+        assertEquals("moonbase.channel.staff_chat.receive", Permissions.channelReceive("Staff-Chat"));
+        assertEquals("moonbase.bypass.private_groups", Permissions.BYPASS_PRIVATE_GROUPS);
+        assertEquals("moonbase.bypass.group_join_notifications",
                 Permissions.BYPASS_GROUP_JOIN_NOTIFICATIONS);
-        assertEquals("apolune.bypass.global_player_notifications",
+        assertEquals("moonbase.bypass.global_player_notifications",
                 Permissions.BYPASS_GLOBAL_PLAYER_NOTIFICATIONS);
-        assertEquals("apolune.format.dark_blue", Permissions.format("dark-blue"));
+        assertEquals("moonbase.format.dark_blue", Permissions.format("dark-blue"));
     }
 }

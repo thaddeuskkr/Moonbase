@@ -1,7 +1,7 @@
-package dev.tkkr.apolune.velocity.storage;
+package dev.tkkr.moonbase.velocity.storage;
 
-import dev.tkkr.apolune.utility.PlayerActivity;
-import dev.tkkr.apolune.velocity.config.AppConfig;
+import dev.tkkr.moonbase.utility.PlayerActivity;
+import dev.tkkr.moonbase.velocity.config.AppConfig;
 import org.slf4j.Logger;
 
 import javax.sql.DataSource;
@@ -118,7 +118,7 @@ public final class MariaDbActivityStore implements ActivityStore {
         importLegacy(legacy);
         executor = new ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS,
                 new ArrayBlockingQueue<>(config.maxQueuedOperations),
-                Thread.ofPlatform().name("apolune-activity-", 0).factory(), new ThreadPoolExecutor.AbortPolicy());
+                Thread.ofPlatform().name("moonbase-activity-", 0).factory(), new ThreadPoolExecutor.AbortPolicy());
     }
 
     private void initializeSchema() throws SQLException {
@@ -252,12 +252,12 @@ public final class MariaDbActivityStore implements ActivityStore {
         try {
             executor.execute(this::flush);
         } catch (RejectedExecutionException full) {
-            logger.warn("Apolune could not queue the final player activity save");
+            logger.warn("Moonbase could not queue the final player activity save");
         }
         executor.shutdown();
         try {
             if (!executor.awaitTermination(10, TimeUnit.SECONDS)) {
-                logger.warn("Apolune stopped waiting for MariaDB to save player activity");
+                logger.warn("Moonbase stopped waiting for MariaDB to save player activity");
                 executor.shutdownNow();
             }
         } catch (InterruptedException interrupted) {
@@ -326,7 +326,7 @@ public final class MariaDbActivityStore implements ActivityStore {
             synchronized (this) {
                 if (failing) {
                     failing = false;
-                    logger.info("Apolune is saving player activity to MariaDB again");
+                    logger.info("Moonbase is saving player activity to MariaDB again");
                 }
             }
         } catch (SQLException | RuntimeException failure) {
@@ -337,7 +337,7 @@ public final class MariaDbActivityStore implements ActivityStore {
                 failing = true;
             }
             if (first) {
-                logger.warn("Apolune could not save player activity to MariaDB and will retry at the next checkpoint",
+                logger.warn("Moonbase could not save player activity to MariaDB and will retry at the next checkpoint",
                         failure);
             }
         }

@@ -1,6 +1,6 @@
-package dev.tkkr.apolune.minecraft.mixin;
+package dev.tkkr.moonbase.minecraft.mixin;
 
-import dev.tkkr.apolune.minecraft.MinecraftVanish;
+import dev.tkkr.moonbase.minecraft.MinecraftVanish;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
 import org.spongepowered.asm.mixin.Final;
@@ -17,7 +17,7 @@ abstract class VanishTrackerMixin {
     @Shadow public abstract void removePlayer(ServerPlayer player);
 
     @Inject(method = "updatePlayer", at = @At("HEAD"), cancellable = true)
-    private void apolune$hide(ServerPlayer viewer, CallbackInfo callback) {
+    private void moonbase$hide(ServerPlayer viewer, CallbackInfo callback) {
         if (entity instanceof ServerPlayer target && !MinecraftVanish.canSee(viewer, target)) {
             removePlayer(viewer);
             callback.cancel();

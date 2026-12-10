@@ -1,4 +1,4 @@
-package dev.tkkr.apolune.velocity.link;
+package dev.tkkr.moonbase.velocity.link;
 
 import org.junit.jupiter.api.Test;
 
@@ -8,9 +8,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class VanillaRoutingTest {
     @Test
-    void namespacedAliasesAlwaysBelongToApolune() {
-        assertTrue(NetworkUtilities.namespaced("apolune:tp"));
-        assertTrue(NetworkUtilities.namespaced("Apolune:List"));
+    void namespacedAliasesAlwaysBelongToMoonbase() {
+        assertTrue(NetworkUtilities.namespaced("moonbase:tp"));
+        assertTrue(NetworkUtilities.namespaced("Moonbase:List"));
         assertFalse(NetworkUtilities.namespaced("tp"));
         assertFalse(NetworkUtilities.namespaced("minecraft:tp"));
         assertFalse(NetworkUtilities.namespaced(null));
@@ -24,7 +24,7 @@ class VanillaRoutingTest {
         assertTrue(NetworkUtilities.vanillaName("tp"));
         assertTrue(NetworkUtilities.vanillaName("teleport"));
         assertTrue(NetworkUtilities.vanillaName("list"));
-        assertFalse(NetworkUtilities.vanillaName("apolune:tp"));
+        assertFalse(NetworkUtilities.vanillaName("moonbase:tp"));
         assertFalse(NetworkUtilities.vanillaName("tpa"));
     }
 }

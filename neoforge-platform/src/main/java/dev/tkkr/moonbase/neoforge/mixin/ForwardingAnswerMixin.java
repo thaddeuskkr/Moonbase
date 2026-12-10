@@ -1,6 +1,6 @@
-package dev.tkkr.apolune.neoforge.mixin;
+package dev.tkkr.moonbase.neoforge.mixin;
 
-import dev.tkkr.apolune.neoforge.NeoForgeForwarding;
+import dev.tkkr.moonbase.neoforge.NeoForgeForwarding;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.protocol.login.ServerboundCustomQueryAnswerPacket;
 import net.minecraft.network.protocol.login.custom.CustomQueryAnswerPayload;
@@ -12,7 +12,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 @Mixin(ServerboundCustomQueryAnswerPacket.class)
 abstract class ForwardingAnswerMixin {
     @Inject(method = "readPayload", at = @At("HEAD"), cancellable = true)
-    private static void apolune$answer(int id, FriendlyByteBuf input,
+    private static void moonbase$answer(int id, FriendlyByteBuf input,
                                        CallbackInfoReturnable<CustomQueryAnswerPayload> callback) {
         if (!NeoForgeForwarding.ENABLED || !NeoForgeForwarding.isQuery(id)) {
             return;

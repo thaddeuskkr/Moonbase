@@ -1,4 +1,4 @@
-package dev.tkkr.apolune.velocity.service;
+package dev.tkkr.moonbase.velocity.service;
 
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.TextComponent;
@@ -80,7 +80,7 @@ class PlayerFormattingServiceTest {
     void ignoresInternalActionMarkerAsAFormattingPermission() {
         String input = "<red>Still literal</red>";
 
-        Component rendered = formatting.render(input, Set.of("apolune:action"));
+        Component rendered = formatting.render(input, Set.of("moonbase:action"));
 
         assertEquals(input, plain.serialize(rendered));
     }

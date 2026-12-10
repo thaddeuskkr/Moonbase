@@ -1,21 +1,21 @@
-package dev.tkkr.apolune.velocity.storage;
+package dev.tkkr.moonbase.velocity.storage;
 
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
-import dev.tkkr.apolune.core.model.Group;
-import dev.tkkr.apolune.core.model.GroupException;
-import dev.tkkr.apolune.core.model.GroupFailure;
-import dev.tkkr.apolune.core.model.GroupLeaveResult;
-import dev.tkkr.apolune.core.model.GroupMembership;
-import dev.tkkr.apolune.core.model.GroupRole;
-import dev.tkkr.apolune.core.model.GroupVisibility;
-import dev.tkkr.apolune.core.model.PlayerSettings;
-import dev.tkkr.apolune.core.model.PlayerSocialState;
-import dev.tkkr.apolune.core.service.GroupChannels;
-import dev.tkkr.apolune.core.service.GroupNames;
-import dev.tkkr.apolune.core.service.GroupPasswords;
-import dev.tkkr.apolune.core.service.SocialRepository;
-import dev.tkkr.apolune.velocity.config.AppConfig;
+import dev.tkkr.moonbase.core.model.Group;
+import dev.tkkr.moonbase.core.model.GroupException;
+import dev.tkkr.moonbase.core.model.GroupFailure;
+import dev.tkkr.moonbase.core.model.GroupLeaveResult;
+import dev.tkkr.moonbase.core.model.GroupMembership;
+import dev.tkkr.moonbase.core.model.GroupRole;
+import dev.tkkr.moonbase.core.model.GroupVisibility;
+import dev.tkkr.moonbase.core.model.PlayerSettings;
+import dev.tkkr.moonbase.core.model.PlayerSocialState;
+import dev.tkkr.moonbase.core.service.GroupChannels;
+import dev.tkkr.moonbase.core.service.GroupNames;
+import dev.tkkr.moonbase.core.service.GroupPasswords;
+import dev.tkkr.moonbase.core.service.SocialRepository;
+import dev.tkkr.moonbase.velocity.config.AppConfig;
 
 import java.sql.Connection;
 import java.sql.PreparedStatement;
@@ -85,11 +85,11 @@ public final class MariaDbSocialRepository implements SocialRepository {
                 0L,
                 TimeUnit.MILLISECONDS,
                 new ArrayBlockingQueue<>(config.maxQueuedOperations),
-                Thread.ofPlatform().name("apolune-mariadb-", 0).factory(),
+                Thread.ofPlatform().name("moonbase-mariadb-", 0).factory(),
                 new ThreadPoolExecutor.AbortPolicy());
 
         HikariConfig pool = new HikariConfig();
-        pool.setPoolName("Apolune-MariaDB");
+        pool.setPoolName("Moonbase-MariaDB");
         pool.setDriverClassName(org.mariadb.jdbc.Driver.class.getName());
         pool.setJdbcUrl(config.jdbcUrl);
         pool.setUsername(config.username);

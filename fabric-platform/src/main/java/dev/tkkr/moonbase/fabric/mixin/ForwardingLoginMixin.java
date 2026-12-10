@@ -1,7 +1,7 @@
-package dev.tkkr.apolune.fabric.mixin;
+package dev.tkkr.moonbase.fabric.mixin;
 
 import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
-import dev.tkkr.apolune.fabric.forwarding.VelocityForwarding;
+import dev.tkkr.moonbase.fabric.forwarding.VelocityForwarding;
 import net.minecraft.network.protocol.login.ServerboundHelloPacket;
 import net.minecraft.server.network.ServerLoginPacketListenerImpl;
 import org.spongepowered.asm.mixin.Mixin;
@@ -13,12 +13,12 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 abstract class ForwardingLoginMixin {
     @ModifyExpressionValue(method = "handleHello", at = @At(value = "INVOKE",
             target = "Lnet/minecraft/server/MinecraftServer;usesAuthentication()Z"))
-    private boolean apolune$delegateAuthentication(boolean vanilla) {
+    private boolean moonbase$delegateAuthentication(boolean vanilla) {
         return VelocityForwarding.usesAuthentication(vanilla);
     }
 
     @Inject(method = "handleHello", at = @At("HEAD"), cancellable = true)
-    private void apolune$queryBeforeLoginEvents(ServerboundHelloPacket packet, CallbackInfo callback) {
+    private void moonbase$queryBeforeLoginEvents(ServerboundHelloPacket packet, CallbackInfo callback) {
         if (VelocityForwarding.sendEarlyQuery((ServerLoginPacketListenerImpl) (Object) this)) {
             callback.cancel();
         }

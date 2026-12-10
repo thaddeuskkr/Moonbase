@@ -1,4 +1,4 @@
-package dev.tkkr.apolune.utility;
+package dev.tkkr.moonbase.utility;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -181,7 +181,7 @@ public final class PlayerActivity {
         Path temporary = Files.createTempFile(directory, ".activity-", ".tmp");
         try {
             try (var writer = Files.newBufferedWriter(temporary)) {
-                data.store(writer, "Apolune player activity");
+                data.store(writer, "Moonbase player activity");
             }
             Files.move(temporary, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
         } finally {

@@ -1,4 +1,4 @@
-package dev.tkkr.apolune.utility;
+package dev.tkkr.moonbase.utility;
 
 import java.util.Map;
 import java.util.Set;
@@ -18,7 +18,7 @@ public final class ChatCommandNames {
             "channel", "ch", "message", "msg", "tell", "w", "m", "t", "pm", "whisper", "reply", "r",
             "me", "action", "describe", "group", "party", "groupchat", "gc", "pc", "ignore", "block",
             "dmtoggle", "msgtoggle", "broadcast", "bc", "bcast", "shout", "clearchat", "socialspy", "spy",
-            "global", "g", "local", "l", "apolune");
+            "global", "g", "local", "l", "moonbase");
 
     private ChatCommandNames() {
     }
@@ -29,6 +29,6 @@ public final class ChatCommandNames {
 
     public static String permission(String name) {
         String canonical = canonical(name);
-        return "apolune.command." + (canonical.equals("global") || canonical.equals("local") ? "channel" : canonical);
+        return "moonbase.command." + (canonical.equals("global") || canonical.equals("local") ? "channel" : canonical);
     }
 }

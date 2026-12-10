@@ -1,4 +1,4 @@
-package dev.tkkr.apolune.placeholder;
+package dev.tkkr.moonbase.placeholder;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -14,7 +14,7 @@ import java.util.UUID;
 import java.util.function.Function;
 
 public final class PlaceholderProtocol {
-    // Version 1 of apolune:coords carries coordinates. Older proxies already intercept this
+    // Version 1 of moonbase:coords carries coordinates. Older proxies already intercept this
     // channel and discard client-origin packets, even if they do not understand version 2.
     private static final int VERSION = 2;
     private static final int REQUEST = 0;

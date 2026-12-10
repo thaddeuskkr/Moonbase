@@ -1,4 +1,4 @@
-package dev.tkkr.apolune.velocity.integration;
+package dev.tkkr.moonbase.velocity.integration;
 
 import com.github.retrooper.packetevents.PacketEvents;
 import com.github.retrooper.packetevents.event.PacketListenerAbstract;

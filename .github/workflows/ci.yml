@@ -1,4 +1,4 @@
-name: Apolune CI
+name: Moonbase CI
 
 on:
   push:
@@ -95,8 +95,8 @@ jobs:
       - name: Upload the runtime jar
         uses: actions/upload-artifact@v7
         with:
-          name: apolune-target-${{ matrix.name }}
-          path: build/releases/Apolune-*.jar
+          name: moonbase-target-${{ matrix.name }}
+          path: build/releases/Moonbase-*.jar
           if-no-files-found: error
           compression-level: 0
           overwrite: true
@@ -108,7 +108,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v8
         with:
-          pattern: apolune-target-*
+          pattern: moonbase-target-*
           path: build/ci-release
       - name: Collect one runtime jar per matrix target
         env:
@@ -123,8 +123,8 @@ jobs:
           destination = Path("build/releases")
           destination.mkdir(parents=True)
           for entry in json.loads(os.environ["BUILD_MATRIX"])["include"]:
-              directory = Path("build/ci-release") / f"apolune-target-{entry['name']}"
-              jars = list(directory.glob("Apolune-*.jar"))
+              directory = Path("build/ci-release") / f"moonbase-target-{entry['name']}"
+              jars = list(directory.glob("Moonbase-*.jar"))
               if len(jars) != 1:
                   raise SystemExit(f"Expected one runtime jar in {directory}, found {len(jars)}")
               target = destination / jars[0].name
@@ -135,8 +135,8 @@ jobs:
       - name: Upload all tested jars
         uses: actions/upload-artifact@v7
         with:
-          name: Apolune
-          path: build/releases/Apolune-*.jar
+          name: Moonbase
+          path: build/releases/Moonbase-*.jar
           if-no-files-found: error
           compression-level: 0
           overwrite: true
@@ -170,11 +170,11 @@ jobs:
           if [[ -n "$previous" ]]; then
             revisions="$previous..HEAD"
           fi
-          git log "$revisions" --no-merges --format='- %s (%h)' > "$RUNNER_TEMP/apolune-changelog.md"
+          git log "$revisions" --no-merges --format='- %s (%h)' > "$RUNNER_TEMP/moonbase-changelog.md"
 
       - uses: actions/download-artifact@v8
         with:
-          name: Apolune
+          name: Moonbase
           path: build/releases
 
       - name: Set up Java 25
@@ -196,7 +196,7 @@ jobs:
           MODRINTH_TOKEN: ${{ github.event_name == 'push' && secrets.MODRINTH_TOKEN || '' }}
         run: |
           set -euo pipefail
-          args=(build/releases "$RUNNER_TEMP/apolune-changelog.md")
+          args=(build/releases "$RUNNER_TEMP/moonbase-changelog.md")
           if [[ "$PUBLISH" == true ]]; then
             args+=(--publish)
           fi
@@ -206,8 +206,8 @@ jobs:
         if: github.event_name == 'push'
         uses: actions/upload-artifact@v7
         with:
-          name: apolune-release-notes
-          path: ${{ runner.temp }}/apolune-changelog.md
+          name: moonbase-release-notes
+          path: ${{ runner.temp }}/moonbase-changelog.md
           if-no-files-found: error
           overwrite: true
 
@@ -221,12 +221,12 @@ jobs:
     steps:
       - uses: actions/download-artifact@v8
         with:
-          name: Apolune
+          name: Moonbase
           path: build/releases
 
       - uses: actions/download-artifact@v8
         with:
-          name: apolune-release-notes
+          name: moonbase-release-notes
           path: build/release-notes
 
       - name: Publish the tested jars on GitHub
@@ -244,8 +244,8 @@ jobs:
           if [[ "$RELEASE_TAG" == *-* ]]; then
             args+=(--prerelease)
           fi
-          gh release create "$RELEASE_TAG" build/releases/Apolune-*.jar "${args[@]}" \
+          gh release create "$RELEASE_TAG" build/releases/Moonbase-*.jar "${args[@]}" \
             --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" \
-            --title "Apolune $RELEASE_TAG" \
-            --notes-file build/release-notes/apolune-changelog.md
+            --title "Moonbase $RELEASE_TAG" \
+            --notes-file build/release-notes/moonbase-changelog.md

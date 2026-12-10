@@ -1,7 +1,7 @@
-package dev.tkkr.apolune.fabric.mixin;
+package dev.tkkr.moonbase.fabric.mixin;
 
 import com.mojang.authlib.GameProfile;
-import dev.tkkr.apolune.fabric.forwarding.ForwardedLogin;
+import dev.tkkr.moonbase.fabric.forwarding.ForwardedLogin;
 import net.minecraft.network.Connection;
 import net.minecraft.server.network.ServerLoginPacketListenerImpl;
 import org.spongepowered.asm.mixin.Mixin;
@@ -11,13 +11,13 @@ import org.spongepowered.asm.mixin.gen.Accessor;
 public interface ForwardedProfile extends ForwardedLogin {
     @Override
     @Accessor("connection")
-    Connection apolune$connection();
+    Connection moonbase$connection();
 
     @Override
     @Accessor("authenticatedProfile")
-    GameProfile apolune$profile();
+    GameProfile moonbase$profile();
 
     @Override
     @Accessor("authenticatedProfile")
-    void apolune$setProfile(GameProfile profile);
+    void moonbase$setProfile(GameProfile profile);
 }

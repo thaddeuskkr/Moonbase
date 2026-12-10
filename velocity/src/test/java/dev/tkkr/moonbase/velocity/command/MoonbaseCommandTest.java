@@ -1,12 +1,12 @@
-package dev.tkkr.apolune.velocity.command;
+package dev.tkkr.moonbase.velocity.command;
 
 import com.velocitypowered.api.command.CommandSource;
 import com.velocitypowered.api.command.SimpleCommand;
 import com.velocitypowered.api.permission.Tristate;
-import dev.tkkr.apolune.velocity.ResponseTestFixtures;
-import dev.tkkr.apolune.velocity.config.AppConfig;
-import dev.tkkr.apolune.velocity.config.ConfigLoader;
-import dev.tkkr.apolune.velocity.service.ResponseService;
+import dev.tkkr.moonbase.velocity.ResponseTestFixtures;
+import dev.tkkr.moonbase.velocity.config.AppConfig;
+import dev.tkkr.moonbase.velocity.config.ConfigLoader;
+import dev.tkkr.moonbase.velocity.service.ResponseService;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.junit.jupiter.api.Test;
@@ -23,7 +23,7 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
-class ApoluneCommandTest {
+class MoonbaseCommandTest {
     @TempDir
     Path directory;
 
@@ -31,17 +31,17 @@ class ApoluneCommandTest {
     void delegatesOnlyFullSubcommandNames() {
         AtomicReference<String[]> received = new AtomicReference<>();
         SimpleCommand channel = invocation -> received.set(invocation.arguments());
-        ApoluneCommand root = new ApoluneCommand(List.of(
-                child("channel", "apolune.command.channel", channel)),
+        MoonbaseCommand root = new MoonbaseCommand(List.of(
+                child("channel", "moonbase.command.channel", channel)),
                 "0.8.1",
                 ResponseTestFixtures.responses());
-        CommandSource source = sourceWith("apolune.command.channel");
+        CommandSource source = sourceWith("moonbase.command.channel");
 
-        root.execute(invocation(source, "apolune", "channel", "g"));
+        root.execute(invocation(source, "moonbase", "channel", "g"));
         assertArrayEquals(new String[]{"g"}, received.get());
 
         received.set(null);
-        root.execute(invocation(source, "apolune", "ch", "g"));
+        root.execute(invocation(source, "moonbase", "ch", "g"));
         assertNull(received.get());
     }
 
@@ -59,69 +59,69 @@ class ApoluneCommandTest {
                 return List.of("global");
             }
         };
-        ApoluneCommand root = new ApoluneCommand(List.of(
-                child("channel", "apolune.command.channel", channel),
-                child("reload", "apolune.command.reload", invocation -> {
+        MoonbaseCommand root = new MoonbaseCommand(List.of(
+                child("channel", "moonbase.command.channel", channel),
+                child("reload", "moonbase.command.reload", invocation -> {
                 })), "0.8.1", ResponseTestFixtures.responses());
-        CommandSource source = sourceWith("apolune.command.channel");
+        CommandSource source = sourceWith("moonbase.command.channel");
 
         assertEquals(List.of("channel", "help"),
-                root.suggest(invocation(source, "apolune")));
+                root.suggest(invocation(source, "moonbase")));
         assertEquals(List.of("channel"),
-                root.suggest(invocation(source, "apolune", "help", "c")));
+                root.suggest(invocation(source, "moonbase", "help", "c")));
         assertEquals(List.of(),
-                root.suggest(invocation(source, "apolune", "help", "r")));
+                root.suggest(invocation(source, "moonbase", "help", "r")));
         assertEquals(List.of("global"), root.suggest(
-                invocation(source, "apolune", "channel", "g")));
+                invocation(source, "moonbase", "channel", "g")));
         assertArrayEquals(new String[]{"g"}, received.get());
     }
 
     @Test
     void rootShowsOnlyVersionAndHelpPrompt() throws Exception {
         ArrayList<Component> messages = new ArrayList<>();
-        ApoluneCommand root = new ApoluneCommand(List.of(
-                child("channel", "apolune.command.channel", invocation -> {
+        MoonbaseCommand root = new MoonbaseCommand(List.of(
+                child("channel", "moonbase.command.channel", invocation -> {
                 })), "0.8.1", responses());
 
-        root.execute(invocation(capturingSource(messages, "apolune.command.channel"), "apolune"));
+        root.execute(invocation(capturingSource(messages, "moonbase.command.channel"), "moonbase"));
 
         assertEquals(List.of(
-                "Apolune » Running Apolune v0.8.1 by thaddeuskkr",
-                "Apolune » Use /apolune help to view available commands."), plain(messages));
+                "Moonbase » Running Moonbase v0.8.1 by thaddeuskkr",
+                "Moonbase » Use /moonbase help to view available commands."), plain(messages));
     }
 
     @Test
     void helpListsAndDescribesOnlyPermittedCommands() throws Exception {
         ArrayList<Component> messages = new ArrayList<>();
-        ApoluneCommand root = new ApoluneCommand(List.of(
-                child("channel", "apolune.command.channel", invocation -> {
-                }, "/apolune channel [channel] [player]", "Choose an active channel.", "channel", "ch"),
-                child("reload", "apolune.command.reload", invocation -> {
-                }, "/apolune reload", "Reload the configuration.")),
+        MoonbaseCommand root = new MoonbaseCommand(List.of(
+                child("channel", "moonbase.command.channel", invocation -> {
+                }, "/moonbase channel [channel] [player]", "Choose an active channel.", "channel", "ch"),
+                child("reload", "moonbase.command.reload", invocation -> {
+                }, "/moonbase reload", "Reload the configuration.")),
                 "0.8.1", responses());
-        CommandSource source = capturingSource(messages, "apolune.command.channel");
+        CommandSource source = capturingSource(messages, "moonbase.command.channel");
 
-        root.execute(invocation(source, "apolune", "help"));
+        root.execute(invocation(source, "moonbase", "help"));
 
         assertEquals(List.of(
-                "Apolune » Running Apolune v0.8.1 by thaddeuskkr",
-                "Apolune » /apolune channel [channel] [player]",
-                "Apolune » /apolune help [command]"), plain(messages));
+                "Moonbase » Running Moonbase v0.8.1 by thaddeuskkr",
+                "Moonbase » /moonbase channel [channel] [player]",
+                "Moonbase » /moonbase help [command]"), plain(messages));
 
         messages.clear();
-        root.execute(invocation(source, "apolune", "help", "ch"));
+        root.execute(invocation(source, "moonbase", "help", "ch"));
 
         assertEquals(List.of(
-                "Apolune » /apolune channel",
-                "Apolune » Choose an active channel.",
-                "Apolune » Usage: /apolune channel [channel] [player]",
-                "Apolune » Standalone commands: /channel, /ch",
-                "Apolune » Permission: apolune.command.channel"), plain(messages));
+                "Moonbase » /moonbase channel",
+                "Moonbase » Choose an active channel.",
+                "Moonbase » Usage: /moonbase channel [channel] [player]",
+                "Moonbase » Standalone commands: /channel, /ch",
+                "Moonbase » Permission: moonbase.command.channel"), plain(messages));
 
         messages.clear();
-        root.execute(invocation(source, "apolune", "help", "reload"));
+        root.execute(invocation(source, "moonbase", "help", "reload"));
         assertEquals(List.of(
-                        "Apolune » Unknown command, or you do not have permission to use it."),
+                        "Moonbase » Unknown command, or you do not have permission to use it."),
                 plain(messages));
     }
 
@@ -130,16 +130,16 @@ class ApoluneCommandTest {
         return new ResponseService(config.formats.responsePrefix, config.messages);
     }
 
-    private static ApoluneCommand.Child child(
+    private static MoonbaseCommand.Child child(
             String name,
             String permission,
             SimpleCommand command
     ) {
-        return child(name, permission, command, "/apolune " + name,
+        return child(name, permission, command, "/moonbase " + name,
                 "Help for " + name + ".");
     }
 
-    private static ApoluneCommand.Child child(
+    private static MoonbaseCommand.Child child(
             String name,
             String permission,
             SimpleCommand command,
@@ -147,8 +147,8 @@ class ApoluneCommandTest {
             String description,
             String... aliases
     ) {
-        return new ApoluneCommand.Child(name, permission, command,
-                new ApoluneCommand.Help(usage, description, List.of(aliases)));
+        return new MoonbaseCommand.Child(name, permission, command,
+                new MoonbaseCommand.Help(usage, description, List.of(aliases)));
     }
 
     private static CommandSource sourceWith(String... permissions) {

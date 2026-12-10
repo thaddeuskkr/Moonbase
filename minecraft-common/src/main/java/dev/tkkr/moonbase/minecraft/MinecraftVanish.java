@@ -1,4 +1,4 @@
-package dev.tkkr.apolune.minecraft;
+package dev.tkkr.moonbase.minecraft;
 
 import net.minecraft.network.protocol.game.ClientboundPlayerInfoRemovePacket;
 import net.minecraft.network.protocol.game.ClientboundPlayerInfoUpdatePacket;
@@ -52,6 +52,6 @@ public final class MinecraftVanish {
 
     public static boolean canSee(ServerPlayer viewer, ServerPlayer target) {
         return viewer == target || !HIDDEN.contains(target.getUUID())
-                || MinecraftUtilities.checkPermission(viewer, "apolune.vanish.see", false);
+                || MinecraftUtilities.checkPermission(viewer, "moonbase.vanish.see", false);
     }
 }

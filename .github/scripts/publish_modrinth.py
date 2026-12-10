@@ -14,7 +14,7 @@ from release_matrix import release_plan
 
 def modrinth(path, token):
     request = Request(f"https://api.modrinth.com/v2/{path}", headers={
-        "Authorization": token, "User-Agent": "thaddeuskkr/Apolune (GitHub release workflow)",
+        "Authorization": token, "User-Agent": "thaddeuskkr/Moonbase (GitHub release workflow)",
     })
     with urlopen(request, timeout=30) as response:
         return json.load(response)
@@ -71,7 +71,7 @@ def main():
     if not args.changelog.read_text().strip():
         raise SystemExit("The release changelog is empty.")
 
-    project = "apolune"
+    project = "moonbase"
     if args.publish:
         token = os.environ.get("MODRINTH_TOKEN", "").strip()
         project = os.environ.get("MODRINTH_PROJECT_ID", "").strip()
@@ -80,8 +80,8 @@ def main():
         project = modrinth(f"project/{quote(project, safe='')}", token)["id"]
 
     publications = [dict(target, project=project, type=release_type, preview=not args.publish,
-                         name=f"Apolune {version} · {target['label']}",
-                         number=f"{version}-{target['jar'].removeprefix('Apolune-').lower()}",
+                         name=f"Moonbase {version} · {target['label']}",
+                         number=f"{version}-{target['jar'].removeprefix('Moonbase-').lower()}",
                          path=str((args.artifact_dir / f"{target['jar']}-{version}.jar").resolve()),
                          changelog=str(args.changelog.resolve())) for target in targets.values()]
     if args.publish:
@@ -92,7 +92,7 @@ def main():
     if not args.publish:
         environment.pop("MODRINTH_TOKEN", None)
     for publication in publications:
-        environment["APOLUNE_MODRINTH_METADATA"] = json.dumps(publication)
+        environment["MOONBASE_MODRINTH_METADATA"] = json.dumps(publication)
         subprocess.run(["./gradlew", "-p", "gradle/modrinth", "modrinth", "--no-configuration-cache"],
                        env=environment, check=True)
 

@@ -1,13 +1,13 @@
-package dev.tkkr.apolune.core.service;
+package dev.tkkr.moonbase.core.service;
 
-import dev.tkkr.apolune.core.model.AccessDecision;
-import dev.tkkr.apolune.core.model.ApprovedMessage;
-import dev.tkkr.apolune.core.model.ChannelDefinition;
-import dev.tkkr.apolune.core.model.ChannelScope;
-import dev.tkkr.apolune.core.model.DenialReason;
-import dev.tkkr.apolune.core.model.RouteDecision;
-import dev.tkkr.apolune.core.model.RouteKind;
-import dev.tkkr.apolune.core.model.SenderContext;
+import dev.tkkr.moonbase.core.model.AccessDecision;
+import dev.tkkr.moonbase.core.model.ApprovedMessage;
+import dev.tkkr.moonbase.core.model.ChannelDefinition;
+import dev.tkkr.moonbase.core.model.ChannelScope;
+import dev.tkkr.moonbase.core.model.DenialReason;
+import dev.tkkr.moonbase.core.model.RouteDecision;
+import dev.tkkr.moonbase.core.model.RouteKind;
+import dev.tkkr.moonbase.core.model.SenderContext;
 
 import java.time.Clock;
 import java.time.Instant;
@@ -121,7 +121,7 @@ public final class ChatRouter {
         }
         boolean containsLink = URL.matcher(content).find();
         return accessController.authorize(
-                        sender, "apolune.channel.group.send", groupBypassPermission, containsLink)
+                        sender, "moonbase.channel.group.send", groupBypassPermission, containsLink)
                 .thenCompose(access -> {
                     if (!access.allowed()) {
                         return CompletableFuture.completedFuture(
@@ -134,8 +134,8 @@ public final class ChatRouter {
                         }
                         ChatStateProvider.GroupState groupState = state.get();
                         ChannelDefinition group = syntheticChannel(
-                                "group", "Group", "apolune.channel.group.send",
-                                "apolune.channel.group.receive",
+                                "group", "Group", "moonbase.channel.group.send",
+                                "moonbase.channel.group.receive",
                                 groupBypassPermission);
                         return (RouteDecision) approved(sender, group, RouteKind.GROUP,
                                 groupState.group().id().toString(), groupState.group().name(),

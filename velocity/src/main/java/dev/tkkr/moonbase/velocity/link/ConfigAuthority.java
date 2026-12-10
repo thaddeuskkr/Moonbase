@@ -1,12 +1,12 @@
-package dev.tkkr.apolune.velocity.link;
+package dev.tkkr.moonbase.velocity.link;
 
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import com.velocitypowered.api.proxy.ProxyServer;
-import dev.tkkr.apolune.link.ApoluneLog;
-import dev.tkkr.apolune.link.BackendSettings;
-import dev.tkkr.apolune.link.LinkAuthentication;
-import dev.tkkr.apolune.velocity.config.AppConfig;
+import dev.tkkr.moonbase.link.MoonbaseLog;
+import dev.tkkr.moonbase.link.BackendSettings;
+import dev.tkkr.moonbase.link.LinkAuthentication;
+import dev.tkkr.moonbase.velocity.config.AppConfig;
 
 import java.io.IOException;
 import java.net.BindException;
@@ -24,14 +24,14 @@ public final class ConfigAuthority implements AutoCloseable {
     private final ExecutorService executor;
     private final ProxyServer proxy;
     private final byte[] secret;
-    private final ApoluneLog log;
+    private final MoonbaseLog log;
     private final Set<String> linked = ConcurrentHashMap.newKeySet();
     private volatile AppConfig config;
 
-    public ConfigAuthority(ProxyServer proxy, AppConfig configuration, ApoluneLog log) throws IOException {
+    public ConfigAuthority(ProxyServer proxy, AppConfig configuration, MoonbaseLog log) throws IOException {
         this.proxy = proxy;
         this.log = log;
-        secret = LinkAuthentication.secret(System.getenv("APOLUNE_LINK_SECRET"));
+        secret = LinkAuthentication.secret(System.getenv("MOONBASE_LINK_SECRET"));
         encode(configuration, "");
         config = configuration;
         String address = configuration.backendLink.bindHost + ":" + configuration.backendLink.port;
@@ -46,7 +46,7 @@ public final class ConfigAuthority implements AutoCloseable {
         server.setExecutor(executor);
         server.createContext(LinkAuthentication.CONFIG_PATH, this::serve);
         server.start();
-        log.info("Apolune backend link is listening on http://" + address + ". Set APOLUNE_PROXY_URL on each backend "
+        log.info("Moonbase backend link is listening on http://" + address + ". Set MOONBASE_PROXY_URL on each backend "
                 + "to an address that reaches it.");
         if (configuration.backendLink.bindHost.startsWith("127.") || configuration.backendLink.bindHost.equals("localhost")) {
             log.info("The backend link only accepts connections from this machine. Change backend-link.bind-host "
@@ -62,9 +62,8 @@ public final class ConfigAuthority implements AutoCloseable {
                 backendMessages.put(key.substring("backend.".length()), value);
             }
         });
-        return new BackendSettings(config.formats.responsePrefix, config.utilities.enabled,
-                config.utilities.teleportRequestTimeoutSeconds, backendMessages,
-                config.utilities.vanillaOverrides(server)).encode();
+        return new BackendSettings(config.formats.responsePrefix, config.utilities.enabled, backendMessages,
+                config.utilities.vanillaOverrides(server), config.utilities.settings()).encode();
     }
 
     public void update(AppConfig replacement) {
@@ -88,16 +87,16 @@ public final class ConfigAuthority implements AutoCloseable {
             String signature = exchange.getRequestHeaders().getFirst(LinkAuthentication.SIGNATURE);
             String remote = exchange.getRemoteAddress().getAddress().getHostAddress();
             String rejection = !LinkAuthentication.isBackendId(backend) || !validNonce(nonce)
-                    ? "it sent a malformed request. Check that the backend runs the same Apolune version"
+                    ? "it sent a malformed request. Check that the backend runs the same Moonbase version"
                     : !LinkAuthentication.verify(secret, "request", backend, nonce, new byte[0], signature)
-                    ? "its signature does not match. Check that APOLUNE_LINK_SECRET is identical on Velocity and the backend"
+                    ? "its signature does not match. Check that MOONBASE_LINK_SECRET is identical on Velocity and the backend"
                     : proxy.getServer(backend).isEmpty()
-                    ? "no server named \"" + backend + "\" exists in velocity.toml [servers]. Set APOLUNE_BACKEND_ID "
+                    ? "no server named \"" + backend + "\" exists in velocity.toml [servers]. Set MOONBASE_BACKEND_ID "
                     + "to the backend's server name"
                     : null;
             if (rejection != null) {
                 String name = LinkAuthentication.isBackendId(backend) ? "\"" + backend + "\"" : "an unnamed backend";
-                log.warnLimited("config-" + remote + "-" + backend, "Apolune rejected a configuration request from "
+                log.warnLimited("config-" + remote + "-" + backend, "Moonbase rejected a configuration request from "
                         + name + " at " + remote + " because " + rejection + ".");
                 if (backend != null) {
                     linked.remove(backend);
@@ -106,7 +105,7 @@ public final class ConfigAuthority implements AutoCloseable {
                 return;
             }
             if (linked.add(backend)) {
-                log.info("Apolune backend \"" + backend + "\" linked from " + remote);
+                log.info("Moonbase backend \"" + backend + "\" linked from " + remote);
             }
             byte[] bytes = encode(config, backend);
             exchange.getResponseHeaders().set("Cache-Control", "no-store");

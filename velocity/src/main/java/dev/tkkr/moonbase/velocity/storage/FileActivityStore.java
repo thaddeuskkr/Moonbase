@@ -1,6 +1,6 @@
-package dev.tkkr.apolune.velocity.storage;
+package dev.tkkr.moonbase.velocity.storage;
 
-import dev.tkkr.apolune.utility.PlayerActivity;
+import dev.tkkr.moonbase.utility.PlayerActivity;
 
 import java.io.IOException;
 import java.util.UUID;

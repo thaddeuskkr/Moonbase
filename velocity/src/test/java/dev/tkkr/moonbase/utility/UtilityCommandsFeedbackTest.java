@@ -1,6 +1,6 @@
-package dev.tkkr.apolune.utility;
+package dev.tkkr.moonbase.utility;
 
-import dev.tkkr.apolune.link.BackendSettings;
+import dev.tkkr.moonbase.link.BackendSettings;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -14,6 +14,7 @@ import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class UtilityCommandsFeedbackTest {
     private record Player(UUID id, String name) {
@@ -26,6 +27,161 @@ class UtilityCommandsFeedbackTest {
     private final List<String> addressed = new ArrayList<>();
     private final AtomicReference<UtilityCommands.Position> position =
             new AtomicReference<>(new UtilityCommands.Position("world", 1, 64, 2, 0, 0));
+    private final AtomicReference<BackendSettings> settings = new AtomicReference<>(new BackendSettings("", true, Map.of()));
+    private final java.util.Set<String> denied = new java.util.HashSet<>(java.util.Set.of(
+            "moonbase.bypass.teleport_delay", "moonbase.bypass.teleport_cooldown", "moonbase.bypass.item_blacklist",
+            "moonbase.homes.unlimited"));
+    private final List<Runnable> scheduled = new ArrayList<>();
+    private final java.util.concurrent.atomic.AtomicLong now = new java.util.concurrent.atomic.AtomicLong(1_000_000);
+    private final Clock clock = new Clock() {
+        @Override public java.time.ZoneId getZone() { return java.time.ZoneOffset.UTC; }
+        @Override public Clock withZone(java.time.ZoneId zone) { return this; }
+        @Override public java.time.Instant instant() { return java.time.Instant.ofEpochMilli(now.get()); }
+    };
+
+    private void configure(UtilitySettings utilities) {
+        settings.set(new BackendSettings("", true, Map.of(), java.util.Set.of(), utilities));
+    }
+
+    private static UtilitySettings utilities(String... properties) {
+        var values = new java.util.Properties();
+        for (int index = 0; index < properties.length; index += 2) {
+            values.setProperty(properties[index], properties[index + 1]);
+        }
+        return UtilitySettings.read(values);
+    }
+
+    /** Advances the clock and runs the scheduled game-thread tasks that are due, as a server tick loop would. */
+    private void advance(long millis) {
+        now.addAndGet(millis);
+        var due = new ArrayList<>(scheduled);
+        scheduled.clear();
+        due.forEach(Runnable::run);
+    }
+
+    @Test
+    void warmupMovesThePlayerAfterTheDelayAndCooldownBlocksTheNextTeleport() throws Exception {
+        configure(utilities("teleport.delay-seconds", "2", "teleport.cooldown-seconds", "30"));
+        var commands = commands();
+        commands.execute(alice, "sethome", new String[]{"base"});
+        output.clear();
+
+        commands.execute(alice, "home", new String[]{"base"});
+        assertEquals(List.of("Teleporting in 2 second(s). Don't move."), output);
+        advance(1_000);
+        assertEquals(1, output.size());
+        advance(1_000);
+        advance(250);
+        assertEquals("Teleported you to home base at 1.0, 64.0, 2.0 in world.", output.getLast());
+
+        commands.execute(alice, "spawn", new String[0]);
+        assertEquals("You must wait 30 more second(s) before teleporting again.", output.getLast());
+        denied.remove("moonbase.bypass.teleport_cooldown");
+        commands.execute(alice, "spawn", new String[0]);
+        assertEquals("Teleporting in 2 second(s). Don't move.", output.getLast());
+    }
+
+    @Test
+    void movingCancelsTheWarmupButJumpingInPlaceDoesNot() throws Exception {
+        configure(utilities("teleport.delay-seconds", "3"));
+        var commands = commands();
+        commands.execute(alice, "sethome", new String[]{"base"});
+        output.clear();
+
+        commands.execute(alice, "home", new String[]{"base"});
+        position.set(new UtilityCommands.Position("world", 1.2, 65, 2.1, 90, 10));
+        advance(250);
+        assertEquals(1, output.size());
+        position.set(new UtilityCommands.Position("world", 3, 64, 2, 0, 0));
+        advance(250);
+        assertEquals("Teleport cancelled because you moved.", output.getLast());
+        for (int tick = 0; tick < 20; tick++) {
+            advance(250);
+        }
+        assertEquals(2, output.size());
+    }
+
+    @Test
+    void velocityConfirmsItsOwnWarmup() throws Exception {
+        configure(utilities("teleport.delay-seconds", "1"));
+        var commands = commands();
+
+        String reply = commands.teleportAction(alice, dev.tkkr.moonbase.link.BackendActions.Type.TRAVEL_START, "");
+        String token = reply.split(" ")[0];
+        assertEquals("1000", reply.split(" ")[1]);
+        advance(1_000);
+        assertEquals(null, commands.teleportAction(alice, dev.tkkr.moonbase.link.BackendActions.Type.TRAVEL_CHECK, "other"));
+        assertEquals("", commands.teleportAction(alice, dev.tkkr.moonbase.link.BackendActions.Type.TRAVEL_CHECK, token));
+        assertEquals(null, commands.teleportAction(alice, dev.tkkr.moonbase.link.BackendActions.Type.TRAVEL_CHECK, token));
+    }
+
+    @Test
+    void homeLimitsFollowTheHighestTierAPlayerHolds() throws Exception {
+        configure(utilities("homes.default-limit", "1", "homes.limit.vip", "2", "homes.limit.staff", "5"));
+        denied.add("moonbase.homes.vip");
+        denied.add("moonbase.homes.staff");
+        var commands = commands();
+
+        commands.execute(alice, "sethome", new String[]{"one"});
+        commands.execute(alice, "sethome", new String[]{"two"});
+        assertEquals("You can only set 1 home(s). Remove one with /delhome or replace an existing one.", output.getLast());
+        commands.execute(alice, "sethome", new String[]{"one"});
+        assertEquals("Home one moved from 1.0, 64.0, 2.0 in world to 1.0, 64.0, 2.0 in world.", output.getLast());
+        denied.remove("moonbase.homes.vip");
+        commands.execute(alice, "sethome", new String[]{"two"});
+        commands.execute(alice, "sethome", new String[]{"three"});
+        assertEquals("You can only set 2 home(s). Remove one with /delhome or replace an existing one.", output.getLast());
+        denied.remove("moonbase.homes.unlimited");
+        commands.execute(alice, "sethome", new String[]{"three"});
+        assertEquals("Home three set to your current location at 1.0, 64.0, 2.0 in world.", output.getLast());
+    }
+
+    @Test
+    void disabledCommandsCoverTheirAliases() throws Exception {
+        configure(utilities("disabled-commands", "god,near", "homes.bed-or-spawn-fallback", "false"));
+        var commands = commands();
+
+        commands.execute(alice, "tgm", new String[0]);
+        commands.execute(alice, "nearby", new String[0]);
+        commands.execute(alice, "home", new String[0]);
+
+        assertEquals(List.of("That command is disabled on this server.", "That command is disabled on this server.",
+                "You have not set a home. Use /sethome to set one."), output);
+        assertTrue(settings.get().overrides("gamemode") == false && !settings.get().available("godmode"));
+    }
+
+    @Test
+    void itemSpeedAndRepairLimitsAreEnforced() throws Exception {
+        configure(utilities("max-item-amount", "16", "item-blacklist", "bedrock", "max-walk-speed", "4",
+                "repair-enchanted", "false"));
+        var commands = commands();
+
+        commands.execute(alice, "item", new String[]{"diamond", "32"});
+        commands.execute(alice, "give", new String[]{"Bob", "bedrock"});
+        commands.execute(alice, "speed", new String[]{"5"});
+        commands.execute(alice, "repair", new String[0]);
+        denied.remove("moonbase.bypass.item_blacklist");
+        commands.execute(alice, "item", new String[]{"bedrock"});
+
+        assertEquals(List.of("You can only spawn up to 16 items at once.",
+                "minecraft:bedrock cannot be spawned on this server.",
+                "That speed is too high. The highest allowed is 4.",
+                "Enchanted items cannot be repaired on this server.",
+                "Giving 1 of minecraft:bedrock."), output);
+    }
+
+    @Test
+    void motdAndRulesShowTheirConfiguredLines() throws Exception {
+        configure(utilities("motd", "Hello <name>\nSecond line", "rules", "", "motd-on-join", "true"));
+        var commands = commands();
+
+        commands.execute(alice, "motd", new String[0]);
+        commands.execute(alice, "rules", new String[0]);
+        commands.connected(bob);
+
+        assertEquals(List.of("Hello Alice", "Second line", "No rules have been configured.", "Hello Bob",
+                "Second line"), output);
+    }
 
     @Test
     void togglesDescribeTheirOwnSetting() throws Exception {
@@ -74,7 +230,7 @@ class UtilityCommandsFeedbackTest {
     }
 
     @Test
-    void teleportRequestsUseTheEssentialsFlow() throws Exception {
+    void teleportRequestsAskTheRecipientFirst() throws Exception {
         var commands = commands();
 
         commands.execute(alice, "tpa", new String[]{"Bob"});
@@ -88,7 +244,7 @@ class UtilityCommandsFeedbackTest {
     }
 
     @Test
-    void essentialsAliasesImplyTheirArgument() throws Exception {
+    void shortAliasesImplyTheirArgument() throws Exception {
         var commands = commands();
 
         commands.execute(alice, "gmc", new String[0]);
@@ -103,7 +259,7 @@ class UtilityCommandsFeedbackTest {
     }
 
     @Test
-    void essentialsTargetsReachOtherPlayersByPrefixAndWildcard() throws Exception {
+    void targetsReachOtherPlayersByPrefixAndWildcard() throws Exception {
         var commands = commands();
 
         commands.execute(alice, "heal", new String[]{"bo"});
@@ -118,8 +274,7 @@ class UtilityCommandsFeedbackTest {
     }
 
     private UtilityCommands<Player> commands() throws Exception {
-        return new UtilityCommands<>(platform(), () -> new BackendSettings("", true, 60, Map.of()), directory,
-                false, Clock.systemUTC(), ignored -> {});
+        return new UtilityCommands<>(platform(), settings::get, directory, false, clock, ignored -> {});
     }
 
     @SuppressWarnings("unchecked")
@@ -132,13 +287,20 @@ class UtilityCommandsFeedbackTest {
                             || args[0] instanceof String name && name.equalsIgnoreCase(player.name())).findFirst().orElse(null);
                     case "players" -> List.of(alice, bob);
                     case "canSee" -> true;
-                    case "allowed", "teleport", "operation", "gameplay", "ability" -> true;
+                    case "allowed" -> !denied.contains((String) args[1]);
+                    case "teleport", "operation", "gameplay", "ability" -> true;
+                    case "schedule" -> {
+                        scheduled.add((Runnable) args[1]);
+                        yield null;
+                    }
                     case "position" -> position.get();
-                    case "world" -> position.get();
+                    case "world", "spawn" -> position.get();
+                    case "bed" -> null;
                     case "itemId" -> ((String) args[1]).isEmpty() ? "minecraft:stick" : "minecraft:" + args[1];
                     case "current" -> switch ((String) args[1]) {
                         case "walkspeed" -> "2";
                         case "gamemode" -> "survival";
+                        case "enchanted" -> "true";
                         default -> null;
                     };
                     case "message" -> {

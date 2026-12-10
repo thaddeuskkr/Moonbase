@@ -1,8 +1,8 @@
-package dev.tkkr.apolune.velocity;
+package dev.tkkr.moonbase.velocity;
 
-import dev.tkkr.apolune.velocity.config.ResponseKey;
-import dev.tkkr.apolune.velocity.config.ResponseMessages;
-import dev.tkkr.apolune.velocity.service.ResponseService;
+import dev.tkkr.moonbase.velocity.config.ResponseKey;
+import dev.tkkr.moonbase.velocity.config.ResponseMessages;
+import dev.tkkr.moonbase.velocity.service.ResponseService;
 
 import java.util.Arrays;
 import java.util.stream.Collectors;

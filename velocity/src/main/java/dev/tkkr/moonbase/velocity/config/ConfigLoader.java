@@ -1,4 +1,4 @@
-package dev.tkkr.apolune.velocity.config;
+package dev.tkkr.moonbase.velocity.config;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.DeserializationFeature;
@@ -30,19 +30,19 @@ public final class ConfigLoader {
                 ? mapper.readTree(originalSettings.toFile()) : root;
         migrateLifecycleNotifications(previous, config);
         config.messages = loadMessages(mapper.readTree(messages.contents()));
-        String mariaUrl = System.getenv("APOLUNE_MARIADB_URL");
+        String mariaUrl = System.getenv("MOONBASE_MARIADB_URL");
         if (mariaUrl != null && !mariaUrl.isBlank()) {
             config.mariadb.jdbcUrl = mariaUrl;
         }
-        String mariaUsername = System.getenv("APOLUNE_MARIADB_USERNAME");
+        String mariaUsername = System.getenv("MOONBASE_MARIADB_USERNAME");
         if (mariaUsername != null && !mariaUsername.isBlank()) {
             config.mariadb.username = mariaUsername;
         }
-        String mariaPassword = System.getenv("APOLUNE_MARIADB_PASSWORD");
+        String mariaPassword = System.getenv("MOONBASE_MARIADB_PASSWORD");
         if (mariaPassword != null) {
             config.mariadb.password = mariaPassword;
         }
-        String rabbitUri = System.getenv("APOLUNE_RABBITMQ_URI");
+        String rabbitUri = System.getenv("MOONBASE_RABBITMQ_URI");
         if (rabbitUri != null && !rabbitUri.isBlank()) {
             config.rabbitmq.uri = rabbitUri;
         }

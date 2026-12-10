@@ -1,6 +1,6 @@
-package dev.tkkr.apolune.fabric.test;
+package dev.tkkr.moonbase.fabric.test;
 
-import dev.tkkr.apolune.minecraft.MinecraftVanish;
+import dev.tkkr.moonbase.minecraft.MinecraftVanish;
 import net.minecraft.SharedConstants;
 import net.minecraft.server.Bootstrap;
 import net.minecraft.server.MinecraftServer;

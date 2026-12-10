@@ -1,4 +1,4 @@
-package dev.tkkr.apolune.velocity.storage;
+package dev.tkkr.moonbase.velocity.storage;
 
 import java.io.IOException;
 import java.nio.file.Files;

@@ -1,14 +1,15 @@
-package dev.tkkr.apolune.velocity.config;
+package dev.tkkr.moonbase.velocity.config;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
-import dev.tkkr.apolune.core.model.ChannelDefinition;
-import dev.tkkr.apolune.core.model.ChannelScope;
-import dev.tkkr.apolune.core.service.ChannelRegistry;
-import dev.tkkr.apolune.core.service.ChatPolicy;
-import dev.tkkr.apolune.velocity.Permissions;
+import dev.tkkr.moonbase.core.model.ChannelDefinition;
+import dev.tkkr.moonbase.core.model.ChannelScope;
+import dev.tkkr.moonbase.core.service.ChannelRegistry;
+import dev.tkkr.moonbase.core.service.ChatPolicy;
+import dev.tkkr.moonbase.velocity.Permissions;
 
 import java.time.Duration;
-import dev.tkkr.apolune.utility.UtilityCommands;
+import dev.tkkr.moonbase.utility.UtilityCommands;
+import dev.tkkr.moonbase.utility.UtilitySettings;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -43,18 +44,60 @@ public final class AppConfig {
     }
 
     public static final class Utilities {
+        private static final UtilitySettings DEFAULTS = UtilitySettings.DEFAULTS;
         public boolean enabled = true;
-        public int teleportRequestTimeoutSeconds = 60;
+        public List<String> disabledCommands = new ArrayList<>();
         public List<String> vanillaOverrides = new ArrayList<>(UtilityCommands.VANILLA_OVERRIDES);
         public Map<String, List<String>> serverVanillaOverrides = new LinkedHashMap<>();
+        public Teleport teleport = new Teleport();
+        public Homes homes = new Homes();
+        public Warps warps = new Warps();
+        public int nearRadius = DEFAULTS.nearRadius();
+        public int maxWalkSpeed = DEFAULTS.maxWalkSpeed();
+        public int maxFlySpeed = DEFAULTS.maxFlySpeed();
+        public int maxItemAmount = DEFAULTS.maxItemAmount();
+        public List<String> itemBlacklist = new ArrayList<>();
+        public boolean repairEnchanted = DEFAULTS.repairEnchanted();
+        public List<String> motd = new ArrayList<>(DEFAULTS.motd());
+        public List<String> rules = new ArrayList<>(DEFAULTS.rules());
+        public boolean motdOnJoin = DEFAULTS.motdOnJoin();
+        @JsonIgnore
+        private UtilitySettings settings = DEFAULTS;
 
-        /** The vanilla commands Apolune replaces on {@code server}, from its entry or the network default. */
+        public static final class Teleport {
+            public int requestTimeoutSeconds = DEFAULTS.teleport().requestTimeoutSeconds();
+            public int delaySeconds = DEFAULTS.teleport().delaySeconds();
+            public boolean cancelOnMove = DEFAULTS.teleport().cancelOnMove();
+            public int cooldownSeconds = DEFAULTS.teleport().cooldownSeconds();
+            public boolean backOnDeath = DEFAULTS.teleport().backOnDeath();
+        }
+
+        public static final class Homes {
+            public int defaultLimit = DEFAULTS.homes().defaultLimit();
+            public Map<String, Integer> limits = new LinkedHashMap<>();
+            public boolean bedOrSpawnFallback = DEFAULTS.homes().bedOrSpawnFallback();
+        }
+
+        public static final class Warps {
+            public boolean perWarpPermissions = DEFAULTS.perWarpPermissions();
+        }
+
+        /** The validated utility settings that Velocity applies and sends to linked backends. */
+        public UtilitySettings settings() {
+            return settings;
+        }
+
+        /** The vanilla commands Moonbase replaces on {@code server}, from its entry or the network default. */
         public Set<String> vanillaOverrides(String server) {
             List<String> names = serverVanillaOverrides.getOrDefault(server, vanillaOverrides);
             return names.stream().map(name -> name.toLowerCase(Locale.ROOT)).collect(Collectors.toUnmodifiableSet());
         }
 
-        void validateOverrides() {
+        void validate() {
+            if (vanillaOverrides == null || serverVanillaOverrides == null
+                    || serverVanillaOverrides.values().stream().anyMatch(java.util.Objects::isNull)) {
+                throw new IllegalArgumentException("utilities.vanilla-overrides and its server entries must be lists");
+            }
             java.util.stream.Stream.concat(vanillaOverrides.stream(),
                             serverVanillaOverrides.values().stream().flatMap(List::stream))
                     .filter(name -> !UtilityCommands.VANILLA_OVERRIDES.contains(name.toLowerCase(Locale.ROOT)))
@@ -62,6 +105,20 @@ public final class AppConfig {
                         throw new IllegalArgumentException("utilities.vanilla-overrides cannot include " + name
                                 + "; use " + String.join(", ", UtilityCommands.VANILLA_OVERRIDES));
                     });
+            if (disabledCommands == null || teleport == null || homes == null || homes.limits == null || warps == null
+                    || itemBlacklist == null || motd == null || rules == null) {
+                throw new IllegalArgumentException("utilities settings cannot be empty; remove a key to use its default");
+            }
+            try {
+                settings = new UtilitySettings(new java.util.HashSet<>(disabledCommands),
+                        new UtilitySettings.Teleport(teleport.requestTimeoutSeconds, teleport.delaySeconds,
+                                teleport.cancelOnMove, teleport.cooldownSeconds, teleport.backOnDeath),
+                        new UtilitySettings.Homes(homes.defaultLimit, homes.limits, homes.bedOrSpawnFallback),
+                        warps.perWarpPermissions, nearRadius, maxWalkSpeed, maxFlySpeed, maxItemAmount,
+                        new java.util.HashSet<>(itemBlacklist), repairEnchanted, motd, rules, motdOnJoin);
+            } catch (IllegalArgumentException | NullPointerException invalid) {
+                throw new IllegalArgumentException("utilities." + invalid.getMessage(), invalid);
+            }
         }
     }
 
@@ -70,14 +127,10 @@ public final class AppConfig {
                 || backendLink.port < 1 || backendLink.port > 65535) {
             throw new IllegalArgumentException("Invalid backend-link bind address");
         }
-        if (utilities.teleportRequestTimeoutSeconds < 5 || utilities.teleportRequestTimeoutSeconds > 600) {
-            throw new IllegalArgumentException("utilities.teleport-request-timeout-seconds must be between 5 and 600");
+        if (utilities == null) {
+            throw new IllegalArgumentException("utilities cannot be empty");
         }
-        if (utilities.vanillaOverrides == null || utilities.serverVanillaOverrides == null
-                || utilities.serverVanillaOverrides.values().stream().anyMatch(java.util.Objects::isNull)) {
-            throw new IllegalArgumentException("utilities.vanilla-overrides and its server entries must be lists");
-        }
-        utilities.validateOverrides();
+        utilities.validate();
         if (instanceId == null || instanceId.isBlank()) {
             throw new IllegalArgumentException("instance-id cannot be blank");
         }
@@ -261,10 +314,10 @@ public final class AppConfig {
     public static final class MariaDb {
         public boolean enabled;
         public boolean fallbackToMemory = false;
-        public String jdbcUrl = "jdbc:mariadb://127.0.0.1:3306/apolune";
-        public String username = "apolune";
+        public String jdbcUrl = "jdbc:mariadb://127.0.0.1:3306/moonbase";
+        public String username = "moonbase";
         public String password = "";
-        public String tablePrefix = "apolune";
+        public String tablePrefix = "moonbase";
         public int maximumPoolSize = 8;
         public int minimumIdle = 2;
         public long connectionTimeoutMillis = 10_000;
@@ -281,8 +334,8 @@ public final class AppConfig {
         public boolean enabled = false;
         public boolean fallbackToLocal = true;
         public String uri = "amqp://guest:guest@127.0.0.1:5672/%2f";
-        public String exchange = "apolune.events";
-        public String queuePrefix = "apolune.velocity";
+        public String exchange = "moonbase.events";
+        public String queuePrefix = "moonbase.velocity";
         public long publishConfirmTimeoutMillis = 5_000;
     }
 
@@ -292,7 +345,7 @@ public final class AppConfig {
 
     public static final class Formats {
         public String chatClear = "<gray><target> chat was cleared by <prefix><name><suffix>.</gray>";
-        public String responsePrefix = "<color:#9333ea><bold>Apolune</bold></color> "
+        public String responsePrefix = "<color:#9333ea><bold>Moonbase</bold></color> "
                 + "<color:#767676><bold>»</bold></color> ";
         public String me = "<color:#767676>* </color><prefix><name><suffix> <message>";
         public String directIncoming = "<color:#6197fa>[<color:#cccccc>You</color> "

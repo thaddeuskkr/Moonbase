@@ -1,0 +1,227 @@
+package dev.tkkr.moonbase.utility;
+
+import java.util.Arrays;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Properties;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.TreeSet;
+import java.util.function.Predicate;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
+
+/**
+ * Operator settings for the utility commands. Velocity distributes them to linked backends, and standalone backends
+ * read them from {@code config.properties}. Both use the property names in {@link #write} and {@link #read}.
+ */
+public record UtilitySettings(Set<String> disabledCommands, Teleport teleport, Homes homes, boolean perWarpPermissions,
+                              int nearRadius, int maxWalkSpeed, int maxFlySpeed, int maxItemAmount,
+                              Set<String> itemBlacklist, boolean repairEnchanted, List<String> motd, List<String> rules,
+                              boolean motdOnJoin) {
+    private static final Pattern TIER = Pattern.compile("[a-z0-9_-]{1,32}");
+    private static final Pattern ITEM = Pattern.compile("[a-z0-9_.-]+:[a-z0-9_./-]+");
+
+    public static final UtilitySettings DEFAULTS = new UtilitySettings(Set.of(),
+            new Teleport(60, 0, true, 0, true), new Homes(3, Map.of(), true), false,
+            200, 10, 10, 64, Set.of(), true, List.of("<gray>Welcome, <name>!</gray>"), List.of(), false);
+
+    /**
+     * {@code delaySeconds} is the warmup before a player's own travel command moves them, and {@code cooldownSeconds}
+     * the wait between those teleports.
+     */
+    public record Teleport(int requestTimeoutSeconds, int delaySeconds, boolean cancelOnMove, int cooldownSeconds,
+                           boolean backOnDeath) {
+        public Teleport {
+            range("teleport.request-timeout-seconds", requestTimeoutSeconds, 5, 600);
+            range("teleport.delay-seconds", delaySeconds, 0, 60);
+            range("teleport.cooldown-seconds", cooldownSeconds, 0, 3600);
+        }
+    }
+
+    /** {@code limits} maps a tier, granted as {@code moonbase.homes.<tier>}, to the number of homes it allows. */
+    public record Homes(int defaultLimit, Map<String, Integer> limits, boolean bedOrSpawnFallback) {
+        public Homes {
+            range("homes.default-limit", defaultLimit, 0, 1000);
+            limits.forEach((tier, limit) -> {
+                if (tier == null || !TIER.matcher(tier).matches()) {
+                    throw new IllegalArgumentException("homes.limits tier " + tier
+                            + " must be 1-32 lowercase letters, numbers, underscores, or hyphens");
+                }
+                if (limit == null) {
+                    throw new IllegalArgumentException("homes.limits." + tier + " must be a number");
+                }
+                range("homes.limits." + tier, limit, 0, 1000);
+            });
+            limits = Map.copyOf(limits);
+        }
+
+        /**
+         * The number of homes a player may have: the highest of the default and every tier they hold, or
+         * {@link Integer#MAX_VALUE} with {@code moonbase.homes.unlimited}.
+         */
+        public int limit(Predicate<String> permitted) {
+            if (permitted.test("moonbase.homes.unlimited")) {
+                return Integer.MAX_VALUE;
+            }
+            int limit = defaultLimit;
+            for (var tier : limits.entrySet()) {
+                if (tier.getValue() > limit && permitted.test("moonbase.homes." + tier.getKey())) {
+                    limit = tier.getValue();
+                }
+            }
+            return limit;
+        }
+    }
+
+    public UtilitySettings {
+        disabledCommands = disabledCommands.stream().map(name -> name.strip().toLowerCase(Locale.ROOT))
+                .collect(Collectors.toUnmodifiableSet());
+        disabledCommands.stream().filter(name -> !UtilityCommands.COMMANDS.contains(name)).findFirst().ifPresent(name -> {
+            throw new IllegalArgumentException("disabled-commands cannot include " + name
+                    + "; it is not an Moonbase utility command");
+        });
+        range("near-radius", nearRadius, 1, 1000);
+        range("max-walk-speed", maxWalkSpeed, 1, 10);
+        range("max-fly-speed", maxFlySpeed, 1, 10);
+        range("max-item-amount", maxItemAmount, 1, 2304);
+        itemBlacklist = itemBlacklist.stream().map(UtilitySettings::itemId).collect(Collectors.toUnmodifiableSet());
+        motd = lines("motd", motd);
+        rules = lines("rules", rules);
+    }
+
+    /** Reports whether {@code command}, or the command it is an alias of, is disabled. */
+    public boolean disabled(String command) {
+        if (disabledCommands.isEmpty()) {
+            return false;
+        }
+        String canonical = UtilityCommands.canonical(command.toLowerCase(Locale.ROOT));
+        return disabledCommands.stream().anyMatch(name -> UtilityCommands.canonical(name).equals(canonical));
+    }
+
+    /** Reports whether the namespaced item ID, such as {@code minecraft:bedrock}, cannot be spawned. */
+    public boolean blacklisted(String item) {
+        return itemBlacklist.contains(item.toLowerCase(Locale.ROOT));
+    }
+
+    /** Writes these settings as flat property names, such as {@code teleport.delay-seconds}. */
+    public void write(Properties values) {
+        values.setProperty("disabled-commands", String.join(",", new TreeSet<>(disabledCommands)));
+        values.setProperty("teleport.request-timeout-seconds", Integer.toString(teleport.requestTimeoutSeconds()));
+        values.setProperty("teleport.delay-seconds", Integer.toString(teleport.delaySeconds()));
+        values.setProperty("teleport.cancel-on-move", Boolean.toString(teleport.cancelOnMove()));
+        values.setProperty("teleport.cooldown-seconds", Integer.toString(teleport.cooldownSeconds()));
+        values.setProperty("teleport.back-on-death", Boolean.toString(teleport.backOnDeath()));
+        values.setProperty("homes.default-limit", Integer.toString(homes.defaultLimit()));
+        homes.limits().forEach((tier, limit) -> values.setProperty("homes.limit." + tier, Integer.toString(limit)));
+        values.setProperty("homes.bed-or-spawn-fallback", Boolean.toString(homes.bedOrSpawnFallback()));
+        values.setProperty("warps.per-warp-permissions", Boolean.toString(perWarpPermissions));
+        values.setProperty("near-radius", Integer.toString(nearRadius));
+        values.setProperty("max-walk-speed", Integer.toString(maxWalkSpeed));
+        values.setProperty("max-fly-speed", Integer.toString(maxFlySpeed));
+        values.setProperty("max-item-amount", Integer.toString(maxItemAmount));
+        values.setProperty("item-blacklist", String.join(",", new TreeSet<>(itemBlacklist)));
+        values.setProperty("repair-enchanted", Boolean.toString(repairEnchanted));
+        values.setProperty("motd", String.join("\n", motd));
+        values.setProperty("rules", String.join("\n", rules));
+        values.setProperty("motd-on-join", Boolean.toString(motdOnJoin));
+    }
+
+    /** Reads settings written by {@link #write}, using the default for each missing property. */
+    public static UtilitySettings read(Properties values) {
+        UtilitySettings defaults = DEFAULTS;
+        Map<String, Integer> limits = new TreeMap<>();
+        for (String key : values.stringPropertyNames()) {
+            if (key.startsWith("homes.limit.")) {
+                limits.put(key.substring("homes.limit.".length()), number(values, key, 0));
+            }
+        }
+        return new UtilitySettings(list(values.getProperty("disabled-commands", "")),
+                new Teleport(number(values, "teleport.request-timeout-seconds", defaults.teleport.requestTimeoutSeconds()),
+                        number(values, "teleport.delay-seconds", defaults.teleport.delaySeconds()),
+                        flag(values, "teleport.cancel-on-move", defaults.teleport.cancelOnMove()),
+                        number(values, "teleport.cooldown-seconds", defaults.teleport.cooldownSeconds()),
+                        flag(values, "teleport.back-on-death", defaults.teleport.backOnDeath())),
+                new Homes(number(values, "homes.default-limit", defaults.homes.defaultLimit()), limits,
+                        flag(values, "homes.bed-or-spawn-fallback", defaults.homes.bedOrSpawnFallback())),
+                flag(values, "warps.per-warp-permissions", defaults.perWarpPermissions),
+                number(values, "near-radius", defaults.nearRadius),
+                number(values, "max-walk-speed", defaults.maxWalkSpeed),
+                number(values, "max-fly-speed", defaults.maxFlySpeed),
+                number(values, "max-item-amount", defaults.maxItemAmount),
+                list(values.getProperty("item-blacklist", "")),
+                flag(values, "repair-enchanted", defaults.repairEnchanted),
+                text(values, "motd", defaults.motd), text(values, "rules", defaults.rules),
+                flag(values, "motd-on-join", defaults.motdOnJoin));
+    }
+
+    /** The default properties for a new standalone {@code config.properties}, in their documented order. */
+    public static Map<String, String> defaultProperties() {
+        Properties values = new Properties();
+        DEFAULTS.write(values);
+        var ordered = new LinkedHashMap<String, String>();
+        for (String key : List.of("disabled-commands", "teleport.request-timeout-seconds", "teleport.delay-seconds",
+                "teleport.cancel-on-move", "teleport.cooldown-seconds", "teleport.back-on-death", "homes.default-limit",
+                "homes.bed-or-spawn-fallback", "warps.per-warp-permissions", "near-radius", "max-walk-speed",
+                "max-fly-speed", "max-item-amount", "item-blacklist", "repair-enchanted", "motd", "rules",
+                "motd-on-join")) {
+            ordered.put(key, values.getProperty(key));
+        }
+        return ordered;
+    }
+
+    private static String itemId(String item) {
+        String id = item == null ? "" : item.strip().toLowerCase(Locale.ROOT);
+        id = id.contains(":") ? id : "minecraft:" + id;
+        if (!ITEM.matcher(id).matches()) {
+            throw new IllegalArgumentException("item-blacklist entry " + item + " is not an item ID");
+        }
+        return id;
+    }
+
+    private static List<String> lines(String name, List<String> lines) {
+        if (lines.stream().anyMatch(java.util.Objects::isNull)) {
+            throw new IllegalArgumentException(name + " lines cannot be empty values; use '' for a blank line");
+        }
+        return List.copyOf(lines);
+    }
+
+    private static void range(String name, int value, int minimum, int maximum) {
+        if (value < minimum || value > maximum) {
+            throw new IllegalArgumentException(name + " must be between " + minimum + " and " + maximum);
+        }
+    }
+
+    private static int number(Properties values, String key, int fallback) {
+        String value = values.getProperty(key);
+        try {
+            return value == null ? fallback : Integer.parseInt(value.strip());
+        } catch (NumberFormatException malformed) {
+            throw new IllegalArgumentException(key + " must be a whole number");
+        }
+    }
+
+    private static boolean flag(Properties values, String key, boolean fallback) {
+        String value = values.getProperty(key);
+        if (value == null) {
+            return fallback;
+        }
+        return switch (value.strip().toLowerCase(Locale.ROOT)) {
+            case "true" -> true;
+            case "false" -> false;
+            default -> throw new IllegalArgumentException(key + " must be true or false");
+        };
+    }
+
+    private static Set<String> list(String value) {
+        return Arrays.stream(value.split(",")).map(String::strip).filter(name -> !name.isEmpty())
+                .collect(Collectors.toSet());
+    }
+
+    private static List<String> text(Properties values, String key, List<String> fallback) {
+        String value = values.getProperty(key);
+        return value == null ? fallback : value.isEmpty() ? List.of() : List.of(value.split("\n", -1));
+    }
+}

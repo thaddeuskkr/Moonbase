@@ -1,7 +1,7 @@
 instance-id: velocity-1
 default-channel: local
 
-# Enable this on Velocity and set APOLUNE_LINK_SECRET on both sides.
+# Enable this on Velocity and set MOONBASE_LINK_SECRET on both sides.
 backend-link:
   enabled: false
   bind-host: 127.0.0.1
@@ -9,15 +9,63 @@ backend-link:
 
 utilities:
   enabled: true
-  teleport-request-timeout-seconds: 60
-  # Vanilla commands that Apolune replaces for players, EssentialsX style. Vanilla stays available as
-  # /minecraft:<command>, and the console, command blocks, and datapack functions keep using vanilla.
+  # Utility commands players cannot use or see, on Velocity and every linked server. Naming a command
+  # disables its aliases and its /moonbase: name too, for example [near, tpa].
+  disabled-commands: []
+  # Vanilla commands that Moonbase replaces for players. Vanilla stays available as /minecraft:<command>,
+  # and the console, command blocks, and datapack functions keep using vanilla.
   # Remove a name to keep the vanilla command. tp also covers /teleport.
   vanilla-overrides: [gamemode, give, time, weather, clear, xp, enchant, tp, list]
   # Per-server replacements for vanilla-overrides, keyed by the server name in velocity.toml, for example:
   #   creative: [gamemode, give]
   #   minigames: []
   server-vanilla-overrides: {}
+
+  teleport:
+    request-timeout-seconds: 60
+    # Warmup before /home, /warp, /spawn, /bed, /back, and accepted teleport requests move a player.
+    # It runs on the player's current server. Bypass: moonbase.bypass.teleport_delay
+    delay-seconds: 0
+    # Moving during the warmup cancels the teleport.
+    cancel-on-move: true
+    # Wait between those teleports. Bypass: moonbase.bypass.teleport_cooldown
+    cooldown-seconds: 0
+    # Let /back return to where a player died. Players also need moonbase.command.back.death.
+    back-on-death: true
+
+  homes:
+    # Homes each player can set. Grant moonbase.homes.<tier> for a tier's limit below, or
+    # moonbase.homes.unlimited for no limit. A player gets the highest limit they qualify for.
+    default-limit: 3
+    # For example:
+    #   vip: 5
+    #   staff: 10
+    limits: {}
+    # With no homes, /home goes to the player's bed, then spawn. Set false to report that they have no homes.
+    bed-or-spawn-fallback: true
+
+  warps:
+    # Require moonbase.warps.<name> to use, list, or inspect each warp.
+    per-warp-permissions: false
+
+  # How far /near looks for players, in blocks.
+  near-radius: 200
+  # Highest speed /speed, /walkspeed, and /flyspeed accept, from 1 to 10.
+  max-walk-speed: 10
+  max-fly-speed: 10
+  # Most items /item and /give hand out at once, up to 2304.
+  max-item-amount: 64
+  # Items /item and /give refuse, for example [bedrock, barrier]. Bypass: moonbase.bypass.item_blacklist
+  item-blacklist: []
+  # Let /repair fix enchanted items.
+  repair-enchanted: true
+
+  # MiniMessage lines for /motd and /rules. <name> is the player's name.
+  motd:
+  - '<gray>Welcome, <name>!</gray>'
+  rules: []
+  # Show the motd when a player joins the network, or a standalone server.
+  motd-on-join: false
 
 chat:
   # Hide the client's unsecured chat warning on login and server switches. Requires PacketEvents on Velocity.
@@ -33,7 +81,7 @@ chat:
   max-delivery-age-millis: 30000
 
 notifications:
-  # Viewers with apolune.bypass.global_player_notifications always receive global
+  # Viewers with moonbase.bypass.global_player_notifications always receive global
   # network join/leave notices and server-switch notices from every server.
   local-join: true
   local-leave: true
@@ -73,12 +121,12 @@ mariadb:
   # teleport-preferences.properties and renames each with an .imported suffix.
   enabled: false
   fallback-to-memory: false
-  # APOLUNE_MARIADB_URL, APOLUNE_MARIADB_USERNAME, and APOLUNE_MARIADB_PASSWORD
+  # MOONBASE_MARIADB_URL, MOONBASE_MARIADB_USERNAME, and MOONBASE_MARIADB_PASSWORD
   # override these values, keeping production credentials out of this file.
-  jdbc-url: jdbc:mariadb://127.0.0.1:3306/apolune
-  username: apolune
+  jdbc-url: jdbc:mariadb://127.0.0.1:3306/moonbase
+  username: moonbase
   password: ''
-  table-prefix: apolune
+  table-prefix: moonbase
   maximum-pool-size: 8
   minimum-idle: 2
   connection-timeout-millis: 10000
@@ -95,8 +143,8 @@ rabbitmq:
   enabled: false
   fallback-to-local: true
   uri: amqp://guest:guest@127.0.0.1:5672/%2f
-  exchange: apolune.events
-  queue-prefix: apolune.velocity
+  exchange: moonbase.events
+  queue-prefix: moonbase.velocity
   publish-confirm-timeout-millis: 5000
 
 liberty-bans:
@@ -104,9 +152,9 @@ liberty-bans:
   fail-closed: true
 
 formats:
-  # Use <apolune_prefix> in any chat or notification format to add the response prefix.
+  # Use <moonbase_prefix> in any chat or notification format to add the response prefix.
   # Prepended to every command response. Set to '' to disable it.
-  response-prefix: '<color:#9333ea><bold>Apolune</bold></color> <color:#767676><bold>»</bold></color> '
+  response-prefix: '<color:#9333ea><bold>Moonbase</bold></color> <color:#767676><bold>»</bold></color> '
   # /me follows the sender's active channel. Available placeholders are
   # <prefix>, <name>, <suffix>, <target> (or <channel>), and <message>.
   me: '<color:#767676>* </color><prefix><name><suffix> <message>'
@@ -126,7 +174,7 @@ formats:
   join: '<yellow><name> joined the game</yellow>'
   leave: '<yellow><name> left the game</yellow>'
   # Sent once per server switch, only to viewers with
-  # apolune.bypass.global_player_notifications. Placeholders: <user> (or <name>),
+  # moonbase.bypass.global_player_notifications. Placeholders: <user> (or <name>),
   # <old_server>, and <new_server>.
   server-switch: '<yellow><user> left <old_server> and joined <new_server>.</yellow>'
 
