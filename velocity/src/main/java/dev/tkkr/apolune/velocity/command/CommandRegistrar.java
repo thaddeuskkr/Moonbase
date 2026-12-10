@@ -183,7 +183,7 @@ public final class CommandRegistrar {
         add(specs, rootChildren, "socialspy", "socialspy", Permissions.command("socialspy"),
                 new SocialSpyCommand(spies, responses),
                 "/apolune socialspy [on|off]",
-                "View eligible messages that you would not normally receive.",
+                "Toggle social spy to view eligible messages you would otherwise miss. Use on or off to set it explicitly.",
                 "spy");
 
         for (var channel : channels.all()) {

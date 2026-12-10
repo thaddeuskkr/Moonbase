@@ -77,6 +77,31 @@ class StandaloneChatTest {
         }
     }
 
+    @Test
+    void socialSpyTogglesWithoutAnArgumentAndSetsExplicitValues() throws Exception {
+        try (var link = BackendLink.start(new BackendSettings("", true, 60, Map.of()), ignored -> {})) {
+            var chat = new StandaloneChat<>(platform(), link, directory, Clock.systemUTC(), ignored -> {});
+
+            run(chat, guest, "spy");
+            run(chat, alice, "msg", "Bob", "toggled on");
+            assertTrue(guest.heard("toggled on"));
+
+            run(chat, guest, "socialspy");
+            run(chat, alice, "msg", "Bob", "toggled off");
+            assertFalse(guest.heard("toggled off"));
+
+            run(chat, guest, "socialspy", "on");
+            run(chat, guest, "socialspy", "on");
+            run(chat, alice, "msg", "Bob", "explicitly enabled");
+            assertTrue(guest.heard("explicitly enabled"));
+
+            run(chat, guest, "socialspy", "off");
+            run(chat, guest, "socialspy", "off");
+            run(chat, alice, "msg", "Bob", "explicitly disabled");
+            assertFalse(guest.heard("explicitly disabled"));
+        }
+    }
+
     private void run(StandaloneChat<Player> chat, Player actor, String alias, String... args) {
         chat.execute(actor, alias, args, UtilityCommands.COMMANDS);
     }
@@ -89,7 +114,8 @@ class StandaloneChatTest {
                     case "id" -> ((Player) args[0]).id();
                     case "name" -> ((Player) args[0]).name();
                     case "players" -> players;
-                    case "allowed" -> StandaloneChat.publiclyAvailable((String) args[1]);
+                    case "allowed" -> StandaloneChat.publiclyAvailable((String) args[1])
+                            || (args[0] == guest && args[1].equals(StandaloneChat.permission("socialspy")));
                     case "canSee" -> true;
                     case "find" -> players.stream().filter(player ->
                             player.id().equals(args[0]) || player.name().equals(args[0])).findFirst().orElse(null);
