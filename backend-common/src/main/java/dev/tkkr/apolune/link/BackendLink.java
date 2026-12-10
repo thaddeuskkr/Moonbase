@@ -90,6 +90,13 @@ public final class BackendLink implements AutoCloseable {
         return current.settings();
     }
 
+    public void reloadStandalone(BackendSettings settings) {
+        if (networked) {
+            throw new IllegalStateException("Linked configuration is managed by Velocity");
+        }
+        snapshot = new Snapshot(settings, System.nanoTime());
+    }
+
     private BackendSettings fetch(URI endpoint, String backend, byte[] secret)
             throws IOException, InterruptedException {
         String nonce = UUID.randomUUID().toString();

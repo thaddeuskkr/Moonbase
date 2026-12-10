@@ -166,6 +166,20 @@ feedback:
 
 # Utility feedback is also distributed to linked backends.
 backend:
+  standalone-action: '<gray>* <sender></gray> <message>'
+  standalone-broadcast: '<gold>[Broadcast]</gold> <message>'
+  standalone-channel: '<gray>Current channel: <channel>.</gray>'
+  standalone-chat: '<gray>[<channel>] <sender> »</gray> <message>'
+  standalone-chat-error: '<red><message></red>'
+  standalone-dm-in: '<gray>[You ← <sender>]</gray> <message>'
+  standalone-dm-out: '<gray>[You → <target>]</gray> <message>'
+  standalone-dm-spy: '<gray>[Spy] <sender> → <target>:</gray> <message>'
+  standalone-group: '<gray><message></gray>'
+  standalone-group-spy: '<gray>[Spy] [<channel>] <sender> »</gray> <message>'
+  standalone-help: '<gray>Available commands: <commands></gray>'
+  standalone-invite: '<yellow><sender> invited you to <group>. Use /group accept <group>.</yellow>'
+  standalone-reload: '<green>Apolune configuration reloaded.</green>'
+  standalone-usage: '<gray>Usage: <command></gray>'
   activity-unknown: '<red>No activity found for that player.</red>'
   activity-usage: '<gray>/seen <player> or /playtime [player] [server]</gray>'
   ping: '<gray>Your latency is <ping> ms.</gray>'

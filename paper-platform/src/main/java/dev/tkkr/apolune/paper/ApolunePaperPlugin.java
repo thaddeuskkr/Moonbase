@@ -158,6 +158,11 @@ public final class ApolunePaperPlugin extends JavaPlugin implements Listener, Pl
         // remains a safe fallback when SignedVelocity cannot recognize Paper's current call stack.
         if (link.networked()) {
             event.setCancelled(true);
+        } else if (!event.isCancelled() && utilities.handlesStandaloneChat()) {
+            event.setCancelled(true);
+            Player player = event.getPlayer();
+            String message = PlainTextComponentSerializer.plainText().serialize(event.message());
+            getServer().getScheduler().runTask(this, () -> utilities.standaloneChat(player, message));
         }
     }
 

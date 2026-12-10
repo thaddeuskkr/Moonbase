@@ -3,6 +3,8 @@ package dev.tkkr.apolune.paper;
 import dev.tkkr.apolune.link.BackendLink;
 import dev.tkkr.apolune.link.BackendActions;
 import dev.tkkr.apolune.utility.UtilityCommands;
+import dev.tkkr.apolune.utility.StandaloneChat;
+import dev.tkkr.apolune.utility.ChatCommandNames;
 import dev.tkkr.apolune.utility.UtilityCommands.Position;
 import dev.tkkr.apolune.utility.UtilityDefaults;
 import dev.tkkr.apolune.utility.UtilityArguments;
@@ -40,6 +42,7 @@ import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.event.player.PlayerTeleportEvent;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.InventoryHolder;
+import org.bukkit.metadata.FixedMetadataValue;
 import org.bukkit.permissions.Permission;
 import org.bukkit.permissions.PermissionDefault;
 
@@ -56,6 +59,7 @@ final class PaperUtilities implements UtilityCommands.Platform<Player>, Listener
     private final ApolunePaperPlugin plugin;
     private final UtilityCommands<Player> commands;
     private final BackendLink link;
+    private final StandaloneChat<Player> chat;
     private final Set<UUID> vanished = new HashSet<>();
 
     PaperUtilities(ApolunePaperPlugin plugin, BackendLink link) throws IOException {
@@ -63,32 +67,40 @@ final class PaperUtilities implements UtilityCommands.Platform<Player>, Listener
         this.link = link;
         commands = new UtilityCommands<>(this, link::settings, plugin.getDataPath(), link.networked(), Clock.systemUTC(),
                 plugin.getLogger()::warning);
-        if (!link.networked()) {
-            plugin.getServer().getScheduler().runTaskTimerAsynchronously(plugin, commands::checkpointActivity, 600, 600);
+        chat = link.networked() ? null : new StandaloneChat<>(this, link, plugin.getDataPath(), Clock.systemUTC(),
+                plugin.getLogger()::warning);
+        if (chat != null) {
+            plugin.getServer().getScheduler().runTaskTimerAsynchronously(plugin, () -> {
+                commands.checkpointActivity();
+                chat.checkpoint();
+            }, 600, 600);
         }
-        for (String alias : UtilityCommands.COMMANDS) {
+        var commandNames = UtilityCommands.backendCommands(link.networked());
+        for (String alias : commandNames) {
             String permission = permission(alias);
-            if (plugin.getServer().getPluginManager().getPermission(permission) == null) {
-                plugin.getServer().getPluginManager().addPermission(new Permission(permission,
-                        UtilityDefaults.isPublic(permission) ? PermissionDefault.TRUE : PermissionDefault.OP));
+            registerPermission(permission, UtilityDefaults.isPublic(permission) || StandaloneChat.publiclyAvailable(permission)
+                    ? PermissionDefault.TRUE : PermissionDefault.OP);
+        }
+        if (chat != null) {
+            for (String channel : new String[]{"local", "global", "group"}) {
+                registerPermission("apolune.channel." + channel + ".send", PermissionDefault.TRUE);
+                registerPermission("apolune.channel." + channel + ".receive", PermissionDefault.TRUE);
             }
         }
-        for (String permission : new String[]{VANISH_SEE, "apolune.sudo.exempt"}) {
-            if (plugin.getServer().getPluginManager().getPermission(permission) == null) {
-                plugin.getServer().getPluginManager().addPermission(new Permission(permission, PermissionDefault.FALSE));
-            }
+        for (String permission : new String[]{VANISH_SEE, "apolune.sudo.exempt", "apolune.socialspy.default"}) {
+            registerPermission(permission, PermissionDefault.FALSE);
         }
         plugin.getLifecycleManager().registerEventHandler(LifecycleEvents.COMMANDS, event -> {
-            for (String alias : UtilityCommands.COMMANDS) {
-                if (link.networked() && (UtilityCommands.PROXY_COMMANDS.contains(alias)
-                        || UtilityCommands.NETWORK_ACTIVITY_COMMANDS.contains(alias))) {
-                    continue;
-                }
+            for (String alias : commandNames) {
                 event.registrar().register(alias, new BasicCommand() {
                     @Override
                     public void execute(CommandSourceStack source, String[] args) {
                         if (source.getSender() instanceof Player player) {
-                            commands.execute(player, alias, args);
+                            if (chat != null && ChatCommandNames.COMMANDS.contains(alias)) {
+                                chat.execute(player, alias, args, UtilityCommands.COMMANDS);
+                            } else {
+                                commands.execute(player, alias, args);
+                            }
                         }
                     }
 
@@ -102,8 +114,26 @@ final class PaperUtilities implements UtilityCommands.Platform<Player>, Listener
         plugin.getServer().getPluginManager().registerEvents(this, plugin);
     }
 
+    private void registerPermission(String permission, PermissionDefault defaultValue) {
+        var manager = plugin.getServer().getPluginManager();
+        if (manager.getPermission(permission) == null) {
+            manager.addPermission(new Permission(permission, defaultValue));
+        }
+    }
+
     private static String permission(String alias) {
-        return "apolune.command." + UtilityCommands.canonical(alias);
+        return ChatCommandNames.COMMANDS.contains(alias) ? StandaloneChat.permission(alias)
+                : "apolune.command." + UtilityCommands.canonical(alias);
+    }
+
+    boolean handlesStandaloneChat() {
+        return chat != null && link.settings().utilitiesEnabled();
+    }
+
+    void standaloneChat(Player player, String message) {
+        if (chat != null && player.isOnline()) {
+            chat.intercept(player, message);
+        }
     }
 
     @Override public UUID id(Player player) { return player.getUniqueId(); }
@@ -508,8 +538,10 @@ final class PaperUtilities implements UtilityCommands.Platform<Player>, Listener
     private void setVanished(Player player, boolean hidden) {
         if (hidden) {
             vanished.add(id(player));
+            player.setMetadata("vanished", new FixedMetadataValue(plugin, true));
         } else {
             vanished.remove(id(player));
+            player.removeMetadata("vanished", plugin);
         }
         for (Player viewer : Bukkit.getOnlinePlayers()) {
             applyVisibility(viewer, player);
@@ -526,6 +558,9 @@ final class PaperUtilities implements UtilityCommands.Platform<Player>, Listener
     public void join(PlayerJoinEvent event) {
         Player player = event.getPlayer();
         commands.connected(player);
+        if (chat != null) {
+            chat.joined(player);
+        }
         for (UUID hidden : vanished) {
             Player target = find(hidden);
             if (target != null) {
@@ -547,8 +582,12 @@ final class PaperUtilities implements UtilityCommands.Platform<Player>, Listener
 
     @EventHandler
     public void quit(PlayerQuitEvent event) {
+        event.getPlayer().removeMetadata("vanished", plugin);
         vanished.remove(id(event.getPlayer()));
         commands.disconnected(event.getPlayer());
+        if (chat != null) {
+            chat.disconnected(event.getPlayer());
+        }
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
@@ -560,6 +599,9 @@ final class PaperUtilities implements UtilityCommands.Platform<Player>, Listener
     }
 
     void close() {
+        if (chat != null) {
+            chat.checkpoint();
+        }
         commands.close();
     }
 

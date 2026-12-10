@@ -34,7 +34,15 @@ public final class UtilityCommands<P> {
             "smithingtable", "loom", "wastebin", "disposal", "top", "near", "bed", "rules", "motd",
             "playtime", "seen", "list", "ping", "whois", "depth", "compass", "getpos", "rest", "hat",
             "more", "item", "give", "itemdb", "itemname", "itemlore", "enchant", "exp", "clearinventory", "ci",
-            "gamemode", "time", "weather", "day", "night", "gc");
+            "gamemode", "time", "weather", "day", "night", "serverinfo");
+
+    public static List<String> backendCommands(boolean networked) {
+        if (!networked) {
+            return java.util.stream.Stream.concat(COMMANDS.stream(), ChatCommandNames.COMMANDS.stream()).toList();
+        }
+        return COMMANDS.stream().filter(name -> !PROXY_COMMANDS.contains(name)
+                && !NETWORK_ACTIVITY_COMMANDS.contains(name)).toList();
+    }
 
     public record Position(String world, double x, double y, double z, float yaw, float pitch) {
         public Position {
@@ -170,7 +178,7 @@ public final class UtilityCommands<P> {
                 case "itemdb" -> itemInfo(player, first);
                 case "give" -> give(player, args);
                 case "exp" -> experience(player, args);
-                case "item", "more", "hat", "rest", "gamemode", "time", "weather", "day", "night", "gc",
+                case "item", "more", "hat", "rest", "gamemode", "time", "weather", "day", "night", "serverinfo",
                         "itemname", "itemlore", "enchant", "clearinventory" -> operation(player, command, args);
                 case "near" -> nearby(player);
                 case "rules", "motd" -> respond(player, command, "<gray>No " + command + " have been configured.</gray>");
@@ -749,7 +757,7 @@ public final class UtilityCommands<P> {
     }
 
     private void operation(P player, String command, String[] args) {
-        if (command.equals("gc")) {
+        if (command.equals("serverinfo")) {
             respond(player, "server-memory", "<gray>Java heap in use: <used> MiB, max: <max> MiB.</gray>",
                     Map.of("used", Long.toString((Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory()) >> 20),
                             "max", Long.toString(Runtime.getRuntime().maxMemory() >> 20)));

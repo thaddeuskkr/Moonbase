@@ -18,15 +18,15 @@ Keep `README.md` focused on installation, operator settings, commands, permissio
 | `minecraft-common` | Native Minecraft utility, signed-input, and visibility adapters shared by mod loaders, with version-specific sources |
 | `paper-platform` | Paper and Purpur lifecycle, chat bridge, and world and inventory operations |
 | `fabric-platform` | Shared Fabric build and adapter, modern forwarding, and vanilla command permission predicates |
-| `fabric-26.3`, `fabric-26.4` | Gradle target directories using `fabric-platform/build.gradle.kts` |
+| `paper-targets`, `fabric-targets`, `forge-targets`, `neoforge-targets` | Lightweight Gradle project directories grouped by platform |
 | `forge-platform`, `neoforge-platform` | Loader-specific initialization, payloads, and forwarding integration |
 | `placeholder-bridge` | Backend placeholder resolution and its wire protocol |
 
 ## Proxy and backend ownership
 
 - Velocity is the authority for linked installations. It owns chat routes and network permissions, config and template distribution, network commands, playtime, and last-seen data. Linked backends apply authorized game-thread operations and keep backend-local homes, warps, spawn, and logout positions.
-- Standalone backends load their local `config.properties` and track local sessions. Preserve the standalone paths when changing the shared utility commands. Linked backends fetch configuration even with zero players connected.
-- Keep Velocity's network command set and backend command registration in sync. Update `UtilityCommands.PROXY_COMMANDS`, the proxy dispatcher, and the platform entry points together. Preserve vanilla command roots when the modded backend registers an Apolune command with the same name.
+- Standalone backends load their local `config.properties`, track local sessions, and use the shared standalone chat commands. Linked backends fetch configuration even with zero players connected.
+- Keep Velocity's network command set and backend registration in sync. Update `UtilityCommands`, `ChatCommandNames`, and the proxy dispatcher when adding an alias. Always expose the `apolune:` command name. Preserve vanilla command roots when the modded backend registers an Apolune command with the same name.
 - Use `VelocityAccessController` and platform permission adapters. Keep explicit LuckPerms denials authoritative and preserve server contexts. Protect visibility in player lookup, suggestions, listing, chat, and activity queries.
 - LibertyBans owns player moderation. Use its existing decision for custom chat delivery. The feature scope excludes moderation commands, economy, nicknames, random teleport, and scripting.
 
@@ -56,7 +56,8 @@ Keep `README.md` focused on installation, operator settings, commands, permissio
 | Forge 26.3 | `:forge-platform:jar` | `Apolune-Forge-26.3-*.jar` |
 | NeoForge 26.3 | `:neoforge-platform:jar` | `Apolune-NeoForge-26.3-*.jar` |
 
-- Register backend projects in `gradle/platform-targets.json`. Gradle settings and `.github/scripts/release_matrix.py` read it. Commit lightweight project directories for any shared builds that require them.
+- Register a new backend build under its platform key in `gradle/platform-targets.json`. Create `<platform>-targets/<project-name>/.gitkeep` so the target directory exists in a clean checkout. Gradle names the project `:<project-name>` and uses the shared `<platform>-platform/build.gradle.kts`. The CI matrix reads the same manifest.
+- Keep adapter sources and optional version-specific source sets in the shared platform directory. Resolve them from the repository root in the shared build script. Target directories hold build outputs and Gradle state.
 - Keep the shadow jar for Velocity and the runtime jar for each backend. The root `releaseArtifacts` task stages the current version under `build/releases`. Upgrade linked artifacts together when a change affects the wire protocol.
 - Maintain the existing per-version Fabric adapters. Paper and Purpur share an artifact. Check Forge and NeoForge on their own runtimes. Forge currently uses Proxy Compatible Forge for Velocity forwarding. Apolune provides modern forwarding on Fabric and NeoForge.
 - Preserve license notices when reusing upstream code and include the applicable notice in the shipped jars.
@@ -67,3 +68,10 @@ Keep `README.md` focused on installation, operator settings, commands, permissio
 - Put shared backend logic tests where their source is compiled into the test classpath, typically in `velocity/src/test`. Exercise native hooks in the platform suites or a dedicated-server smoke test. Optional MariaDB tests skip when their test database details are absent.
 - `.github/workflows/ci.yml` runs on main pushes, pull requests, and manual dispatch. The planning job emits the platform matrix. Build jobs independently run checks and stage one jar each. The final job verifies the set and attaches an `Apolune` artifact to the run. CI artifacts are build outputs. Publishing requires a separate workflow and explicit release intent.
 - For integration changes, check standalone operation and a linked Velocity network when relevant. For a new backend version, check startup, forwarding, signed-input behavior, and a representative cross-backend operation. State which runtime and authentication mode you verified.
+
+## Publishing
+
+- Set the release version in `gradle.properties` using `projectVersion`. Use `-alpha.N` or `-beta.N` for prereleases. Keep the Modrinth loader, game version, dependency, and filename mapping in `gradle/modrinth/targets.json` in sync with the build targets. Paper and Purpur use one Modrinth version when their supported game versions match.
+- Configure the repository's `modrinth` Actions environment with `MODRINTH_PROJECT_ID` as a variable and `MODRINTH_TOKEN` as a secret. Use a Modrinth personal access token with permission to create versions on the chosen project. Keep the project set to dedicated servers only and set its license to match the repository.
+- Run **Release Apolune** from GitHub Actions. Leave **publish** unchecked for a credential-free preview. Run from `main` with **publish** checked to upload to Modrinth and create the matching GitHub release. The workflow runs the CI matrix and passes its exact staged jar set to Minotaur and GitHub. Commit subjects since the preceding version tag supply the changelog.
+- To verify locally, run `./gradlew check releaseArtifacts`, then `python3 .github/scripts/publish_modrinth.py build/releases /path/to/changelog.md`. A live retry resumes when prior uploads match the expected version, loader, game versions, release channel, and jar hash. If a version already exists with different bytes, bump `projectVersion`.

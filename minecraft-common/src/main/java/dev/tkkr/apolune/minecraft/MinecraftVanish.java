@@ -4,6 +4,7 @@ import net.minecraft.network.protocol.game.ClientboundPlayerInfoRemovePacket;
 import net.minecraft.network.protocol.game.ClientboundPlayerInfoUpdatePacket;
 import net.minecraft.server.level.ServerPlayer;
 
+import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -38,12 +39,11 @@ public final class MinecraftVanish {
         }
     }
 
-    public static void joined(ServerPlayer viewer) {
-        List<UUID> invisible = viewer.level().getServer().getPlayerList().getPlayers().stream()
-                .filter(player -> !canSee(viewer, player)).map(ServerPlayer::getUUID).toList();
-        if (!invisible.isEmpty()) {
-            viewer.connection.send(new ClientboundPlayerInfoRemovePacket(invisible));
+    public static Collection<ServerPlayer> visiblePlayers(ServerPlayer viewer, Collection<ServerPlayer> players) {
+        if (HIDDEN.isEmpty()) {
+            return players;
         }
+        return players.stream().filter(player -> canSee(viewer, player)).toList();
     }
 
     public static void disconnected(ServerPlayer player) {

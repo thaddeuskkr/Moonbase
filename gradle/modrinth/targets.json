@@ -1,0 +1,8 @@
+{
+  "velocity": {"label": "Velocity", "jar": "Apolune-Velocity", "loaders": ["velocity"], "gameVersions": ["26.3", "26.4"], "required": ["luckperms", "libertybans"], "optional": ["miniplaceholders", "tab-was-taken"]},
+  "paper-platform": {"label": "Paper and Purpur 26.3", "jar": "Apolune-Paper-26.3", "loaders": ["paper", "purpur"], "gameVersions": ["26.3"], "optional": ["luckperms"]},
+  "fabric-26.3": {"label": "Fabric 26.3", "jar": "Apolune-Fabric-26.3", "loaders": ["fabric"], "gameVersions": ["26.3"], "required": ["fabric-api"], "optional": ["luckperms"]},
+  "fabric-26.4": {"label": "Fabric 26.4", "jar": "Apolune-Fabric-26.4", "loaders": ["fabric"], "gameVersions": ["26.4"], "required": ["fabric-api"], "optional": ["luckperms"]},
+  "forge-platform": {"label": "Forge 26.3", "jar": "Apolune-Forge-26.3", "loaders": ["forge"], "gameVersions": ["26.3"], "optional": ["luckperms", "proxy-compatible-forge"]},
+  "neoforge-platform": {"label": "NeoForge 26.3", "jar": "Apolune-NeoForge-26.3", "loaders": ["neoforge"], "gameVersions": ["26.3"], "optional": ["luckperms"]}
+}

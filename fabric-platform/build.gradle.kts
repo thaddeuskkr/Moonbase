@@ -19,6 +19,7 @@ sourceSets {
             "minecraft-common/src/main/java",
             "minecraft-common/src/$minecraftVersion/java",
             "backend-common/src/main/java",
+            "core/src/main/java",
             "placeholder-bridge/src/main/java",
             "placeholder-bridge/src/adventure/java"
         ).map(rootProject::file))

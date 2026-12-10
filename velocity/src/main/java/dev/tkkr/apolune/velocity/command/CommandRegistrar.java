@@ -6,6 +6,7 @@ import com.velocitypowered.api.command.SimpleCommand;
 import com.velocitypowered.api.proxy.ProxyServer;
 import dev.tkkr.apolune.core.service.ChannelRegistry;
 import dev.tkkr.apolune.core.service.SocialRepository;
+import dev.tkkr.apolune.utility.UtilityCommands;
 import dev.tkkr.apolune.velocity.Permissions;
 import dev.tkkr.apolune.velocity.config.AppConfig;
 import dev.tkkr.apolune.velocity.config.ConfigReloadResult;
@@ -71,7 +72,7 @@ public final class CommandRegistrar {
         try {
             for (CommandSpec spec : specs) {
                 CommandMeta meta = commands.metaBuilder(spec.name())
-                        .aliases(spec.aliases().toArray(String[]::new))
+                        .aliases(namespacedAliases(spec))
                         .plugin(plugin)
                         .build();
                 SimpleCommand command = permission(spec.permission(), spec.command(), responses);
@@ -186,6 +187,11 @@ public final class CommandRegistrar {
                 "spy");
 
         for (var channel : channels.all()) {
+            if (UtilityCommands.COMMANDS.contains(channel.id())
+                    || channel.aliases().stream().anyMatch(UtilityCommands.COMMANDS::contains)) {
+                throw new IllegalArgumentException("Configured channel " + channel.id()
+                        + " conflicts with an Apolune utility command");
+            }
             add(specs, rootChildren, channel.id(), channel.id(), Permissions.command("channel"),
                     new QuickChannelCommand(channel, channelCommand, chat, responses),
                     "/apolune " + channel.id() + " [message]",
@@ -205,6 +211,13 @@ public final class CommandRegistrar {
         specs.add(new CommandSpec("apolune", "", new ApoluneCommand(
                 List.copyOf(rootChildren.values()), version, responses), List.of()));
         return List.copyOf(specs);
+    }
+
+    private static String[] namespacedAliases(CommandSpec spec) {
+        var aliases = new ArrayList<>(spec.aliases());
+        aliases.add("apolune:" + spec.name());
+        spec.aliases().forEach(alias -> aliases.add("apolune:" + alias));
+        return aliases.toArray(String[]::new);
     }
 
     private static void add(

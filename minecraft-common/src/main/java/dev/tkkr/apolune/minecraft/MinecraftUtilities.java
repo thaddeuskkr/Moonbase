@@ -5,6 +5,8 @@ import com.mojang.brigadier.arguments.StringArgumentType;
 import dev.tkkr.apolune.link.BackendLink;
 import dev.tkkr.apolune.link.BackendActions;
 import dev.tkkr.apolune.utility.UtilityCommands;
+import dev.tkkr.apolune.utility.StandaloneChat;
+import dev.tkkr.apolune.utility.ChatCommandNames;
 import dev.tkkr.apolune.utility.UtilityCommands.Position;
 import dev.tkkr.apolune.utility.UtilityDefaults;
 import dev.tkkr.apolune.utility.UtilityArguments;
@@ -65,6 +67,7 @@ public final class MinecraftUtilities implements UtilityCommands.Platform<Server
     private final MinecraftServer server;
     private final BackendLink link;
     private final UtilityCommands<ServerPlayer> commands;
+    private final StandaloneChat<ServerPlayer> chat;
     private final java.util.concurrent.ScheduledExecutorService checkpoints;
 
     private MinecraftUtilities(MinecraftServer server, Path directory, BackendLink link,
@@ -72,10 +75,14 @@ public final class MinecraftUtilities implements UtilityCommands.Platform<Server
         this.server = server;
         this.link = link;
         commands = new UtilityCommands<>(this, link::settings, directory, link.networked(), Clock.systemUTC(), logger);
+        chat = link.networked() ? null : new StandaloneChat<>(this, link, directory, Clock.systemUTC(), logger);
         checkpoints = link.networked() ? null : java.util.concurrent.Executors.newSingleThreadScheduledExecutor(task ->
                 Thread.ofPlatform().name("Apolune activity checkpoint").daemon().unstarted(task));
         if (checkpoints != null) {
-            checkpoints.scheduleWithFixedDelay(commands::checkpointActivity, 30, 30, java.util.concurrent.TimeUnit.SECONDS);
+            checkpoints.scheduleWithFixedDelay(() -> {
+                commands.checkpointActivity();
+                chat.checkpoint();
+            }, 30, 30, java.util.concurrent.TimeUnit.SECONDS);
         }
     }
 
@@ -103,6 +110,9 @@ public final class MinecraftUtilities implements UtilityCommands.Platform<Server
     public static void joined(ServerPlayer player) {
         if (runtime != null) {
             runtime.commands.connected(player);
+            if (runtime.chat != null) {
+                runtime.chat.joined(player);
+            }
         }
     }
 
@@ -126,6 +136,9 @@ public final class MinecraftUtilities implements UtilityCommands.Platform<Server
         SignedInput.disconnect(player.getUUID());
         if (runtime != null) {
             runtime.commands.disconnected(player);
+            if (runtime.chat != null) {
+                runtime.chat.disconnected(player);
+            }
         }
     }
 
@@ -136,28 +149,58 @@ public final class MinecraftUtilities implements UtilityCommands.Platform<Server
     public static void register(CommandDispatcher<CommandSourceStack> dispatcher,
                                 java.util.function.UnaryOperator<java.util.function.Predicate<CommandSourceStack>> wrap,
                                 com.mojang.brigadier.arguments.ArgumentType<String> argsType) {
-        for (String name : UtilityCommands.COMMANDS) {
-            if (BackendLink.configured() && (UtilityCommands.PROXY_COMMANDS.contains(name)
-                    || UtilityCommands.NETWORK_ACTIVITY_COMMANDS.contains(name))) {
-                continue;
+        register(dispatcher, wrap, argsType, BackendLink.configured());
+    }
+
+    public static void register(CommandDispatcher<CommandSourceStack> dispatcher,
+                                java.util.function.UnaryOperator<java.util.function.Predicate<CommandSourceStack>> wrap,
+                                com.mojang.brigadier.arguments.ArgumentType<String> argsType,
+                                boolean linked) {
+        for (String name : UtilityCommands.backendCommands(linked)) {
+            registerCommand(dispatcher, wrap, argsType, name, "apolune:" + name);
+            if (dispatcher.getRoot().getChild(name) == null) {
+                registerCommand(dispatcher, wrap, argsType, name, name);
             }
-            String literal = dispatcher.getRoot().getChild(name) == null ? name : "apolune:" + name;
-            dispatcher.register(Commands.literal(literal)
-                    .requires(wrap.apply(source -> source.getEntity() instanceof ServerPlayer player && runtime != null
-                            && runtime.commands.allowed(player, name)))
-                    .executes(context -> execute(context.getSource(), name, new String[0]))
-                    .then(Commands.argument("args", argsType)
-                            .executes(context -> execute(context.getSource(), name,
-                                    StringArgumentType.getString(context, "args").strip().split("\\s+")))));
         }
+    }
+
+    private static void registerCommand(CommandDispatcher<CommandSourceStack> dispatcher,
+                                        java.util.function.UnaryOperator<java.util.function.Predicate<CommandSourceStack>> wrap,
+                                        com.mojang.brigadier.arguments.ArgumentType<String> argsType,
+                                        String name, String label) {
+        dispatcher.register(Commands.literal(label)
+                .requires(wrap.apply(source -> source.getEntity() instanceof ServerPlayer player && runtime != null
+                        && runtime.allowed(player, ChatCommandNames.COMMANDS.contains(name) ? StandaloneChat.permission(name)
+                        : "apolune.command." + UtilityCommands.canonical(name))))
+                .executes(context -> execute(context.getSource(), name, new String[0]))
+                .then(Commands.argument("args", argsType)
+                        .executes(context -> execute(context.getSource(), name,
+                                StringArgumentType.getString(context, "args").strip().split("\\s+")))));
     }
 
     private static int execute(CommandSourceStack source, String name, String[] args) {
         if (runtime == null || !(source.getEntity() instanceof ServerPlayer player)) {
             return 0;
         }
-        runtime.commands.execute(player, name, args);
+        if (runtime.chat != null && ChatCommandNames.COMMANDS.contains(name)) {
+            runtime.chat.execute(player, name, args, UtilityCommands.COMMANDS);
+        } else {
+            runtime.commands.execute(player, name, args);
+        }
         return 1;
+    }
+
+    public static boolean standaloneChat(ServerPlayer player, String message) {
+        MinecraftUtilities game = runtime;
+        if (game == null || game.chat == null || !game.link.settings().utilitiesEnabled()) {
+            return false;
+        }
+        game.server.execute(() -> {
+            if (game.find(player.getUUID()) == player) {
+                game.chat.intercept(player, message);
+            }
+        });
+        return true;
     }
 
     public static String action(ServerPlayer player, BackendActions.Type type, String value) {
@@ -188,7 +231,8 @@ public final class MinecraftUtilities implements UtilityCommands.Platform<Server
     @Override
     public boolean allowed(ServerPlayer player, String permission) {
         return checkPermission(player, permission,
-                UtilityDefaults.isPublic(permission) || server.getPlayerList().isOp(new NameAndId(player.getGameProfile())));
+                UtilityDefaults.isPublic(permission) || StandaloneChat.publiclyAvailable(permission)
+                || (!permission.equals("apolune.socialspy.default") && server.getPlayerList().isOp(new NameAndId(player.getGameProfile()))));
     }
 
     public static boolean checkPermission(ServerPlayer player, String permission, boolean fallback) {
@@ -611,6 +655,9 @@ public final class MinecraftUtilities implements UtilityCommands.Platform<Server
             checkpoints.shutdown();
         }
         players().forEach(commands::disconnected);
+        if (chat != null) {
+            chat.checkpoint();
+        }
         commands.close();
         link.close();
     }

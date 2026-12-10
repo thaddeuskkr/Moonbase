@@ -3,18 +3,36 @@ plugins {
     id("net.minecraftforge.gradle")
 }
 
-sourceSets.main {
-    java.srcDirs("src/modern_events/java", "src/identifier/java", "src/official_mixin/java")
-    java.srcDir(rootProject.file("backend-common/src/main/java"))
-    java.srcDir(rootProject.file("minecraft-common/src/main/java"))
-    java.srcDir(rootProject.file("minecraft-common/src/26.3/java"))
-    resources.srcDir(rootProject.file("minecraft-common/src/main/resources"))
+val platformDir = rootProject.layout.projectDirectory.dir("forge-platform")
+
+sourceSets {
+    main {
+        java.setSrcDirs(listOf(
+            platformDir.dir("src/main/java"),
+            platformDir.dir("src/modern_events/java"),
+            platformDir.dir("src/identifier/java"),
+            platformDir.dir("src/official_mixin/java"),
+            rootProject.file("backend-common/src/main/java"),
+            rootProject.file("core/src/main/java"),
+            rootProject.file("placeholder-bridge/src/main/java"),
+            rootProject.file("minecraft-common/src/main/java"),
+            rootProject.file("minecraft-common/src/26.3/java")
+        ))
+        resources.setSrcDirs(listOf(
+            platformDir.dir("src/main/resources"),
+            rootProject.file("minecraft-common/src/main/resources")
+        ))
+    }
+    test {
+        java.setSrcDirs(listOf(platformDir.dir("src/test/java")))
+        resources.setSrcDirs(listOf(platformDir.dir("src/test/resources")))
+    }
 }
 
 minecraft {
     runs {
         register("server") {
-            workingDir.convention(rootProject.layout.projectDirectory.dir("run/forge-platform"))
+            workingDir.convention(rootProject.layout.projectDirectory.dir("run/${project.name}"))
             args("--nogui")
             systemProperty("eventbus.api.strictRuntimeChecks", "true")
             mods {

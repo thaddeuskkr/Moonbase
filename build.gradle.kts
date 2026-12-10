@@ -7,7 +7,7 @@ plugins {
 
 allprojects {
     group = "dev.tkkr.apolune"
-    version = "0.1.0-alpha.2"
+    version = providers.gradleProperty("projectVersion").get()
 }
 
 subprojects {

@@ -44,6 +44,7 @@ dependencies {
     compileOnly("com.velocitypowered:velocity-api:4.1.0-SNAPSHOT")
     annotationProcessor("com.velocitypowered:velocity-api:4.1.0-SNAPSHOT")
     compileOnly("net.luckperms:api:5.5")
+    compileOnly("maven.modrinth:tab-was-taken:HlsRTW5F")
     compileOnly("space.arim.libertybans:bans-api:1.2.0-M1-SNAPSHOT")
 
     implementation("org.mariadb.jdbc:mariadb-java-client:3.5.8") {

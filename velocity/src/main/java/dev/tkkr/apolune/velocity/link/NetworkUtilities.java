@@ -76,7 +76,7 @@ public final class NetworkUtilities implements AutoCloseable {
         actions = new BackendActions(LinkAuthentication.secret(System.getenv("APOLUNE_LINK_SECRET")));
         proxy.getChannelRegistrar().register(channel);
         for (String name : COMMANDS) {
-            var command = proxy.getCommandManager().metaBuilder(name).plugin(plugin).build();
+            var command = proxy.getCommandManager().metaBuilder(name).aliases("apolune:" + name).plugin(plugin).build();
             proxy.getCommandManager().register(command, new SimpleCommand() {
                 @Override
                 public void execute(Invocation invocation) {
@@ -550,7 +550,10 @@ public final class NetworkUtilities implements AutoCloseable {
     @Override
     public void close() {
         proxy.getChannelRegistrar().unregister(channel);
-        COMMANDS.forEach(proxy.getCommandManager()::unregister);
+        COMMANDS.forEach(name -> {
+            proxy.getCommandManager().unregister(name);
+            proxy.getCommandManager().unregister("apolune:" + name);
+        });
         pending.values().forEach(request -> request.result().complete(null));
     }
 }

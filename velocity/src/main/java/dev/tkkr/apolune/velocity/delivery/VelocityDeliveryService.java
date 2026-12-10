@@ -1,5 +1,10 @@
 package dev.tkkr.apolune.velocity.delivery;
 
+import com.velocitypowered.api.event.Subscribe;
+import com.velocitypowered.api.event.connection.DisconnectEvent;
+import com.velocitypowered.api.event.player.ServerPostConnectEvent;
+import com.velocitypowered.api.event.player.configuration.PlayerEnterConfigurationEvent;
+import com.velocitypowered.api.event.player.configuration.PlayerEnteredConfigurationEvent;
 import com.velocitypowered.api.proxy.Player;
 import com.velocitypowered.api.proxy.ProxyServer;
 import dev.tkkr.apolune.core.model.ApprovedMessage;
@@ -35,6 +40,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.BiPredicate;
 import java.util.regex.Pattern;
 
@@ -67,6 +73,7 @@ public final class VelocityDeliveryService {
     private final MiniMessage miniMessage = MiniMessage.miniMessage();
     private final RecentMessageIds recentIds = new RecentMessageIds(Duration.ofMinutes(2), Clock.systemUTC());
     private final Clock clock = Clock.systemUTC();
+    private final GlobalChatBuffer globalChat = new GlobalChatBuffer(clock);
     private volatile Duration maxDeliveryAge;
 
     public VelocityDeliveryService(
@@ -125,19 +132,53 @@ public final class VelocityDeliveryService {
             return;
         }
         PreparedMessage prepared = prepare(message);
-        Map<String, Component> rendered = new HashMap<>();
+        boolean globalChannel = message.routeKind() == RouteKind.CHANNEL
+                && message.channelScope() == ChannelScope.GLOBAL && !isLifecycleMessage(message);
+        Map<String, Component> rendered = globalChannel ? new ConcurrentHashMap<>() : new HashMap<>();
         if (isAddressed(message)) {
             deliverAddressed(message, prepared, rendered);
             return;
         }
         for (Player player : proxy.getAllPlayers()) {
-            boolean normalRecipient = shouldReceive(player, message);
-            if (normalRecipient) {
-                player.sendMessage(render(message, player, prepared, rendered));
-            } else if (shouldSpy(player, message)) {
-                player.sendMessage(renderSpy(message, player, prepared, rendered));
+            if (globalChannel) {
+                globalChat.deliver(player, message.createdAt().plus(maxDeliveryAge),
+                        () -> deliverTo(player, message, prepared, rendered));
+            } else {
+                deliverTo(player, message, prepared, rendered);
             }
         }
+    }
+
+    private void deliverTo(Player player, ApprovedMessage message, PreparedMessage prepared, Map<String, Component> rendered) {
+        if (shouldReceive(player, message)) {
+            player.sendMessage(render(message, player, prepared, rendered));
+        } else if (shouldSpy(player, message)) {
+            player.sendMessage(renderSpy(message, player, prepared, rendered));
+        }
+    }
+
+    @Subscribe
+    public void enteringConfiguration(PlayerEnterConfigurationEvent event) {
+        globalChat.begin(event.player());
+    }
+
+    @Subscribe
+    public void enteredConfiguration(PlayerEnteredConfigurationEvent event) {
+        globalChat.entered(event.player());
+    }
+
+    public void flushGlobalChat() {
+        globalChat.flushReady();
+    }
+
+    @Subscribe
+    public void connected(ServerPostConnectEvent event) {
+        globalChat.finish(event.getPlayer());
+    }
+
+    @Subscribe
+    public void disconnected(DisconnectEvent event) {
+        globalChat.disconnect(event.getPlayer());
     }
 
     private void deliverAddressed(

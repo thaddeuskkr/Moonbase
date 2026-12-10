@@ -19,7 +19,10 @@ dependencyResolutionManagement {
         maven("https://mvn-repo.arim.space/affero-gpl3/")
         maven("https://mvn-repo.arim.space/lesser-gpl3/")
         maven("https://repo.extendedclip.com/releases/") { content { includeGroup("me.clip") } }
-        maven("https://api.modrinth.com/maven") { content { includeModule("maven.modrinth", "placeholder-api") } }
+        maven("https://api.modrinth.com/maven") { content {
+                includeModule("maven.modrinth", "placeholder-api")
+                includeModule("maven.modrinth", "tab-was-taken")
+            } }
     }
 }
 
@@ -47,8 +50,9 @@ include(listOf("core", "velocity").filter { it in buildProjects })
 for ((platform, targets) in platformTargets) {
     for (target in targets.filter { it in buildProjects }) {
         include(target)
-        if (platform == "fabric") {
-            project(":$target").buildFileName = "../fabric-platform/build.gradle.kts"
+        project(":$target").apply {
+            projectDir = file("$platform-targets/$target")
+            buildFileName = "../../$platform-platform/build.gradle.kts"
         }
     }
 }

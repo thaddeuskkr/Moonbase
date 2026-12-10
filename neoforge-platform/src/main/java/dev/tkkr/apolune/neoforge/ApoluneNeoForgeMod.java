@@ -50,7 +50,6 @@ public final class ApoluneNeoForgeMod {
 
     private void join(PlayerEvent.PlayerLoggedInEvent event) {
         if (event.getEntity() instanceof ServerPlayer player) {
-            MinecraftVanish.joined(player);
             MinecraftUtilities.joined(player);
         }
     }

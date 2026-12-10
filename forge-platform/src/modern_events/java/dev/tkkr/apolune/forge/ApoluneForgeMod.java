@@ -31,7 +31,6 @@ public final class ApoluneForgeMod {
         RegisterCommandsEvent.BUS.addListener(event -> MinecraftUtilities.register(event.getDispatcher()));
         PlayerEvent.PlayerLoggedInEvent.BUS.addListener(event -> {
             if (event.getEntity() instanceof ServerPlayer player) {
-                MinecraftVanish.joined(player);
                 MinecraftUtilities.joined(player);
             }
         });

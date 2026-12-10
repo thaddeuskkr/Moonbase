@@ -10,8 +10,27 @@ neoForge {
     }
 }
 
-sourceSets.main {
-    java.srcDir(rootProject.file("backend-common/src/main/java"))
+val platformDir = rootProject.layout.projectDirectory.dir("neoforge-platform")
+
+sourceSets {
+    main {
+        java.setSrcDirs(listOf(
+            platformDir.dir("src/main/java"),
+            rootProject.file("backend-common/src/main/java"),
+            rootProject.file("core/src/main/java"),
+            rootProject.file("placeholder-bridge/src/main/java"),
+            rootProject.file("minecraft-common/src/main/java"),
+            rootProject.file("minecraft-common/src/26.3/java")
+        ))
+        resources.setSrcDirs(listOf(
+            platformDir.dir("src/main/resources"),
+            rootProject.file("minecraft-common/src/main/resources")
+        ))
+    }
+    test {
+        java.setSrcDirs(listOf(platformDir.dir("src/test/java")))
+        resources.setSrcDirs(listOf(platformDir.dir("src/test/resources")))
+    }
 }
 
 tasks.processResources {
@@ -21,12 +40,6 @@ tasks.processResources {
 
 tasks.jar {
     archiveFileName.set("Apolune-NeoForge-26.3-${project.version}.jar")
-}
-
-sourceSets.main {
-    java.srcDir(rootProject.file("minecraft-common/src/main/java"))
-    java.srcDir(rootProject.file("minecraft-common/src/26.3/java"))
-    resources.srcDir(rootProject.file("minecraft-common/src/main/resources"))
 }
 
 dependencies { compileOnly("net.luckperms:api:5.5") }

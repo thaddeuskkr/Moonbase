@@ -10,6 +10,7 @@ import com.velocitypowered.api.plugin.PluginDescription;
 import com.velocitypowered.api.plugin.PluginContainer;
 import com.velocitypowered.api.plugin.annotation.DataDirectory;
 import com.velocitypowered.api.proxy.ProxyServer;
+import com.velocitypowered.api.scheduler.ScheduledTask;
 import dev.tkkr.apolune.core.service.ChannelRegistry;
 import dev.tkkr.apolune.core.service.ChatRouter;
 import dev.tkkr.apolune.core.service.InMemorySocialRepository;
@@ -22,6 +23,7 @@ import dev.tkkr.apolune.velocity.config.AppConfig;
 import dev.tkkr.apolune.velocity.config.ConfigLoader;
 import dev.tkkr.apolune.velocity.config.ConfigReloadResult;
 import dev.tkkr.apolune.velocity.delivery.VelocityDeliveryService;
+import dev.tkkr.apolune.velocity.integration.TabVanishIntegration;
 import dev.tkkr.apolune.velocity.integration.VelocityAccessController;
 import dev.tkkr.apolune.velocity.listener.ChatListener;
 import dev.tkkr.apolune.velocity.link.ConfigAuthority;
@@ -66,7 +68,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
         dependencies = {
                 @Dependency(id = "luckperms"),
                 @Dependency(id = "libertybans"),
-                @Dependency(id = "miniplaceholders", optional = true)
+                @Dependency(id = "miniplaceholders", optional = true),
+                @Dependency(id = "tab", optional = true)
         }
 )
 public final class ApolunePlugin {
@@ -186,6 +189,8 @@ public final class ApolunePlugin {
     private VelocityAccessController access;
     private PlayerStateService states;
     private VelocityDeliveryService delivery;
+    private ScheduledTask globalChatFlush;
+    private Runnable unregisterTab;
     private VelocityChatService chat;
     private NetworkMessageService networkMessages;
     private ResponseService responses;
@@ -236,6 +241,9 @@ public final class ApolunePlugin {
                     config.mentions, config.itemLinks, config.coordinates,
                     formatting, states, spies,
                     java.time.Duration.ofMillis(config.chat.maxDeliveryAgeMillis));
+            registerRuntimeListener(delivery);
+            globalChatFlush = proxy.getScheduler().buildTask(this, delivery::flushGlobalChat)
+                    .repeat(java.time.Duration.ofMillis(100)).schedule();
             transport.start(delivery::deliver);
 
             ConversationTracker conversations = new ConversationTracker();
@@ -267,6 +275,13 @@ public final class ApolunePlugin {
                 registerRuntimeListener(networkUtilities);
                 registerRuntimeListener(new SignedInputBridge(proxy, networkUtilities));
                 chat.visibility(networkUtilities::canSee);
+                if (proxy.getPluginManager().isLoaded("tab")) {
+                    try {
+                        unregisterTab = TabVanishIntegration.register(proxy, networkUtilities);
+                    } catch (LinkageError | RuntimeException unavailable) {
+                        logger.warn("Apolune could not register TAB vanish detection", unavailable);
+                    }
+                }
             }
             networkActivity = new NetworkActivity(proxy, this, activity, access, responses,
                     (viewer, target) -> networkUtilities == null || networkUtilities.canSee(viewer, target),
@@ -404,9 +419,17 @@ public final class ApolunePlugin {
 
     private void cleanupRuntime() {
         ready = false;
+        if (globalChatFlush != null) {
+            globalChatFlush.cancel();
+            globalChatFlush = null;
+        }
         if (configAuthority != null) {
             configAuthority.close();
             configAuthority = null;
+        }
+        if (unregisterTab != null) {
+            unregisterTab.run();
+            unregisterTab = null;
         }
         if (networkUtilities != null) {
             networkUtilities.close();

@@ -43,7 +43,7 @@ public final class NetworkActivity implements AutoCloseable {
         this.logger = logger;
         this.enabled = enabled;
         for (String command : COMMANDS) {
-            proxy.getCommandManager().register(proxy.getCommandManager().metaBuilder(command).plugin(plugin).build(),
+            proxy.getCommandManager().register(proxy.getCommandManager().metaBuilder(command).aliases("apolune:" + command).plugin(plugin).build(),
                     new SimpleCommand() {
                         @Override
                         public void execute(Invocation invocation) {
@@ -118,7 +118,10 @@ public final class NetworkActivity implements AutoCloseable {
     @Override
     public void close() {
         checkpoint.cancel();
-        COMMANDS.forEach(proxy.getCommandManager()::unregister);
+        COMMANDS.forEach(name -> {
+            proxy.getCommandManager().unregister(name);
+            proxy.getCommandManager().unregister("apolune:" + name);
+        });
         try {
             activity.close();
         } catch (IOException failure) {
