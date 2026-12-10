@@ -5,14 +5,19 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
-  workflow_call:
+    inputs:
+      preview:
+        description: Preview the Modrinth uploads without publishing.
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # Keep version-change runs queued when more commits land on main.
+  queue: max
 
 jobs:
   plan:
@@ -20,13 +25,50 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       matrix: ${{ steps.targets.outputs.matrix }}
+      release_tag: ${{ steps.version.outputs.tag }}
     steps:
       - uses: actions/checkout@v6
         with:
+          fetch-depth: 0
           persist-credentials: false
       - name: Generate the build matrix
         id: targets
         run: python3 .github/scripts/release_matrix.py
+      - name: Detect a project version change
+        id: version
+        if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.preview)
+        shell: bash
+        env:
+          BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+
+          read_version() {
+            sed -n 's/^projectVersion=//p' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//'
+          }
+
+          version=$(read_version < gradle.properties)
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            if [[ -z "$BEFORE_SHA" || "$BEFORE_SHA" =~ ^0+$ ]]; then
+              echo "No previous main commit is available. Skipping release."
+              exit 0
+            fi
+            if ! previous_properties=$(git show "$BEFORE_SHA:gradle.properties" 2>/dev/null); then
+              echo "::warning::Cannot read gradle.properties from the previous main commit. Skipping release."
+              exit 0
+            fi
+            previous_version=$(read_version <<< "$previous_properties")
+            if [[ "$version" == "$previous_version" ]]; then
+              echo "projectVersion is unchanged. Skipping release."
+              exit 0
+            fi
+          fi
+
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9]+([.-][a-zA-Z0-9]+)*)?$ ]]; then
+            echo "Set a single release version in gradle.properties under projectVersion." >&2
+            exit 1
+          fi
+          printf 'tag=v%s\n' "$version" >> "$GITHUB_OUTPUT"
 
   build:
     name: Build and test ${{ matrix.name }}
@@ -98,3 +140,112 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           overwrite: true
+
+  modrinth:
+    name: ${{ github.event_name == 'push' && 'Publish to Modrinth' || 'Preview Modrinth uploads' }}
+    needs: [plan, assemble]
+    if: needs.plan.outputs.release_tag != ''
+    runs-on: ubuntu-latest
+    environment: ${{ github.event_name == 'push' && 'modrinth' || 'modrinth-preview' }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Prepare release notes
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ needs.plan.outputs.release_tag }}
+        run: |
+          set -euo pipefail
+          if git show-ref --verify --quiet "refs/tags/$RELEASE_TAG" && [[ "$(git rev-list -n 1 "refs/tags/$RELEASE_TAG")" != "$GITHUB_SHA" ]]; then
+            echo "$RELEASE_TAG already points to a different commit. Bump projectVersion." >&2
+            exit 1
+          fi
+
+          previous=$(git tag --merged HEAD --sort=-version:refname --list 'v[0-9]*' \
+            | awk -v current="$RELEASE_TAG" '$0 != current && !found { print; found = 1 }')
+          revisions=HEAD
+          if [[ -n "$previous" ]]; then
+            revisions="$previous..HEAD"
+          fi
+          git log "$revisions" --no-merges --format='- %s (%h)' > "$RUNNER_TEMP/apolune-changelog.md"
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: Apolune
+          path: build/releases
+
+      - name: Set up Java 25
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-read-only: true
+
+      - name: Run Minotaur on the tested jars
+        shell: bash
+        env:
+          PUBLISH: ${{ github.event_name == 'push' }}
+          MODRINTH_PROJECT_ID: ${{ vars.MODRINTH_PROJECT_ID }}
+          MODRINTH_TOKEN: ${{ github.event_name == 'push' && secrets.MODRINTH_TOKEN || '' }}
+        run: |
+          set -euo pipefail
+          args=(build/releases "$RUNNER_TEMP/apolune-changelog.md")
+          if [[ "$PUBLISH" == true ]]; then
+            args+=(--publish)
+          fi
+          python3 .github/scripts/publish_modrinth.py "${args[@]}"
+
+      - name: Stage release notes for GitHub
+        if: github.event_name == 'push'
+        uses: actions/upload-artifact@v7
+        with:
+          name: apolune-release-notes
+          path: ${{ runner.temp }}/apolune-changelog.md
+          if-no-files-found: error
+          overwrite: true
+
+  github-release:
+    name: Create GitHub release
+    needs: [plan, modrinth]
+    if: github.event_name == 'push' && needs.plan.outputs.release_tag != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: Apolune
+          path: build/releases
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: apolune-release-notes
+          path: build/release-notes
+
+      - name: Publish the tested jars on GitHub
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.plan.outputs.release_tag }}
+        run: |
+          set -euo pipefail
+          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "GitHub release $RELEASE_TAG already exists."
+            exit 0
+          fi
+          args=()
+          if [[ "$RELEASE_TAG" == *-* ]]; then
+            args+=(--prerelease)
+          fi
+          gh release create "$RELEASE_TAG" build/releases/Apolune-*.jar "${args[@]}" \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "Apolune $RELEASE_TAG" \
+            --notes-file build/release-notes/apolune-changelog.md
