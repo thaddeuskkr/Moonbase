@@ -13,7 +13,7 @@ public final class ChatCommandNames {
 
     public static final Set<String> COMMANDS = Set.of(
             "channel", "ch", "message", "msg", "tell", "w", "reply", "r", "me", "group", "party",
-            "groupchat", "gc", "pc", "ignore", "block", "dmtoggle", "broadcast", "bc", "socialspy", "spy",
+            "groupchat", "gc", "pc", "ignore", "block", "dmtoggle", "broadcast", "bc", "clearchat", "socialspy", "spy",
             "global", "g", "local", "l", "apolune");
 
     private ChatCommandNames() {

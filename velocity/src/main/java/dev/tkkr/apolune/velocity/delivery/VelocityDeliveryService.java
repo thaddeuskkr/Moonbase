@@ -33,6 +33,7 @@ import net.kyori.adventure.text.minimessage.tag.resolver.TagResolver;
 
 import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -75,6 +76,7 @@ public final class VelocityDeliveryService {
     private final Clock clock = Clock.systemUTC();
     private final GlobalChatBuffer globalChat = new GlobalChatBuffer(clock);
     private volatile Duration maxDeliveryAge;
+    private volatile int clearLines;
 
     public VelocityDeliveryService(
             ProxyServer proxy,
@@ -88,6 +90,7 @@ public final class VelocityDeliveryService {
             PlayerFormattingService playerFormatting,
             PlayerStateService states,
             SocialSpyService spies,
+            int clearLines,
             Duration maxDeliveryAge
     ) {
         this.proxy = proxy;
@@ -102,6 +105,7 @@ public final class VelocityDeliveryService {
         this.playerFormatting = playerFormatting;
         this.states = states;
         this.spies = spies;
+        this.clearLines = clearLines;
         this.maxDeliveryAge = maxDeliveryAge;
     }
 
@@ -112,6 +116,7 @@ public final class VelocityDeliveryService {
             AppConfig.Mentions mentions,
             AppConfig.ItemLinks itemLinks,
             AppConfig.Coordinates coordinates,
+            int clearLines,
             Duration maxDeliveryAge
     ) {
         this.channels = channels;
@@ -121,19 +126,21 @@ public final class VelocityDeliveryService {
         this.mentions = new MentionSettings(mentions);
         this.itemLinks = itemLinks;
         this.coordinates = coordinates;
+        this.clearLines = clearLines;
         this.maxDeliveryAge = maxDeliveryAge;
     }
 
     public void deliver(ApprovedMessage message) {
-        if (message.createdAt().isBefore(clock.instant().minus(maxDeliveryAge))) {
+        Instant expires = message.createdAt().plus(maxDeliveryAge);
+        if (expires.isBefore(clock.instant())) {
             return;
         }
         if (!recentIds.first(message.messageId())) {
             return;
         }
         PreparedMessage prepared = prepare(message);
-        boolean globalChannel = message.routeKind() == RouteKind.CHANNEL
-                && message.channelScope() == ChannelScope.GLOBAL && !isLifecycleMessage(message);
+        boolean globalChannel = message.channelScope() == ChannelScope.GLOBAL && !isLifecycleMessage(message)
+                && (message.routeKind() == RouteKind.CHANNEL || message.routeKind() == RouteKind.CHAT_CLEAR);
         Map<String, Component> rendered = globalChannel ? new ConcurrentHashMap<>() : new HashMap<>();
         if (isAddressed(message)) {
             deliverAddressed(message, prepared, rendered);
@@ -141,7 +148,7 @@ public final class VelocityDeliveryService {
         }
         for (Player player : proxy.getAllPlayers()) {
             if (globalChannel) {
-                globalChat.deliver(player, message.createdAt().plus(maxDeliveryAge),
+                globalChat.deliver(player, expires,
                         () -> deliverTo(player, message, prepared, rendered));
             } else {
                 deliverTo(player, message, prepared, rendered);
@@ -151,6 +158,13 @@ public final class VelocityDeliveryService {
 
     private void deliverTo(Player player, ApprovedMessage message, PreparedMessage prepared, Map<String, Component> rendered) {
         if (shouldReceive(player, message)) {
+            if (message.routeKind() == RouteKind.CHAT_CLEAR
+                    && !hasPermission.test(player, Permissions.BYPASS_CHAT_CLEAR)) {
+                int lines = clearLines;
+                for (int line = 0; line < lines; line++) {
+                    player.sendMessage(Component.empty());
+                }
+            }
             player.sendMessage(render(message, player, prepared, rendered));
         } else if (shouldSpy(player, message)) {
             player.sendMessage(renderSpy(message, player, prepared, rendered));
@@ -186,8 +200,19 @@ public final class VelocityDeliveryService {
             PreparedMessage prepared,
             Map<String, Component> rendered
     ) {
+        UUID groupId = null;
+        if (message.routeKind() == RouteKind.GROUP) {
+            try {
+                groupId = UUID.fromString(message.routeId());
+            } catch (IllegalArgumentException malformed) {
+                return;
+            }
+        }
         Set<UUID> delivered = new HashSet<>();
         for (UUID recipientId : message.recipients()) {
+            if (groupId != null && !states.isGroupMember(recipientId, groupId)) {
+                continue;
+            }
             proxy.getPlayer(recipientId).ifPresent(player -> {
                 if (shouldReceive(player, message)) {
                     player.sendMessage(render(message, player, prepared, rendered));
@@ -246,6 +271,9 @@ public final class VelocityDeliveryService {
         if (message.routeKind() == RouteKind.BROADCAST) {
             return true;
         }
+        if (message.routeKind() == RouteKind.CHAT_CLEAR) {
+            return message.channelScope() == ChannelScope.GLOBAL || isOnServer(player, message.senderServerId());
+        }
         if (!states.isLoaded(player.getUniqueId())) {
             return false;
         }
@@ -263,27 +291,24 @@ public final class VelocityDeliveryService {
                     || hasPermission.test(player, "apolune.channel.group.receive")
                     || hasPermission.test(player, Permissions.BYPASS_CHANNEL_RESTRICTIONS);
         }
+        if (message.channelScope() == ChannelScope.SERVER && !isOnServer(player, message.senderServerId())) {
+            return false;
+        }
+        UUID viewerId = player.getUniqueId();
+        if (!viewerId.equals(message.senderId()) && states.isIgnoring(viewerId, message.senderId())) {
+            return false;
+        }
         ChannelDefinition channel = channels.find(message.channelId()).orElse(null);
-        if (channel == null || (!hasPermission.test(player, channel.receivePermission())
-                && !hasPermission.test(player, channel.bypassPermission())
-                && !hasPermission.test(player, Permissions.BYPASS_CHANNEL_RESTRICTIONS))) {
-            return false;
-        }
-        if (!player.getUniqueId().equals(message.senderId())
-                && states.isIgnoring(player.getUniqueId(), message.senderId())) {
-            return false;
-        }
-        if (message.channelScope() == ChannelScope.SERVER) {
-            return player.getCurrentServer()
-                    .map(connection -> connection.getServerInfo().getName().equals(message.senderServerId()))
-                    .orElse(false);
-        }
-        return true;
+        return channel != null && (hasPermission.test(player, channel.receivePermission())
+                || hasPermission.test(player, channel.bypassPermission())
+                || (!Permissions.BYPASS_CHANNEL_RESTRICTIONS.equals(channel.bypassPermission())
+                        && hasPermission.test(player, Permissions.BYPASS_CHANNEL_RESTRICTIONS)));
     }
 
     private boolean shouldSpy(Player player, ApprovedMessage message) {
         if (isLifecycleMessage(message)
                 || message.routeKind() == RouteKind.BROADCAST
+                || message.routeKind() == RouteKind.CHAT_CLEAR
                 || player.getUniqueId().equals(message.senderId())) {
             return false;
         }
@@ -337,6 +362,9 @@ public final class VelocityDeliveryService {
         }
         if (message.routeKind() == RouteKind.BROADCAST) {
             return formats.broadcast;
+        }
+        if (message.routeKind() == RouteKind.CHAT_CLEAR) {
+            return formats.chatClear;
         }
         return channels.find(message.channelId())
                 .map(ChannelDefinition::format)

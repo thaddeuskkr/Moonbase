@@ -47,7 +47,7 @@ final class LoggingMessageTransport implements MessageTransport {
     }
 
     static String formatChatMessage(ApprovedMessage message) {
-        if (isLifecycleMessage(message)) {
+        if (message.routeKind() == RouteKind.CHAT_CLEAR || isLifecycleMessage(message)) {
             return null;
         }
         String route = switch (message.routeKind()) {
@@ -55,6 +55,7 @@ final class LoggingMessageTransport implements MessageTransport {
             case GROUP -> "group:" + message.routeDisplayName();
             case DIRECT -> "direct:" + message.routeDisplayName();
             case BROADCAST -> "broadcast";
+            case CHAT_CLEAR -> throw new IllegalStateException("Chat clear was filtered above");
         };
         if (message.hasActionMarker()) {
             route = "action/" + route;

@@ -61,6 +61,20 @@ class LoggingMessageTransportTest {
     }
 
     @Test
+    void doesNotLogChatClears() {
+        CapturingTransport delegate = new CapturingTransport();
+        List<String> logs = new ArrayList<>();
+        LoggingMessageTransport transport = new LoggingMessageTransport(delegate, logs::add);
+        ApprovedMessage clear = message(RouteKind.CHAT_CLEAR, "global", "Global", "");
+
+        transport.publish(clear).toCompletableFuture().join();
+
+        assertNull(LoggingMessageTransport.formatChatMessage(clear));
+        assertTrue(logs.isEmpty());
+        assertEquals(List.of(clear), delegate.published);
+    }
+
+    @Test
     void receivingAForwardedMessageDoesNotLogItAgain() throws Exception {
         CapturingTransport delegate = new CapturingTransport();
         List<String> logs = new ArrayList<>();

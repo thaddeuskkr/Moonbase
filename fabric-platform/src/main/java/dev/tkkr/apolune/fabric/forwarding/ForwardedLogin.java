@@ -6,5 +6,7 @@ import net.minecraft.network.Connection;
 public interface ForwardedLogin {
     Connection apolune$connection();
 
+    GameProfile apolune$profile();
+
     void apolune$setProfile(GameProfile profile);
 }

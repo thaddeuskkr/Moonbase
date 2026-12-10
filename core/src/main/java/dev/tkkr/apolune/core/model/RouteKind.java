@@ -4,5 +4,6 @@ public enum RouteKind {
     CHANNEL,
     GROUP,
     DIRECT,
-    BROADCAST
+    BROADCAST,
+    CHAT_CLEAR
 }

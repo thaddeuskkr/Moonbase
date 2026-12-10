@@ -8,6 +8,7 @@ import dev.tkkr.apolune.core.model.ApprovedMessage;
 import dev.tkkr.apolune.core.model.ChannelDefinition;
 import dev.tkkr.apolune.core.model.ChannelScope;
 import dev.tkkr.apolune.core.model.Coordinates;
+import dev.tkkr.apolune.core.model.GroupVisibility;
 import dev.tkkr.apolune.core.model.RouteKind;
 import dev.tkkr.apolune.core.service.ChannelRegistry;
 import dev.tkkr.apolune.core.service.InMemorySocialRepository;
@@ -28,6 +29,7 @@ import java.lang.reflect.Proxy;
 import java.net.InetSocketAddress;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
@@ -138,11 +140,17 @@ class VelocityDeliveryServiceTest {
         spies.set(localViewer.getUniqueId(), true);
         spies.set(remoteSpy.getUniqueId(), true);
         Set<String> permissions = Set.of(local.receivePermission(), Permissions.command("socialspy"));
+        AtomicInteger remoteChannelChecks = new AtomicInteger();
         AppConfig config = new AppConfig();
         VelocityDeliveryService delivery = new VelocityDeliveryService(
-                proxy, channels, (player, permission) -> permissions.contains(permission),
+                proxy, channels, (player, permission) -> {
+                    if (player != localViewer && permission.equals(local.receivePermission())) {
+                        remoteChannelChecks.incrementAndGet();
+                    }
+                    return permissions.contains(permission);
+                },
                 config.formats, config.notifications, config.mentions, config.itemLinks, config.coordinates,
-                new PlayerFormattingService(), states, spies, Duration.ofSeconds(30));
+                new PlayerFormattingService(), states, spies, 50, Duration.ofSeconds(30));
 
         delivery.deliver(new ApprovedMessage(
                 UUID.randomUUID(), Instant.now(), RouteKind.CHANNEL,
@@ -152,6 +160,73 @@ class VelocityDeliveryServiceTest {
         assertEquals("Alice: hello", plain(localReceived.get()));
         assertEquals("SS [Local @ survival] Alice» hello", plain(spyReceived.get()));
         assertNull(remoteReceived.get());
+        assertEquals(0, remoteChannelChecks.get());
+    }
+
+    @Test
+    void serverChatClearBlanksOnlyTheSenderServerAndSparesBypassViewers() {
+        List<Component> cleared = new ArrayList<>();
+        List<Component> bypassing = new ArrayList<>();
+        List<Component> remote = new ArrayList<>();
+        Player clearedViewer = recordingPlayer("survival", cleared);
+        Player bypassViewer = recordingPlayer("survival", bypassing);
+        Player remoteViewer = recordingPlayer("lobby", remote);
+        List<Player> players = List.of(clearedViewer, bypassViewer, remoteViewer);
+        ProxyServer proxy = (ProxyServer) Proxy.newProxyInstance(
+                ProxyServer.class.getClassLoader(), new Class<?>[]{ProxyServer.class},
+                (ignored, method, arguments) -> method.getName().equals("getAllPlayers")
+                        ? players : defaultValue(method.getReturnType()));
+        ChannelRegistry channels = new ChannelRegistry(List.of(new ChannelDefinition(
+                "local", "Local", ChannelScope.SERVER, "send", "receive", "bypass", List.of(), "<message>")));
+        AppConfig config = new AppConfig();
+        VelocityDeliveryService delivery = new VelocityDeliveryService(
+                proxy, channels, (player, permission) -> player == bypassViewer
+                        && permission.equals(Permissions.BYPASS_CHAT_CLEAR),
+                config.formats, config.notifications, config.mentions, config.itemLinks, config.coordinates,
+                new PlayerFormattingService(), null, null, 3, Duration.ofSeconds(30));
+
+        delivery.deliver(new ApprovedMessage(
+                UUID.randomUUID(), Instant.now(), RouteKind.CHAT_CLEAR,
+                "chat_clear:local", "Local", "local", ChannelScope.SERVER,
+                UUID.randomUUID(), "Alice", "survival", "[Admin] ", "", "",
+                Set.of(), null, Set.of()));
+
+        assertEquals(List.of("", "", "", "Local chat was cleared by [Admin] Alice."),
+                cleared.stream().map(VelocityDeliveryServiceTest::plain).toList());
+        assertEquals(List.of("Local chat was cleared by [Admin] Alice."),
+                bypassing.stream().map(VelocityDeliveryServiceTest::plain).toList());
+        assertTrue(remote.isEmpty());
+    }
+
+    @Test
+    void delayedGroupMessageDoesNotReachAFormerMember() {
+        var received = new AtomicReference<Component>();
+        UUID owner = UUID.randomUUID();
+        UUID recipient = UUID.randomUUID();
+        Player viewer = playerOnServer(recipient, "lobby", received);
+        ProxyServer proxy = (ProxyServer) Proxy.newProxyInstance(
+                ProxyServer.class.getClassLoader(), new Class<?>[]{ProxyServer.class},
+                (ignored, method, arguments) -> method.getName().equals("getPlayer")
+                        ? Optional.of(viewer) : defaultValue(method.getReturnType()));
+        ChannelRegistry channels = new ChannelRegistry(List.of(new ChannelDefinition(
+                "global", "Global", ChannelScope.GLOBAL, "send", "receive", "bypass", List.of(), "<message>")));
+        var repository = new InMemorySocialRepository();
+        var group = repository.createGroup(owner, "Builders", GroupVisibility.PUBLIC, null).toCompletableFuture().join();
+        repository.joinGroup(recipient, "Builders", null, false, Instant.now()).toCompletableFuture().join();
+        var states = new PlayerStateService(repository, channels, "global");
+        states.activate(recipient);
+        states.load(recipient).toCompletableFuture().join();
+        states.clearGroupMembership(recipient, group.id()).toCompletableFuture().join();
+        AppConfig config = new AppConfig();
+        var delivery = new VelocityDeliveryService(proxy, channels, (player, permission) -> true,
+                config.formats, config.notifications, config.mentions, config.itemLinks, config.coordinates,
+                new PlayerFormattingService(), states, new SocialSpyService(), 50, Duration.ofSeconds(30));
+
+        delivery.deliver(new ApprovedMessage(UUID.randomUUID(), Instant.now(), RouteKind.GROUP,
+                group.id().toString(), group.name(), "group", ChannelScope.GLOBAL, owner,
+                "Alice", "lobby", "", "", "private chat", Set.of(), null, Set.of(recipient)));
+
+        assertNull(received.get());
     }
 
     @Test
@@ -237,7 +312,7 @@ class VelocityDeliveryServiceTest {
         VelocityDeliveryService delivery = new VelocityDeliveryService(
                 proxy, channels, null, formats, notifications, new AppConfig.Mentions(),
                 new AppConfig.ItemLinks(), new AppConfig.Coordinates(),
-                new PlayerFormattingService(), null, null,
+                new PlayerFormattingService(), null, null, 50,
                 Duration.ofSeconds(30));
         ApprovedMessage message = new ApprovedMessage(
                 UUID.randomUUID(), Instant.now(), RouteKind.CHANNEL,
@@ -409,7 +484,7 @@ class VelocityDeliveryServiceTest {
         VelocityDeliveryService delivery = new VelocityDeliveryService(
                 proxy, channels, null, formats, notifications, new AppConfig.Mentions(),
                 new AppConfig.ItemLinks(), new AppConfig.Coordinates(),
-                new PlayerFormattingService(), null, null,
+                new PlayerFormattingService(), null, null, 50,
                 Duration.ofSeconds(30));
 
         delivery.deliver(new ApprovedMessage(
@@ -493,7 +568,7 @@ class VelocityDeliveryServiceTest {
         VelocityDeliveryService delivery = new VelocityDeliveryService(
                 proxy, channels, null, formats, new AppConfig.Notifications(), mentions,
                 new AppConfig.ItemLinks(), coordinateConfig, new PlayerFormattingService(),
-                null, null, Duration.ofSeconds(30));
+                null, null, 50, Duration.ofSeconds(30));
         ApprovedMessage message = new ApprovedMessage(
                 UUID.randomUUID(), Instant.now(), RouteKind.BROADCAST,
                 "broadcast", "Broadcast", "broadcast", ChannelScope.GLOBAL,
@@ -527,7 +602,7 @@ class VelocityDeliveryServiceTest {
         VelocityDeliveryService delivery = new VelocityDeliveryService(
                 proxy, channels, null, config.formats, config.notifications,
                 config.mentions, config.itemLinks, config.coordinates, new PlayerFormattingService(),
-                null, null, Duration.ofSeconds(30));
+                null, null, 50, Duration.ofSeconds(30));
         delivery.deliver(new ApprovedMessage(
                 UUID.randomUUID(), Instant.now(), RouteKind.BROADCAST,
                 "broadcast", "Broadcast", "broadcast", ChannelScope.GLOBAL,
@@ -597,6 +672,28 @@ class VelocityDeliveryServiceTest {
                                     received.set(component);
                                 }
                             }
+                        }
+                        yield null;
+                    }
+                    default -> defaultValue(method.getReturnType());
+                });
+    }
+
+    private static Player recordingPlayer(String serverName, List<Component> received) {
+        ServerInfo serverInfo = new ServerInfo(serverName, new InetSocketAddress("127.0.0.1", 25565));
+        ServerConnection connection = (ServerConnection) Proxy.newProxyInstance(
+                ServerConnection.class.getClassLoader(), new Class<?>[]{ServerConnection.class},
+                (ignored, method, arguments) -> method.getName().equals("getServerInfo")
+                        ? serverInfo : defaultValue(method.getReturnType()));
+        UUID playerId = UUID.randomUUID();
+        return (Player) Proxy.newProxyInstance(
+                Player.class.getClassLoader(), new Class<?>[]{Player.class},
+                (ignored, method, arguments) -> switch (method.getName()) {
+                    case "getUniqueId" -> playerId;
+                    case "getCurrentServer" -> Optional.of(connection);
+                    case "sendMessage" -> {
+                        if (arguments != null && arguments[0] instanceof Component component) {
+                            received.add(component);
                         }
                         yield null;
                     }

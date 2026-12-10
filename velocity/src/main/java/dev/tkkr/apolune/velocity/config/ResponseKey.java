@@ -111,7 +111,10 @@ public enum ResponseKey {
 
     BROADCAST_USAGE("broadcast.usage"),
     BROADCAST_FAILED("broadcast.failed"),
-
+    CLEAR_USAGE("clear-chat.usage"),
+    CLEAR_UNKNOWN("clear-chat.unknown"),
+    CLEAR_PLAYER_REQUIRED("clear-chat.player-required"),
+    CLEAR_FAILED("clear-chat.failed"),
 
     SOCIAL_SPY_PLAYER_ONLY("social-spy.player-only"),
     SOCIAL_SPY_USAGE("social-spy.usage"),

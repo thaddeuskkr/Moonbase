@@ -10,6 +10,22 @@ allprojects {
     version = providers.gradleProperty("projectVersion").get()
 }
 
+val thirdPartyNoticeText = providers.fileContents(layout.projectDirectory.file("README.md")).asText.map { readme ->
+    val heading = "### Third-party MIT notices\n\n```text\n"
+    check(heading in readme) { "README.md is missing the third-party notices" }
+    readme.substringAfter(heading).substringBefore("\n```") + "\n"
+}
+val thirdPartyNoticeFile = layout.buildDirectory.file("generated/notices/Third-Party-MIT.txt")
+val thirdPartyNotices = tasks.register("generateThirdPartyNotices") {
+    inputs.property("noticeText", thirdPartyNoticeText)
+    outputs.file(thirdPartyNoticeFile)
+    doLast {
+        val file = thirdPartyNoticeFile.get().asFile
+        file.parentFile.mkdirs()
+        file.writeText(thirdPartyNoticeText.get())
+    }
+}
+
 subprojects {
     plugins.withType<JavaPlugin> {
         extensions.configure<JavaPluginExtension> {
@@ -23,7 +39,7 @@ subprojects {
         tasks.withType<Test>().configureEach { useJUnitPlatform() }
         tasks.withType<Jar>().configureEach {
             from(rootProject.file("LICENSE")) { into("META-INF/licenses"); rename { "Apolune-GPL-3.0.txt" } }
-            from(rootProject.file("LICENSE-tkChat")) { into("META-INF/licenses"); rename { "tkChat-MIT.txt" } }
+            from(thirdPartyNotices) { into("META-INF/licenses") }
             isPreserveFileTimestamps = false
             isReproducibleFileOrder = true
         }

@@ -23,6 +23,7 @@ import dev.tkkr.apolune.velocity.config.AppConfig;
 import dev.tkkr.apolune.velocity.config.ConfigLoader;
 import dev.tkkr.apolune.velocity.config.ConfigReloadResult;
 import dev.tkkr.apolune.velocity.delivery.VelocityDeliveryService;
+import dev.tkkr.apolune.velocity.integration.ChatWarningSuppression;
 import dev.tkkr.apolune.velocity.integration.TabVanishIntegration;
 import dev.tkkr.apolune.velocity.integration.VelocityAccessController;
 import dev.tkkr.apolune.velocity.listener.ChatListener;
@@ -69,6 +70,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
                 @Dependency(id = "luckperms"),
                 @Dependency(id = "libertybans"),
                 @Dependency(id = "miniplaceholders", optional = true),
+                @Dependency(id = "packetevents", optional = true),
                 @Dependency(id = "tab", optional = true)
         }
 )
@@ -191,6 +193,8 @@ public final class ApolunePlugin {
     private VelocityDeliveryService delivery;
     private ScheduledTask globalChatFlush;
     private Runnable unregisterTab;
+    private Runnable unregisterChatWarningSuppression;
+    private volatile boolean suppressUnsecuredChatWarning;
     private VelocityChatService chat;
     private NetworkMessageService networkMessages;
     private ResponseService responses;
@@ -229,7 +233,8 @@ public final class ApolunePlugin {
             responses = new ResponseService(
                     config.formats.responsePrefix, config.messages);
             access = new VelocityAccessController(config.libertyBans.failClosed);
-            states = new PlayerStateService(repository, channels, config.defaultChannel);
+            states = new PlayerStateService(repository, channels, config.defaultChannel,
+                    config.rabbitmq.enabled && repository instanceof MariaDbSocialRepository);
             ChatRouter router = new ChatRouter(
                     channels, access, states, config.policy(), Clock.systemUTC(),
                     Permissions.BYPASS_CHANNEL_RESTRICTIONS);
@@ -239,7 +244,7 @@ public final class ApolunePlugin {
             delivery = new VelocityDeliveryService(
                     proxy, channels, access::hasPermission, config.formats, config.notifications,
                     config.mentions, config.itemLinks, config.coordinates,
-                    formatting, states, spies,
+                    formatting, states, spies, config.chat.clearLines,
                     java.time.Duration.ofMillis(config.chat.maxDeliveryAgeMillis));
             registerRuntimeListener(delivery);
             globalChatFlush = proxy.getScheduler().buildTask(this, delivery::flushGlobalChat)
@@ -295,6 +300,15 @@ public final class ApolunePlugin {
                     proxy, chat, states, responses));
             proxy.getAllPlayers().forEach(lifecycle::loadExisting);
 
+            if (proxy.getPluginManager().isLoaded("packetevents")) {
+                try {
+                    unregisterChatWarningSuppression = ChatWarningSuppression.register(
+                            () -> suppressUnsecuredChatWarning);
+                } catch (LinkageError | RuntimeException unavailable) {
+                    logger.warn("Apolune could not register its PacketEvents chat warning listener", unavailable);
+                }
+            }
+            configureChatWarningSuppression(config.chat.suppressUnsecuredChatWarning);
             infrastructure = InfrastructureSnapshot.from(config);
             ready = true;
             logger.info("Apolune started with {} channels, {} storage, and {} transport",
@@ -308,6 +322,13 @@ public final class ApolunePlugin {
     private void registerRuntimeListener(Object listener) {
         registeredRuntimeListeners.add(listener);
         proxy.getEventManager().register(this, listener);
+    }
+
+    private void configureChatWarningSuppression(boolean enabled) {
+        suppressUnsecuredChatWarning = enabled;
+        if (enabled && unregisterChatWarningSuppression == null) {
+            logger.warn("Chat warning suppression requires PacketEvents 2.15.0 or later on Velocity");
+        }
     }
 
     private MiniPlaceholderResolver loadMiniPlaceholders() {
@@ -350,7 +371,7 @@ public final class ApolunePlugin {
             placeholders.reconfigure(config.externalPlaceholders);
             delivery.reconfigure(
                     replacementChannels, config.formats, config.notifications, config.mentions,
-                    config.itemLinks, config.coordinates,
+                    config.itemLinks, config.coordinates, config.chat.clearLines,
                     java.time.Duration.ofMillis(config.chat.maxDeliveryAgeMillis));
             chat.reconfigure(
                     replacementRouter,
@@ -366,6 +387,7 @@ public final class ApolunePlugin {
 
             CompletionStage<Void> repairs = states.reconfigure(
                     replacementChannels, config.defaultChannel);
+            configureChatWarningSuppression(config.chat.suppressUnsecuredChatWarning);
             ConfigReloadResult result = new ConfigReloadResult(restartRequired);
             return repairs.handle((ignored, repairError) -> {
                 if (repairError != null) {
@@ -431,6 +453,10 @@ public final class ApolunePlugin {
             unregisterTab.run();
             unregisterTab = null;
         }
+        if (unregisterChatWarningSuppression != null) {
+            unregisterChatWarningSuppression.run();
+            unregisterChatWarningSuppression = null;
+        }
         if (networkUtilities != null) {
             networkUtilities.close();
             networkUtilities = null;
@@ -493,9 +519,5 @@ public final class ApolunePlugin {
             repository = null;
         }
         responses = null;
-    }
-
-    public boolean isReady() {
-        return ready;
     }
 }

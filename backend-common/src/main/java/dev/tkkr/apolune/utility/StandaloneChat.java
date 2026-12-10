@@ -124,6 +124,7 @@ public final class StandaloneChat<P> {
                 }
                 case "socialspy" -> spy(sender, args);
                 case "broadcast" -> send(sender, "global", "standalone-broadcast", words(args, 0), true);
+                case "clearchat" -> clearChat(sender, args);
                 case "group" -> group(sender, args);
                 case "groupchat" -> groupChat(sender, words(args, 0));
                 default -> throw new IllegalArgumentException("Unknown chat command: " + command);
@@ -134,6 +135,28 @@ public final class StandaloneChat<P> {
             tell(sender, "standalone-chat-error", "<red><message></red>", Map.of("message", message));
         } catch (IllegalArgumentException invalid) {
             tell(sender, "standalone-chat-error", "<red><message></red>", Map.of("message", invalid.getMessage()));
+        }
+    }
+
+    private void clearChat(P sender, String[] args) {
+        if (args.length != 1) {
+            usage(sender, "/clearchat <channel>");
+            return;
+        }
+        String channel = ChatCommandNames.canonical(args[0].toLowerCase(Locale.ROOT));
+        if (!CHANNELS.contains(channel)) {
+            tell(sender, "standalone-chat-error", "<red><message></red>", Map.of("message", "Unknown channel."));
+            return;
+        }
+        String target = channel.equals("local") ? "Local" : "Global";
+        for (P viewer : platform.players()) {
+            if (!platform.allowed(viewer, "apolune.bypass.chat_clear")) {
+                for (int line = 0; line < 50; line++) {
+                    platform.message(viewer, "", "", Map.of());
+                }
+            }
+            tell(viewer, "standalone-chat-clear", "<gray><target> chat was cleared by <name>.</gray>",
+                    Map.of("name", platform.name(sender), "target", target));
         }
     }
 

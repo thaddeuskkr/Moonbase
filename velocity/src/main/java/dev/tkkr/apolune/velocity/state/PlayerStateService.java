@@ -23,9 +23,12 @@ public final class PlayerStateService implements ChatStateProvider {
     private static final class Session {
         private long revision;
         private boolean loaded;
+        private boolean active = true;
+        private CompletableFuture<?> lastDirectToggle = CompletableFuture.completedFuture(null);
     }
 
     private final SocialRepository repository;
+    private final boolean sharedGroupMembership;
     private volatile ChannelRegistry channels;
     private volatile String defaultChannel;
     private final Map<UUID, Session> sessions = new ConcurrentHashMap<>();
@@ -36,13 +39,30 @@ public final class PlayerStateService implements ChatStateProvider {
     private final AtomicLong membershipRevision = new AtomicLong();
 
     public PlayerStateService(SocialRepository repository, ChannelRegistry channels, String defaultChannel) {
+        this(repository, channels, defaultChannel, false);
+    }
+
+    public PlayerStateService(SocialRepository repository, ChannelRegistry channels, String defaultChannel,
+                              boolean sharedGroupMembership) {
         this.repository = repository;
+        this.sharedGroupMembership = sharedGroupMembership;
         this.channels = channels;
         this.defaultChannel = defaultChannel;
     }
 
     public void activate(UUID playerId) {
-        sessions.put(playerId, new Session());
+        sessions.compute(playerId, (id, previous) -> {
+            clearSession(id, previous);
+            return new Session();
+        });
+    }
+
+    private void clearSession(UUID playerId, Session session) {
+        if (session != null) {
+            synchronized (session) {
+                session.active = false;
+            }
+        }
         cache.remove(playerId);
         groupCache.remove(playerId);
         ignoreCache.remove(playerId);
@@ -54,12 +74,16 @@ public final class PlayerStateService implements ChatStateProvider {
     }
 
     public boolean isLoaded(UUID playerId) {
+        return loadedSession(playerId) != null;
+    }
+
+    private Session loadedSession(UUID playerId) {
         Session session = sessions.get(playerId);
         if (session == null) {
-            return false;
+            return null;
         }
         synchronized (session) {
-            return sessions.get(playerId) == session && session.loaded;
+            return session.active && session.loaded ? session : null;
         }
     }
 
@@ -69,7 +93,11 @@ public final class PlayerStateService implements ChatStateProvider {
         repository.setDefaultChannel(defaultChannel);
 
         java.util.ArrayList<CompletableFuture<Void>> repairs = new java.util.ArrayList<>();
-        cache.forEach((playerId, settings) -> {
+        sessions.forEach((playerId, session) -> {
+            PlayerSettings settings = cache.get(playerId);
+            if (settings == null) {
+                return;
+            }
             boolean staticChannel = channels.find(settings.activeChannel()).isPresent();
             GroupMembership membership = groupCache.get(playerId);
             boolean validGroupChannel = membership != null
@@ -81,8 +109,10 @@ public final class PlayerStateService implements ChatStateProvider {
                             playerId, settings.activeChannel(), defaultChannel)
                     .thenAccept(changed -> {
                         if (changed) {
-                            updateSession(playerId, () -> cache.put(playerId, new PlayerSettings(
-                                    playerId, defaultChannel, settings.directMessagesEnabled())));
+                            updateSession(session, () -> cache.computeIfPresent(playerId, (id, current) ->
+                                    current.activeChannel().equals(settings.activeChannel())
+                                            ? new PlayerSettings(id, defaultChannel, current.directMessagesEnabled())
+                                            : current));
                         }
                     })
                     .toCompletableFuture());
@@ -133,9 +163,9 @@ public final class PlayerStateService implements ChatStateProvider {
                 ? CompletableFuture.completedFuture(true)
                 : repository.compareAndSetActiveChannel(
                         playerId, settings.activeChannel(), defaultChannel);
-        return repair.thenApply(ignored -> {
+        return repair.thenApply(repaired -> {
             synchronized (session) {
-                if (sessions.get(playerId) != session || session.revision != expectedRevision) {
+                if (!session.active || session.revision != expectedRevision || !repaired) {
                     throw new IllegalStateException(
                             "Player state changed while a database load was in progress");
                 }
@@ -157,8 +187,11 @@ public final class PlayerStateService implements ChatStateProvider {
     }
 
     public String activeChannel(UUID playerId) {
-        String active = cache.getOrDefault(playerId,
-                new PlayerSettings(playerId, defaultChannel, true)).activeChannel();
+        PlayerSettings cached = cache.get(playerId);
+        if (cached == null) {
+            return defaultChannel;
+        }
+        String active = cached.activeChannel();
         if (channels.find(active).isPresent()) {
             return active;
         }
@@ -184,16 +217,22 @@ public final class PlayerStateService implements ChatStateProvider {
         return Optional.ofNullable(groupCache.get(playerId)).map(GroupMembership::group);
     }
 
+    public boolean isGroupMember(UUID playerId, UUID groupId) {
+        GroupMembership membership = groupCache.get(playerId);
+        return membership != null && membership.group().id().equals(groupId);
+    }
+
     public boolean isIgnoring(UUID ownerId, UUID ignoredId) {
         return ignoreCache.getOrDefault(ownerId, Set.of()).contains(ignoredId);
     }
 
     public CompletionStage<Boolean> setIgnoring(UUID ownerId, UUID ignoredId, boolean ignored) {
-        if (!isLoaded(ownerId)) {
+        Session session = loadedSession(ownerId);
+        if (session == null) {
             return notReady();
         }
         return repository.setIgnoring(ownerId, ignoredId, ignored).thenApply(nothing -> {
-            updateSession(ownerId, () -> ignoreCache.compute(ownerId, (id, current) -> {
+            updateSession(session, () -> ignoreCache.compute(ownerId, (id, current) -> {
                 java.util.HashSet<UUID> updated = new java.util.HashSet<>(
                         current == null ? Set.of() : current);
                 if (ignored) {
@@ -208,11 +247,12 @@ public final class PlayerStateService implements ChatStateProvider {
     }
 
     public void setGroupMembership(UUID playerId, Group group, GroupRole role) {
-        if (!isLoaded(playerId)) {
+        Session session = loadedSession(playerId);
+        if (session == null) {
             return;
         }
         membershipRevision.incrementAndGet();
-        updateSession(playerId,
+        updateSession(session,
                 () -> groupCache.put(playerId, new GroupMembership(group, playerId, role)));
         groupMembersCache.compute(group.id(), (ignored, current) -> {
             java.util.HashSet<UUID> updated = new java.util.HashSet<>(
@@ -224,7 +264,7 @@ public final class PlayerStateService implements ChatStateProvider {
 
     public CompletionStage<Void> clearGroupMembership(UUID playerId, UUID groupId) {
         membershipRevision.incrementAndGet();
-        updateSession(playerId, () -> {
+        updateSession(sessions.get(playerId), () -> {
             PlayerSettings previous = cache.get(playerId);
             groupCache.computeIfPresent(playerId,
                     (id, membership) -> membership.group().id().equals(groupId) ? null : membership);
@@ -242,17 +282,20 @@ public final class PlayerStateService implements ChatStateProvider {
     }
 
     public CompletionStage<Void> setActiveChannel(UUID playerId, String channelId) {
-        if (!isLoaded(playerId)) {
+        Session session = loadedSession(playerId);
+        if (session == null) {
             return notReady();
         }
         if (channels.find(channelId).isEmpty()) {
             return CompletableFuture.failedFuture(new IllegalArgumentException("Unknown channel " + channelId));
         }
-        return persistActiveChannel(playerId, channelId);
+        return repository.setActiveChannel(playerId, channelId).thenRun(() ->
+                updateCachedChannel(session, playerId, channelId));
     }
 
     public CompletionStage<Void> setActiveGroup(UUID playerId, Group group) {
-        if (!isLoaded(playerId)) {
+        Session session = loadedSession(playerId);
+        if (session == null) {
             return notReady();
         }
         GroupMembership membership = groupCache.get(playerId);
@@ -261,33 +304,50 @@ public final class PlayerStateService implements ChatStateProvider {
         }
         String channelId = GroupChannels.id(group.id());
         return repository.setActiveGroupChannel(playerId, group.id()).thenRun(() ->
-                updateSession(playerId, () -> cache.compute(playerId,
-                        (id, previous) -> new PlayerSettings(id, channelId,
-                                previous == null || previous.directMessagesEnabled()))));
+                updateCachedChannel(session, playerId, channelId));
     }
 
-    private CompletionStage<Void> persistActiveChannel(UUID playerId, String channelId) {
-        return repository.setActiveChannel(playerId, channelId).thenRun(() ->
-                updateSession(playerId, () -> cache.compute(playerId,
-                        (id, previous) -> new PlayerSettings(id, channelId,
-                                previous == null || previous.directMessagesEnabled()))));
+    private void updateCachedChannel(Session session, UUID playerId, String channelId) {
+        updateSession(session, () -> cache.computeIfPresent(playerId,
+                (id, previous) -> new PlayerSettings(id, channelId, previous.directMessagesEnabled())));
     }
 
     public CompletionStage<Boolean> toggleDirectMessages(UUID playerId) {
-        if (!isLoaded(playerId)) {
+        Session session = loadedSession(playerId);
+        if (session == null) {
             return notReady();
         }
-        PlayerSettings cached = cache.get(playerId);
-        CompletionStage<PlayerSettings> current = cached == null
-                ? repository.settings(playerId, defaultChannel)
-                : CompletableFuture.completedFuture(cached);
-        return current.thenCompose(settings -> {
-            boolean enabled = !settings.directMessagesEnabled();
-            return repository.setDirectMessagesEnabled(playerId, enabled).thenApply(ignored -> {
-                updateSession(playerId, () -> cache.put(playerId, new PlayerSettings(
-                        playerId, settings.activeChannel(), enabled)));
-                return enabled;
-            });
+        CompletableFuture<Boolean> toggled = new CompletableFuture<>();
+        CompletableFuture<?> previous;
+        synchronized (session) {
+            previous = session.lastDirectToggle;
+            session.lastDirectToggle = toggled;
+        }
+        previous.handle((ignored, failure) -> null)
+                .thenCompose(ignored -> toggleDirectMessages(playerId, session))
+                .whenComplete((enabled, failure) -> {
+                    if (failure == null) {
+                        toggled.complete(enabled);
+                    } else {
+                        toggled.completeExceptionally(failure);
+                    }
+                });
+        return toggled;
+    }
+
+    private CompletionStage<Boolean> toggleDirectMessages(UUID playerId, Session session) {
+        PlayerSettings cached;
+        synchronized (session) {
+            if (!session.active) {
+                return notReady();
+            }
+            cached = cache.get(playerId);
+        }
+        boolean enabled = !cached.directMessagesEnabled();
+        return repository.setDirectMessagesEnabled(playerId, enabled).thenApply(ignored -> {
+            updateSession(session, () -> cache.computeIfPresent(playerId,
+                    (id, latest) -> new PlayerSettings(id, latest.activeChannel(), enabled)));
+            return enabled;
         });
     }
 
@@ -313,8 +373,9 @@ public final class PlayerStateService implements ChatStateProvider {
 
     @Override
     public CompletionStage<Optional<GroupState>> groupState(UUID playerId) {
+        Session session = loadedSession(playerId);
         GroupMembership membership = groupCache.get(playerId);
-        if (isLoaded(playerId) && membership != null) {
+        if (!sharedGroupMembership && session != null && membership != null) {
             Set<UUID> members = groupMembersCache.get(membership.group().id());
             if (members != null) {
                 return CompletableFuture.completedFuture(Optional.of(
@@ -328,29 +389,33 @@ public final class PlayerStateService implements ChatStateProvider {
             }
             Group group = stored.get().group();
             return repository.groupMembers(group.id()).thenApply(members -> {
-                if (membershipRevision.get() == revision && sessions.containsKey(playerId)) {
-                    groupCache.put(playerId, stored.get());
-                    groupMembersCache.put(group.id(), members);
+                if (!members.contains(playerId)) {
+                    return Optional.empty();
                 }
+                updateSession(session, () -> {
+                    if (membershipRevision.get() == revision) {
+                        groupCache.put(playerId, stored.get());
+                        groupMembersCache.put(group.id(), members);
+                    }
+                });
                 return Optional.of(new GroupState(group, members));
             });
         });
     }
 
     public void remove(UUID playerId) {
-        sessions.remove(playerId);
-        cache.remove(playerId);
-        groupCache.remove(playerId);
-        ignoreCache.remove(playerId);
+        sessions.computeIfPresent(playerId, (id, session) -> {
+            clearSession(id, session);
+            return null;
+        });
     }
 
-    private void updateSession(UUID playerId, Runnable update) {
-        Session session = sessions.get(playerId);
+    private static void updateSession(Session session, Runnable update) {
         if (session == null) {
             return;
         }
         synchronized (session) {
-            if (sessions.get(playerId) != session) {
+            if (!session.active) {
                 return;
             }
             session.revision++;

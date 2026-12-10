@@ -84,6 +84,7 @@ public final class RabbitMessageTransport implements MessageTransport {
                     case GROUP -> "chat.group." + message.routeId();
                     case DIRECT -> "chat.direct." + message.routeId();
                     case BROADCAST -> "network.broadcast";
+                    case CHAT_CLEAR -> "network.chat_clear." + message.channelId();
                 };
                 AMQP.BasicProperties properties = new AMQP.BasicProperties.Builder()
                         .contentType("application/json")

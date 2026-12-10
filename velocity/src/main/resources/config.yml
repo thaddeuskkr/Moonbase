@@ -12,6 +12,9 @@ utilities:
   teleport-request-timeout-seconds: 60
 
 chat:
+  # Hide the client's unsecured chat warning on login and server switches. Requires PacketEvents on Velocity.
+  suppress-unsecured-chat-warning: false
+  clear-lines: 50
   max-message-length: 256
   rate-limit-messages: 5
   rate-limit-window-millis: 5000
@@ -100,6 +103,7 @@ formats:
   direct-outgoing: '<color:#6197fa>[<color:#cccccc>You</color> <bold>→</bold></color> <color:#cccccc><target></color><color:#6197fa>]</color> <color:#767676><bold>»</bold></color> <message>'
   group: '<color:#767676>[</color><color:#eebebe><target></color><color:#767676>]</color> <prefix><name><suffix> <color:#767676><bold>»</bold></color> <message>'
   broadcast: '<color:#767676>[</color><color:#ef9f76><bold>Broadcast</bold></color><color:#767676>]</color> <message>'
+  chat-clear: '<gray><target> chat was cleared by <prefix><name><suffix>.</gray>'
   # <target> is the channel, group, or DM recipient. <server> is the sender's backend name.
   social-spy: '<color:#767676><bold>SS</bold> [<target> @ <server>]</color> <prefix><name><suffix><color:#767676><bold>»</bold></color> <message>'
   # Join/leave announcements. Available placeholders are <name> and <server>.

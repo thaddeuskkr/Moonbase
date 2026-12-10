@@ -100,6 +100,9 @@ public final class AppConfig {
             throw new IllegalArgumentException(
                     "chat.max-pending-messages-per-sender must be between 1 and 100");
         }
+        if (chat.clearLines < 1 || chat.clearLines > 200) {
+            throw new IllegalArgumentException("chat.clear-lines must be between 1 and 200");
+        }
         if (chat.maxMessageAgeMillis < 100 || chat.maxMessageAgeMillis > 60_000) {
             throw new IllegalArgumentException(
                     "chat.max-message-age-millis must be between 100 and 60000");
@@ -180,6 +183,8 @@ public final class AppConfig {
     }
 
     public static final class Chat {
+        public boolean suppressUnsecuredChatWarning;
+        public int clearLines = 50;
         public int maxMessageLength = 256;
         public int rateLimitMessages = 5;
         public long rateLimitWindowMillis = 5_000;
@@ -257,6 +262,7 @@ public final class AppConfig {
     }
 
     public static final class Formats {
+        public String chatClear = "<gray><target> chat was cleared by <prefix><name><suffix>.</gray>";
         public String responsePrefix = "<color:#9333ea><bold>Apolune</bold></color> "
                 + "<color:#767676><bold>»</bold></color> ";
         public String me = "<color:#767676>* </color><prefix><name><suffix> <message>";

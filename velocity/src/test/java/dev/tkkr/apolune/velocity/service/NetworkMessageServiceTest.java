@@ -99,6 +99,28 @@ class NetworkMessageServiceTest {
         org.junit.jupiter.api.Assertions.assertTrue(switchSummary.hasServerSwitchMarker());
     }
 
+    @Test
+    void chatClearCarriesTheChannelScopeAndSenderDecoration() {
+        CapturingTransport transport = new CapturingTransport();
+        NetworkMessageService messages = new NetworkMessageService(
+                transport, (player, origin, message) -> CompletableFuture.completedFuture(message));
+        ChannelDefinition global = new ChannelDefinition("global", "Global", ChannelScope.GLOBAL,
+                "send", "receive", "bypass", List.of("g"), "<message>");
+
+        messages.clearChat(console(), global, "[Admin] ", "").toCompletableFuture().join();
+
+        ApprovedMessage clear = transport.published;
+        assertEquals(RouteKind.CHAT_CLEAR, clear.routeKind());
+        assertEquals("chat_clear:global", clear.routeId());
+        assertEquals("Global", clear.routeDisplayName());
+        assertEquals("global", clear.channelId());
+        assertEquals(ChannelScope.GLOBAL, clear.channelScope());
+        assertEquals("Console", clear.senderName());
+        assertEquals("proxy", clear.senderServerId());
+        assertEquals("[Admin] ", clear.senderPrefix());
+        assertEquals("", clear.content());
+    }
+
     private static CommandSource console() {
         return permission -> Tristate.TRUE;
     }

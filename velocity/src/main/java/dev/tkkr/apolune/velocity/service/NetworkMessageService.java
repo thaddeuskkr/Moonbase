@@ -4,6 +4,7 @@ import com.velocitypowered.api.command.CommandSource;
 import com.velocitypowered.api.proxy.Player;
 import com.velocitypowered.api.proxy.ServerConnection;
 import dev.tkkr.apolune.core.model.ApprovedMessage;
+import dev.tkkr.apolune.core.model.ChannelDefinition;
 import dev.tkkr.apolune.core.model.ChannelScope;
 import dev.tkkr.apolune.core.model.RouteKind;
 import dev.tkkr.apolune.core.service.MessageTransport;
@@ -49,8 +50,19 @@ public final class NetworkMessageService {
     public CompletionStage<Void> broadcast(CommandSource source, String content) {
         ServerConnection origin = origin(source);
         ApprovedMessage message = message(source, RouteKind.BROADCAST,
-                "broadcast", "Broadcast", "broadcast", ChannelScope.GLOBAL, content, origin);
+                "broadcast", "Broadcast", "broadcast", ChannelScope.GLOBAL, "", "", content, origin);
         return broadcastEnricher.enrich(source, origin, message).thenCompose(transport::publish);
+    }
+
+    public CompletionStage<Void> clearChat(
+            CommandSource source,
+            ChannelDefinition channel,
+            String senderPrefix,
+            String senderSuffix
+    ) {
+        return transport.publish(message(source, RouteKind.CHAT_CLEAR,
+                "chat_clear:" + channel.id(), channel.displayName(), channel.id(), channel.scope(),
+                senderPrefix, senderSuffix, "", origin(source)));
     }
 
     public CompletionStage<Void> playerJoined(Player player, String serverId) {
@@ -60,7 +72,7 @@ public final class NetworkMessageService {
         ApprovedMessage local = lifecycleMessage(
                 player, serverId, "join", ChannelScope.SERVER,
                 player.getUsername() + " joined the server.").asJoinMessage();
-        return publishBoth(global, local);
+        return publishAll(global, local);
     }
 
     public CompletionStage<Void> playerLeft(Player player, String serverId) {
@@ -70,7 +82,7 @@ public final class NetworkMessageService {
         ApprovedMessage local = lifecycleMessage(
                 player, serverId, "leave", ChannelScope.SERVER,
                 player.getUsername() + " left the server.").asLeaveMessage();
-        return publishBoth(global, local);
+        return publishAll(global, local);
     }
 
     public CompletionStage<Void> playerSwitchedServers(
@@ -106,6 +118,8 @@ public final class NetworkMessageService {
             String routeDisplayName,
             String channelId,
             ChannelScope channelScope,
+            String senderPrefix,
+            String senderSuffix,
             String content,
             ServerConnection origin
     ) {
@@ -117,7 +131,7 @@ public final class NetworkMessageService {
         return new ApprovedMessage(
                 UUID.randomUUID(), Instant.now(), kind, routeId, routeDisplayName,
                 channelId, channelScope, senderId, senderName, serverId,
-                "", "", content, Set.of(), null, Set.of());
+                senderPrefix, senderSuffix, content, Set.of(), null, Set.of());
     }
 
     private static ServerConnection origin(CommandSource source) {
@@ -142,13 +156,6 @@ public final class NetworkMessageService {
                 routeId, routeId, "presence", scope,
                 player.getUniqueId(), player.getUsername(), serverId,
                 "", "", fallbackContent, Set.of(), null, Set.of());
-    }
-
-    private CompletionStage<Void> publishBoth(
-            ApprovedMessage global,
-            ApprovedMessage local
-    ) {
-        return publishAll(global, local);
     }
 
     private CompletionStage<Void> publishAll(ApprovedMessage... messages) {

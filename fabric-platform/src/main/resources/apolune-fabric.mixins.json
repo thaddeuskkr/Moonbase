@@ -4,9 +4,10 @@
   "package": "dev.tkkr.apolune.fabric.mixin",
   "mixins": [
     "PlayerListMixin",
+    "ForwardingLoginMixin",
+    "ForwardingChatMixin",
     "ForwardedProfile",
-    "ForwardedConnection",
-    "VanillaCommandRequirement"
+    "ForwardedConnection"
   ],
   "injectors": {
     "defaultRequire": 1

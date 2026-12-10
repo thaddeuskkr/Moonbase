@@ -70,6 +70,24 @@ class PerSenderTaskQueueTest {
     }
 
     @Test
+    void reconnectCannotRunAheadOfWorkFromThePreviousConnection() {
+        PerSenderTaskQueue queue = new PerSenderTaskQueue();
+        UUID sender = UUID.randomUUID();
+        var firstGate = new CompletableFuture<String>();
+        var secondGate = new CompletableFuture<String>();
+        queue.submit(sender, () -> firstGate);
+        queue.remove(sender);
+        queue.submit(sender, () -> secondGate);
+
+        firstGate.complete("old session");
+        var third = queue.submit(sender, () -> CompletableFuture.completedFuture("new session"));
+        assertFalse(third.toCompletableFuture().isDone());
+
+        secondGate.complete("second");
+        assertEquals("new session", third.toCompletableFuture().join());
+    }
+
+    @Test
     void rejectsWorkBeyondThePerSenderLimit() {
         PerSenderTaskQueue queue = new PerSenderTaskQueue(
                 1, Duration.ofSeconds(5), Clock.systemUTC());

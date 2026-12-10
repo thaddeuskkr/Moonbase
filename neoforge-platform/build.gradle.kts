@@ -43,10 +43,3 @@ tasks.jar {
 }
 
 dependencies { compileOnly("net.luckperms:api:5.5") }
-
-tasks.withType<Jar>().configureEach {
-    from(rootProject.file("LICENSE-FabricProxy-Lite")) {
-        into("META-INF/licenses")
-        rename { "FabricProxy-Lite-MIT.txt" }
-    }
-}

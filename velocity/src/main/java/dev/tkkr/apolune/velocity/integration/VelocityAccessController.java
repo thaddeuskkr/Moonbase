@@ -86,12 +86,35 @@ public final class VelocityAccessController implements AccessController {
         if (user == null) {
             return false;
         }
+        var result = user.getCachedData().getPermissionData(queryOptions(player))
+                .checkPermission(permission);
+        return result == net.luckperms.api.util.Tristate.UNDEFINED ? fallback : result.asBoolean();
+    }
+
+    /** Returns the player's LuckPerms prefix and suffix in their current server context. */
+    public Meta meta(Player player) {
+        User user = luckPerms.getUserManager().getUser(player.getUniqueId());
+        if (user == null) {
+            return Meta.NONE;
+        }
+        var metaData = user.getCachedData().getMetaData(queryOptions(player));
+        return new Meta(metaData.getPrefix(), metaData.getSuffix());
+    }
+
+    public record Meta(String prefix, String suffix) {
+        public static final Meta NONE = new Meta("", "");
+
+        public Meta {
+            prefix = prefix == null ? "" : prefix;
+            suffix = suffix == null ? "" : suffix;
+        }
+    }
+
+    private static QueryOptions queryOptions(Player player) {
         String serverId = player.getCurrentServer()
                 .map(connection -> connection.getServerInfo().getName())
                 .orElse("unknown");
-        var result = user.getCachedData().getPermissionData(queryOptions(serverId, java.util.Map.of()))
-                .checkPermission(permission);
-        return result == net.luckperms.api.util.Tristate.UNDEFINED ? fallback : result.asBoolean();
+        return queryOptions(serverId, java.util.Map.of());
     }
 
     private static QueryOptions queryOptions(String serverId, java.util.Map<String, String> backendContexts) {

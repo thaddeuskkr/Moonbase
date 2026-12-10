@@ -10,11 +10,17 @@ val (fabricApiVersion, fabricLoaderVersion, placeholderVersion) = when (minecraf
     else -> error("Unsupported Fabric target: $minecraftVersion")
 }
 
+val permissionsAccessWidener = rootProject.file("fabric-platform/src/$minecraftVersion/resources/vanilla-permissions.accesswidener")
+loom {
+    accessWidenerPath = permissionsAccessWidener
+}
+
 sourceSets {
     main {
         java.setSrcDirs(listOf(
             "fabric-platform/src/main/java",
             "fabric-platform/src/modern/java",
+            "fabric-platform/src/permissions/java",
             "fabric-platform/src/$minecraftVersion/java",
             "minecraft-common/src/main/java",
             "minecraft-common/src/$minecraftVersion/java",
@@ -25,6 +31,7 @@ sourceSets {
         ).map(rootProject::file))
         resources.setSrcDirs(listOf(
             rootProject.file("fabric-platform/src/main/resources"),
+            rootProject.file("fabric-platform/src/$minecraftVersion/resources"),
             rootProject.file("minecraft-common/src/main/resources")
         ))
     }
@@ -38,6 +45,13 @@ dependencies {
     minecraft("com.mojang:minecraft:$minecraftVersion")
     implementation("net.fabricmc:fabric-loader:$fabricLoaderVersion")
     implementation("net.fabricmc.fabric-api:fabric-api:$fabricApiVersion")
+    val permissionsApi = if (minecraftVersion == "26.3") "0.7.0" else "0.7.2"
+    include(implementation("me.lucko:fabric-permissions-api:$permissionsApi") {
+        exclude(group = "net.fabricmc.fabric-api")
+    })
+    include(implementation("com.moandjiezana.toml:toml4j:0.7.2") {
+        exclude(group = "com.google.code.gson", module = "gson")
+    })
     compileOnly("maven.modrinth:placeholder-api:$placeholderVersion")
     compileOnly("net.kyori:adventure-text-minimessage:4.19.0")
     compileOnly("net.kyori:adventure-text-serializer-gson:4.19.0")
@@ -68,19 +82,9 @@ tasks {
         val substitutions = mapOf("version" to project.version, "minecraftVersion" to minecraftVersion,
             "javaVersion" to 25, "fabricApiVersion" to fabricApiVersion, "fabricLoaderVersion" to fabricLoaderVersion)
         inputs.properties(substitutions)
-        filesMatching("fabric.mod.json") { expand(substitutions) }
+        filesMatching(listOf("fabric.mod.json", "vanilla-permissions*.mixins.json")) { expand(substitutions) }
     }
     jar {
         archiveFileName.set("Apolune-Fabric-$minecraftVersion-${project.version}.jar")
-    }
-    withType<Jar>().configureEach {
-        from(rootProject.file("LICENSE-FabricProxy-Lite")) {
-            into("META-INF/licenses")
-            rename { "FabricProxy-Lite-MIT.txt" }
-        }
-        from(rootProject.file("LICENSE-VanillaPermissions")) {
-            into("META-INF/licenses")
-            rename { "VanillaPermissions-MIT.txt" }
-        }
     }
 }

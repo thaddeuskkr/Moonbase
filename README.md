@@ -22,15 +22,31 @@ Build with Java 25 and `./gradlew check releaseArtifacts`. Runtime jars are stag
 
 For TAB's global player list, install [TAB](https://modrinth.com/plugin/tab-was-taken) on Velocity and enable its `global-playerlist` feature. Apolune reports network vanish directly to TAB 6.2.1, so the vanish hook works without TAB-Bridge. Paper and Purpur publish the standard Bukkit `vanished` metadata for backend plugins.
 
+To hide Minecraft's unsecured chat warning on first login and after backend switches, install PacketEvents 2.15.0 or later in Velocity's `plugins` directory and set `chat.suppress-unsecured-chat-warning: true` in Apolune's `config.yml`. If PacketEvents is already running, apply the setting with `/apolune reload`. This changes the flag Minecraft uses to decide whether to show the warning. Apolune chat is still server-authored. [PacketEvents for Velocity](https://modrinth.com/plugin/packetevents/version/ilvasJzS)
+
 The configuration endpoint sends authenticated backend settings and templates. Velocity keeps database credentials and proxy-only settings locally. Keep the endpoint on a private interface or put an HTTPS reverse proxy in front of it. Fabric and NeoForge use the existing Velocity forwarding secret separately from Apolune's link secret. Configure native forwarding on Paper/Purpur and Proxy Compatible Forge on Forge.
 
 `/apolune reload` updates templates and supported settings. Updates insert missing YAML keys without replacing existing values or comments. Backends fetch the updated settings automatically. Chat and player notification formats support `<apolune_prefix>` alongside LuckPerms' `<prefix>` and `<suffix>`. Set command feedback's `formats.response-prefix` to an empty string to omit it.
 
 For a single proxy, groups, invites, player channel preferences, and ignores use the local state file by default. MariaDB and RabbitMQ remain configurable for deployments that need them. Runtime files are separate from operator configuration.
 
+## Fabric settings
+
+Apolune accepts the existing `config/FabricProxy-Lite.toml` settings and `FABRIC_PROXY_*` environment variables. For the forwarding secret, Apolune checks `VELOCITY_FORWARDING_SECRET`, `FABRIC_PROXY_SECRET`, `FABRIC_PROXY_SECRET_FILE`, then the legacy TOML file. Choose one forwarding mod per server.
+
+| TOML setting | Environment override | Default | Behavior |
+| --- | --- | --- | --- |
+| `hackOnlineMode` | `FABRIC_PROXY_HACK_ONLINE_MODE` | `true` | Delegate authentication to Velocity even if the Fabric backend runs with `online-mode=true` |
+| `hackEarlySend` | `FABRIC_PROXY_HACK_EARLY_SEND` | `false` | Resolve the forwarded UUID and profile before other mods' login-query callbacks |
+| `hackMessageChain` | `FABRIC_PROXY_HACK_MESSAGE_CHAIN` | `false` | Use FabricProxy-Lite's unsigned chat compatibility mode. Leave this off to preserve native player signatures |
+| `disconnectMessage` | `FABRIC_PROXY_DISCONNECT_MESSAGE` | `This server requires you to connect with Velocity.` | Message shown to clients that connect directly |
+
+Fabric includes Vanilla Permissions. Install a compatible Fabric Permissions API provider such as LuckPerms on the backend to configure `minecraft.*` permissions and selector metadata. The permissions apply to vanilla command nodes, selectors, operator blocks, NBT, the debug stick and chart, admin feedback, and the vanilla bypasses. The Fabric jar also includes the client gamemode switcher integration and the `/execute if permission`, `/execute feedback`, and `/execute oplevel` extensions. [Vanilla Permissions permission and metadata reference](https://modrinth.com/mod/vanilla-permissions)
+
 ## Commands
 
 - Chat supports local and global channels, DMs, replies, persistent groups, invites, ignores, broadcasts, mentions, item and coordinate links, and social spy. Run `/socialspy` or `/spy` to toggle social spy, or add `on` or `off` to set it explicitly. Permission nodes start with `apolune.`. Use `/apolune help` for the chat commands available to your account.
+- `/clearchat <channel>` clears chat on the current backend for a server-scoped channel or across the network for a global channel. Grant `apolune.command.clearchat` to operators and `apolune.bypass.chat_clear` to viewers who should keep their history. Set `chat.clear-lines` on Velocity to change how many blank lines it sends.
 - Network player teleports include `/tp`, `/tphere`, `/tpall`, `/tpo`, `/tpohere`, and `/tpoffline`. The proxy switches the moving player to the destination backend before teleporting. `/back` can return to the origin of an Apolune cross-server teleport during the same proxy session. Offline teleports use positions saved on the player's last backend.
 - Requests include `/tpa`, `/tpahere`, `/tpaall`, `/tpaccept`, `/tpdeny`, and `/tpacancel`. Run `/tpauto` to toggle auto-accepting requests or `/tptoggle` to switch between allowing and blocking player-targeted teleports. Add `on` or `off` to set either preference explicitly. `/tpo` and `/tpohere` can override teleport opt-out. Both preferences persist across reconnects and restarts.
 - `/tppos` takes absolute or tilde coordinates, optional yaw and pitch, and an optional world. `/top`, `/bottom`, and `/jump` find a landing above a solid block. Backends also handle `/world`, `/bed`, `/spawn`, homes, and warps, including `/renamehome` and `/warpinfo`. Saved homes, warps, and spawn are scoped to each backend.
@@ -51,14 +67,45 @@ Local smoke tests used simulated clients through Velocity. They verified chat, T
 
 Real Prism Launcher clients authenticated through Velocity with profile-key enforcement enabled. They verified signed-command cancellation on Paper 26.3 and signed-command rewriting on Paper 26.3, Fabric 26.3, and Fabric 26.4. The Paper–Fabric 26.3 network also verified cross-server TPA, `/back`, activity tracking, and vanish in the client tab list. Paper's read-only `/invsee` and Fabric's unlimited-block placement were checked in-game. A controlled test reproduced global chat loss during the Velocity configuration phase. The same message arrived once after the phase completed with Apolune’s per-connection buffer. With TAB 6.2.1 on the proxy, a remote vanished player stayed out of the observer’s global tab list across a backend switch and reappeared on unvanish.
 
-SignedVelocity's optional client warning suppression is outside this build.
-
 ## Source reuse
 
 Apolune is GPL-3.0-or-later. See [LICENSE](LICENSE).
 
-- [tkChat](https://github.com/thaddeuskkr/tkChat) supplies the shared chat model, delivery, formatting and storage. See [the tkChat notice](LICENSE-tkChat).
-- [FabricProxy-Lite](https://github.com/OKTW-Network/FabricProxy-Lite) supplies the modern forwarding implementation pattern. See [the FabricProxy-Lite notice](LICENSE-FabricProxy-Lite).
-- [Vanilla Permissions](https://github.com/DrexHD/VanillaPermissions) supplies the Fabric vanilla-command predicate approach. See [the Vanilla Permissions notice](LICENSE-VanillaPermissions).
+- tkChat supplies the shared chat model, delivery, formatting, and storage. [tkChat](https://github.com/thaddeuskkr/tkChat)
+- FabricProxy-Lite supplies the modern forwarding implementation pattern. [FabricProxy-Lite](https://github.com/OKTW-Network/FabricProxy-Lite)
+- Vanilla Permissions supplies the Fabric permissions implementation. [Vanilla Permissions](https://github.com/DrexHD/VanillaPermissions)
 - [SignedVelocity](https://github.com/4drian3d/SignedVelocity) supplies the approach for forwarding signed-input decisions while processing the original packet on the backend.
 - [Essential Commands](https://github.com/John-Paul-R/Essential-Commands) and [EssentialsX](https://github.com/EssentialsX/Essentials) are behavioral references for the utility commands.
+
+### Third-party MIT notices
+
+```text
+MIT License
+
+tkChat
+Copyright (c) 2026 tkkr
+
+FabricProxy-Lite
+Copyright (c) 2021 OKTW Network
+
+Vanilla Permissions
+Copyright (c) 2022 Drex
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```

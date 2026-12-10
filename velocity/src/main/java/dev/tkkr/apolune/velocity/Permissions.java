@@ -3,6 +3,7 @@ package dev.tkkr.apolune.velocity;
 import java.util.Locale;
 
 public final class Permissions {
+    public static final String BYPASS_CHAT_CLEAR = "apolune.bypass.chat_clear";
     public static final String CHANNEL_OTHERS = "apolune.command.channel.others";
     public static final String SOCIAL_SPY_DEFAULT = "apolune.socialspy.default";
     public static final String BYPASS_RATE_LIMIT = "apolune.bypass.ratelimit";

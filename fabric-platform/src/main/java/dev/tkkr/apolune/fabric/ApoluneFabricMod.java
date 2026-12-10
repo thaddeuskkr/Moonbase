@@ -22,7 +22,6 @@ public final class ApoluneFabricMod implements DedicatedServerModInitializer {
         VelocityForwarding.register();
         ServerLifecycleEvents.SERVER_STARTING.register(server -> MinecraftUtilities.start(server, LOGGER::info));
         ServerLifecycleEvents.SERVER_STOPPED.register(server -> MinecraftUtilities.stop());
-        VanillaPermissions.register();
         CommandRegistrationCallback.EVENT.register((dispatcher, registries, environment) -> MinecraftUtilities.register(dispatcher, FabricCommandChecks::wrap, FabricCommandChecks.arguments()));
         ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> {
             MinecraftUtilities.joined(handler.getPlayer());

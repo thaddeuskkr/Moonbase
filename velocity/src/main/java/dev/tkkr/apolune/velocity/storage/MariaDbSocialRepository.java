@@ -817,21 +817,6 @@ public final class MariaDbSocialRepository implements SocialRepository {
         }
     }
 
-    private StoredGroup findStoredGroupById(
-            Connection connection,
-            UUID groupId,
-            boolean lock
-    ) throws SQLException {
-        String sql = "SELECT group_id, name, normalized_name, owner_id, visibility, password_hash FROM "
-                + groupsTable + " WHERE group_id = ?" + (lock ? " FOR UPDATE" : "");
-        try (PreparedStatement statement = connection.prepareStatement(sql)) {
-            statement.setString(1, groupId.toString());
-            try (ResultSet row = statement.executeQuery()) {
-                return row.next() ? readStoredGroup(row) : null;
-            }
-        }
-    }
-
     private static StoredGroup readStoredGroup(ResultSet row) throws SQLException {
         String passwordHash = row.getString("password_hash");
         return new StoredGroup(new Group(

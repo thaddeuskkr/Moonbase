@@ -5,15 +5,22 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.net.http.HttpTimeoutException;
 import java.time.Duration;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.function.Consumer;
 
 public final class BackendLink implements AutoCloseable {
+    private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(5);
+    private static final HttpResponse.BodyHandler<byte[]> CONFIG_BODY = HttpResponse.BodyHandlers.limiting(
+            HttpResponse.BodyHandlers.ofByteArray(), BackendSettings.MAX_BYTES);
+
     private record Snapshot(BackendSettings settings, long fetchedAtNanos) {
     }
 
@@ -100,24 +107,37 @@ public final class BackendLink implements AutoCloseable {
     private BackendSettings fetch(URI endpoint, String backend, byte[] secret)
             throws IOException, InterruptedException {
         String nonce = UUID.randomUUID().toString();
-        var request = HttpRequest.newBuilder(endpoint).timeout(Duration.ofSeconds(5))
+        var request = HttpRequest.newBuilder(endpoint).timeout(REQUEST_TIMEOUT)
                 .header(LinkAuthentication.BACKEND, backend)
                 .header(LinkAuthentication.NONCE, nonce)
                 .header(LinkAuthentication.SIGNATURE,
                         LinkAuthentication.sign(secret, "request", backend, nonce, new byte[0]))
                 .GET().build();
-        var response = client.send(request, HttpResponse.BodyHandlers.ofInputStream());
-        try (var body = response.body()) {
-            if (response.statusCode() != 200) {
-                throw new IOException("Velocity returned HTTP " + response.statusCode());
+        var pending = client.sendAsync(request, CONFIG_BODY);
+        HttpResponse<byte[]> response;
+        try {
+            response = pending.get(REQUEST_TIMEOUT.toMillis(), TimeUnit.MILLISECONDS);
+        } catch (TimeoutException timeout) {
+            pending.cancel(true);
+            throw new HttpTimeoutException("Velocity configuration response timed out");
+        } catch (InterruptedException stopped) {
+            pending.cancel(true);
+            throw stopped;
+        } catch (ExecutionException failed) {
+            if (failed.getCause() instanceof IOException error) {
+                throw error;
             }
-            byte[] payload = body.readNBytes(BackendSettings.MAX_BYTES + 1);
-            if (payload.length > BackendSettings.MAX_BYTES || !LinkAuthentication.verify(secret, "response", backend,
-                    nonce, payload, response.headers().firstValue(LinkAuthentication.SIGNATURE).orElse(null))) {
-                throw new IOException("Velocity returned an invalid configuration signature");
-            }
-            return BackendSettings.decode(payload);
+            throw new IOException("Unable to read the Velocity configuration response", failed.getCause());
         }
+        if (response.statusCode() != 200) {
+            throw new IOException("Velocity returned HTTP " + response.statusCode());
+        }
+        byte[] payload = response.body();
+        if (!LinkAuthentication.verify(secret, "response", backend, nonce, payload,
+                response.headers().firstValue(LinkAuthentication.SIGNATURE).orElse(null))) {
+            throw new IOException("Velocity returned an invalid configuration signature");
+        }
+        return BackendSettings.decode(payload);
     }
 
     @Override

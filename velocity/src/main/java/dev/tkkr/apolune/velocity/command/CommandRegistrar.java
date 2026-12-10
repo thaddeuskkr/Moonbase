@@ -180,6 +180,10 @@ public final class CommandRegistrar {
                 "/apolune broadcast <message>",
                 "Broadcast a message across the network.",
                 "bc");
+        add(specs, rootChildren, "clearchat", "clearchat", Permissions.command("clearchat"),
+                new ClearChatCommand(networkMessages, channels, access, responses),
+                "/apolune clearchat <channel>",
+                "Clear chat on your server or across the network.");
         add(specs, rootChildren, "socialspy", "socialspy", Permissions.command("socialspy"),
                 new SocialSpyCommand(spies, responses),
                 "/apolune socialspy [on|off]",

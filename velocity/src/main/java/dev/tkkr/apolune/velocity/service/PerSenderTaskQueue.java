@@ -32,52 +32,51 @@ final class PerSenderTaskQueue {
         }
     }
 
-    private record QueuedTask(Runnable operation) {
+    private enum Admission {
+        START, WAIT, FULL, RETIRED
     }
 
     private static final class SerialQueue {
-        private final ArrayDeque<QueuedTask> waiting = new ArrayDeque<>();
+        private final ArrayDeque<Runnable> waiting = new ArrayDeque<>();
         private boolean running;
         private boolean removeWhenIdle;
+        private boolean retired;
 
-        private boolean submit(QueuedTask task, int maxPending) {
-            boolean start;
-            synchronized (this) {
-                start = !running;
-                if (start) {
-                    running = true;
-                } else {
-                    if (waiting.size() >= maxPending) {
-                        return false;
-                    }
-                    waiting.addLast(task);
-                }
+        private synchronized Admission submit(Runnable task, int maxPending) {
+            if (retired) {
+                return Admission.RETIRED;
             }
-            if (start) {
-                task.operation().run();
+            if (!running) {
+                running = true;
+                return Admission.START;
             }
-            return true;
+            if (waiting.size() >= maxPending) {
+                return Admission.FULL;
+            }
+            waiting.addLast(task);
+            return Admission.WAIT;
         }
 
         private boolean finished() {
-            QueuedTask next;
-            boolean remove;
+            Runnable next;
             synchronized (this) {
                 next = waiting.pollFirst();
                 if (next == null) {
                     running = false;
+                    retired = removeWhenIdle;
+                    return retired;
                 }
-                remove = next == null && removeWhenIdle;
             }
-            if (next != null) {
-                next.operation().run();
-            }
-            return remove;
+            next.run();
+            return false;
         }
 
         private synchronized boolean removeWhenIdle() {
             removeWhenIdle = true;
-            return !running && waiting.isEmpty();
+            if (!running) {
+                retired = true;
+            }
+            return retired;
         }
     }
 
@@ -108,38 +107,49 @@ final class PerSenderTaskQueue {
 
     <T> CompletionStage<T> submit(UUID senderId, Supplier<? extends CompletionStage<T>> operation) {
         CompletableFuture<T> result = new CompletableFuture<>();
-        SerialQueue queue = queues.computeIfAbsent(senderId, ignored -> new SerialQueue());
         Instant submittedAt = clock.instant();
-        QueuedTask queued = new QueuedTask(() -> {
-            if (clock.instant().isAfter(submittedAt.plus(maxAge))) {
-                result.completeExceptionally(new QueueRejectedException(
-                        RejectionReason.EXPIRED, "Queued chat message expired before processing"));
-                finish(senderId, queue);
-                return;
-            }
-            CompletionStage<T> stage;
-            try {
-                stage = java.util.Objects.requireNonNull(
-                        operation.get(), "Queued chat operation returned null");
-            } catch (Throwable error) {
-                result.completeExceptionally(error);
-                finish(senderId, queue);
-                return;
-            }
-            stage.whenComplete((value, error) -> {
-                if (error == null) {
-                    result.complete(value);
-                } else {
-                    result.completeExceptionally(unwrap(error));
+        while (true) {
+            SerialQueue queue = queues.computeIfAbsent(senderId, ignored -> new SerialQueue());
+            Runnable work = () -> run(senderId, queue, operation, submittedAt, result);
+            switch (queue.submit(work, maxPending)) {
+                case START -> work.run();
+                case WAIT -> { }
+                case FULL -> result.completeExceptionally(new QueueRejectedException(
+                        RejectionReason.FULL, "Too many chat messages are already queued for this sender"));
+                case RETIRED -> {
+                    queues.remove(senderId, queue);
+                    continue;
                 }
-                finish(senderId, queue);
-            });
-        });
-        if (!queue.submit(queued, maxPending)) {
-            result.completeExceptionally(new QueueRejectedException(
-                    RejectionReason.FULL, "Too many chat messages are already queued for this sender"));
+            }
+            return result;
         }
-        return result;
+    }
+
+    private <T> void run(UUID senderId, SerialQueue queue, Supplier<? extends CompletionStage<T>> operation,
+                         Instant submittedAt, CompletableFuture<T> result) {
+        if (clock.instant().isAfter(submittedAt.plus(maxAge))) {
+            result.completeExceptionally(new QueueRejectedException(
+                    RejectionReason.EXPIRED, "Queued chat message expired before processing"));
+            finish(senderId, queue);
+            return;
+        }
+        CompletionStage<T> stage;
+        try {
+            stage = java.util.Objects.requireNonNull(
+                    operation.get(), "Queued chat operation returned null");
+        } catch (Throwable error) {
+            result.completeExceptionally(error);
+            finish(senderId, queue);
+            return;
+        }
+        stage.whenComplete((value, error) -> {
+            if (error == null) {
+                result.complete(value);
+            } else {
+                result.completeExceptionally(unwrap(error));
+            }
+            finish(senderId, queue);
+        });
     }
 
     void remove(UUID senderId) {

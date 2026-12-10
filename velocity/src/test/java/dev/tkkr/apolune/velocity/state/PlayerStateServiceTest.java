@@ -9,12 +9,14 @@ import dev.tkkr.apolune.core.service.ChannelRegistry;
 import dev.tkkr.apolune.core.service.InMemorySocialRepository;
 import org.junit.jupiter.api.Test;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.CompletionStage;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import dev.tkkr.apolune.core.service.SocialRepository;
@@ -88,6 +90,54 @@ class PlayerStateServiceTest {
     }
 
     @Test
+    void concurrentDmTogglesKeepTheirOrderAndPreserveANewerChannel() {
+        UUID playerId = UUID.randomUUID();
+        var firstWrite = new CompletableFuture<Void>();
+        var repository = new InMemorySocialRepository() {
+            @Override
+            public CompletionStage<Void> setDirectMessagesEnabled(UUID id, boolean enabled) {
+                return firstWrite.thenCompose(ignored -> super.setDirectMessagesEnabled(id, enabled));
+            }
+        };
+        var states = new PlayerStateService(repository, channels(channel("global"), channel("local")), "global");
+        states.activate(playerId);
+        states.load(playerId).toCompletableFuture().join();
+
+        var firstToggle = states.toggleDirectMessages(playerId).toCompletableFuture();
+        var secondToggle = states.toggleDirectMessages(playerId).toCompletableFuture();
+        states.setActiveChannel(playerId, "local").toCompletableFuture().join();
+        firstWrite.complete(null);
+
+        assertFalse(firstToggle.join());
+        assertTrue(secondToggle.join());
+        assertEquals("local", states.activeChannel(playerId));
+    }
+
+    @Test
+    void finishingAnOldChannelCommandDoesNotReplaceAReconnectedPlayersCache() {
+        UUID playerId = UUID.randomUUID();
+        var firstReply = new CompletableFuture<Void>();
+        var repository = new InMemorySocialRepository() {
+            @Override
+            public CompletionStage<Void> setActiveChannel(UUID id, String channelId) {
+                return super.setActiveChannel(id, channelId).thenCompose(ignored ->
+                        channelId.equals("local") ? firstReply : CompletableFuture.completedFuture(null));
+            }
+        };
+        var states = new PlayerStateService(repository, channels(channel("global"), channel("local")), "global");
+        states.activate(playerId);
+        states.load(playerId).toCompletableFuture().join();
+        var oldCommand = states.setActiveChannel(playerId, "local").toCompletableFuture();
+        states.activate(playerId);
+        states.load(playerId).toCompletableFuture().join();
+        states.setActiveChannel(playerId, "global").toCompletableFuture().join();
+
+        firstReply.complete(null);
+        oldCommand.join();
+        assertEquals("global", states.activeChannel(playerId));
+    }
+
+    @Test
     void loadedPlayersUseCachedStateForDirectAndGroupChatRouting() {
         UUID playerId = UUID.randomUUID();
         UUID otherPlayer = UUID.randomUUID();
@@ -124,6 +174,25 @@ class PlayerStateServiceTest {
         assertTrue(cachedGroup.members().contains(playerId));
         assertEquals(1, readsAfterLogin);
         assertEquals(readsAfterLogin, chatStateReads.get());
+    }
+
+    @Test
+    void sharedGroupRoutingSeesMembershipChangesFromAnotherProxy() {
+        UUID owner = UUID.randomUUID();
+        UUID member = UUID.randomUUID();
+        var repository = new InMemorySocialRepository();
+        repository.createGroup(owner, "Builders", GroupVisibility.PUBLIC, null).toCompletableFuture().join();
+        var states = new PlayerStateService(repository, channels(channel("global")), "global", true);
+        states.activate(owner);
+        states.load(owner).toCompletableFuture().join();
+
+        repository.joinGroup(member, "Builders", null, false, Instant.EPOCH).toCompletableFuture().join();
+        assertEquals(Set.of(owner, member), states.groupState(owner)
+                .toCompletableFuture().join().orElseThrow().members());
+
+        repository.leaveGroup(member).toCompletableFuture().join();
+        assertEquals(Set.of(owner), states.groupState(owner)
+                .toCompletableFuture().join().orElseThrow().members());
     }
 
     @Test

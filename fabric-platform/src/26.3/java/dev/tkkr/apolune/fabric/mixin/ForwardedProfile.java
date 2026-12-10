@@ -15,5 +15,9 @@ public interface ForwardedProfile extends ForwardedLogin {
 
     @Override
     @Accessor("authenticatedProfile")
+    GameProfile apolune$profile();
+
+    @Override
+    @Accessor("authenticatedProfile")
     void apolune$setProfile(GameProfile profile);
 }
