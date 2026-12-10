@@ -2,6 +2,7 @@ package me.drex.vanillapermissions;
 
 import com.mojang.brigadier.tree.CommandNode;
 import dev.tkkr.moonbase.fabric.FabricCommandChecks;
+import dev.tkkr.moonbase.minecraft.SourcelessRequirement;
 import me.drex.vanillapermissions.mixin.CommandNodeAccessor;
 import me.drex.vanillapermissions.util.JoinCache;
 import me.drex.vanillapermissions.util.Permission;
@@ -48,7 +49,8 @@ public class VanillaPermissionsMod implements ModInitializer {
 
     private Predicate<CommandSourceStack> createPredicate(String name, Predicate<CommandSourceStack> fallback) {
         String permission = Permission.COMMAND.formatted(name);
-        return FabricCommandChecks.wrap(source -> {
+        // A context without a source, such as a data-pack function being loaded, keeps the vanilla answer.
+        return FabricCommandChecks.wrap(new SourcelessRequirement(source -> {
             TriState decision;
             try {
                 decision = Permissions.getPermissionValue(source, permission);
@@ -60,7 +62,7 @@ public class VanillaPermissionsMod implements ModInitializer {
                 case FALSE -> false;
                 case DEFAULT -> fallback.test(source);
             };
-        });
+        }, context -> SourcelessRequirement.vanilla(fallback, context)));
     }
 
     public static Identifier id(String path) {

@@ -27,7 +27,7 @@
     "fabric-api": ">=${fabricApiVersion}",
     "fabric-permissions-api-v0": "*",
     "java": ">=${javaVersion}",
-    "minecraft": "${minecraftVersion}"
+    "minecraft": "~${minecraftVersion}-"
   },
   "suggests": {
     "placeholder-api": "*",

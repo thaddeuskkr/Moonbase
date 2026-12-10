@@ -1,7 +1,6 @@
 package dev.tkkr.moonbase.minecraft;
 
 import com.mojang.brigadier.CommandDispatcher;
-import com.mojang.brigadier.arguments.StringArgumentType;
 import dev.tkkr.moonbase.link.MoonbaseLog;
 import dev.tkkr.moonbase.link.BackendLink;
 import dev.tkkr.moonbase.link.BackendActions;
@@ -20,7 +19,6 @@ import net.minecraft.commands.Commands;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.stats.Stats;
-import net.minecraft.util.Prediction;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.inventory.CartographyTableMenu;
 import net.minecraft.world.inventory.LoomMenu;
@@ -147,7 +145,7 @@ public final class MinecraftUtilities implements UtilityCommands.Platform<Server
     }
 
     public static void register(CommandDispatcher<CommandSourceStack> dispatcher) {
-        register(dispatcher, java.util.function.UnaryOperator.identity(), StringArgumentType.greedyString());
+        register(dispatcher, CommandChecks::wrap, CommandArguments.greedyString());
     }
 
     public static void register(CommandDispatcher<CommandSourceStack> dispatcher,
@@ -590,7 +588,7 @@ public final class MinecraftUtilities implements UtilityCommands.Platform<Server
         if (!stack.isEmpty()) {
             player.getInventory().add(stack);
             if (!stack.isEmpty()) {
-                player.drop(stack, false, Prediction.SERVER_ONLY);
+                PlayerState.drop(player, stack);
             }
         }
     }
@@ -628,7 +626,7 @@ public final class MinecraftUtilities implements UtilityCommands.Platform<Server
                 item.setDamageValue(0);
             }
             case "extinguish" -> player.clearFire();
-            case "invuln" -> player.setPermanentlyInvulnerable(!player.isPermanentlyInvulnerable());
+            case "invuln" -> PlayerState.setInvulnerable(player, !PlayerState.invulnerable(player));
             case "enderchest" -> player.openMenu(new SimpleMenuProvider(
                     (id, inventory, viewer) -> ChestMenu.threeRows(id, inventory, player.getEnderChestInventory()),
                     Component.translatable("container.enderchest")));
@@ -677,7 +675,7 @@ public final class MinecraftUtilities implements UtilityCommands.Platform<Server
 
     @Override
     public boolean ability(ServerPlayer player, String ability) {
-        return ability.equals("fly") ? player.getAbilities().mayfly : player.isPermanentlyInvulnerable();
+        return ability.equals("fly") ? player.getAbilities().mayfly : PlayerState.invulnerable(player);
     }
 
     @Override

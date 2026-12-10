@@ -11,14 +11,14 @@ description = "Moonbase backend for NeoForge."
 [[dependencies.moonbase]]
 modId = "neoforge"
 type = "required"
-versionRange = "[26.3,26.4)"
+versionRange = "${minecraftVersionRange}"
 ordering = "NONE"
 side = "SERVER"
 
 [[dependencies.moonbase]]
 modId = "minecraft"
 type = "required"
-versionRange = "[26.3,26.4)"
+versionRange = "${minecraftVersionRange}"
 ordering = "NONE"
 side = "SERVER"
 
@@ -27,3 +27,4 @@ config = "moonbase-signed.mixins.json"
 
 [[mixins]]
 config = "moonbase-neoforge.mixins.json"
+${commandMixins}

@@ -52,16 +52,20 @@ Keep `README.md` focused on installation, operator settings, commands, permissio
 | Target | Command | Output |
 | --- | --- | --- |
 | Velocity | `:velocity:shadowJar` | `Moonbase-Velocity-*.jar` |
-| Paper and Purpur 26.3 | `:paper-platform:jar` | `Moonbase-Paper-26.3-*.jar` |
-| Fabric 26.3 | `:fabric-26.3:jar` | `Moonbase-Fabric-26.3-*.jar` |
-| Fabric 26.4 | `:fabric-26.4:jar` | `Moonbase-Fabric-26.4-*.jar` |
-| Forge 26.3 | `:forge-platform:jar` | `Moonbase-Forge-26.3-*.jar` |
-| NeoForge 26.3 | `:neoforge-platform:jar` | `Moonbase-NeoForge-26.3-*.jar` |
+| Paper and Purpur 26.1.1 and later | `:paper-platform:jar` | `Moonbase-Paper-*.jar` |
+| Fabric 26.N | `:fabric-26.N:jar` | `Moonbase-Fabric-26.N-*.jar` |
+| Forge 26.N | `:forge-26.N:jar` | `Moonbase-Forge-26.N-*.jar` |
+| NeoForge 26.N | `:neoforge-26.N:jar` | `Moonbase-NeoForge-26.N-*.jar` |
 
+Fabric, Forge, and NeoForge build one target per minor version (26.1 through 26.4). `gradle/platform-targets.json` lists them.
+
+- Each mod-loader target builds against the first release of its minor version and accepts that minor's patch releases: `~26.N-` in `fabric.mod.json` and `[26.N,26.N+1)` in the Forge and NeoForge metadata. Its loader and API versions live in the `when` table of the shared platform build script. Paper builds against its oldest supported API and declares that `api-version`, so one jar serves later releases.
+- Version-specific sources are layered in directories named for the first Minecraft release that needs them, such as `minecraft-common/src/26.1`, `26.3`, and `26.4`. A target compiles every layer up to its own version. A file in a newer layer replaces the file at the same relative path in older layers, as resolved by `versionedSources` in the root build. When a release changes vanilla code, put only the changed files in a new layer. Later targets pick it up automatically.
 - Register a new backend build under its platform key in `gradle/platform-targets.json`. Create `<platform>-targets/<project-name>/.gitkeep` so the target directory exists in a clean checkout. Gradle names the project `:<project-name>` and uses the shared `<platform>-platform/build.gradle.kts`. The CI matrix reads the same manifest.
+- Since 26.4 the server copies the command tree into parse and suggestion trees that accept only vanilla permission checks and test them against parse or suggestion contexts. Wrap every Moonbase requirement with the platform `wrap`. Fabric goes through the Fabric Permission API. Forge and NeoForge use `CommandChecks` and the `moonbase-commands.mixins.json` hooks in `minecraft-common/src/26.4`, which their builds declare only when that layer is present. Requirements on vanilla nodes must still answer without a source, because data-pack functions are parsed with only a permission set. Use `SourcelessRequirement` for those requirements. Since 26.4, arguments must also use serializable vanilla types such as `StringArgument`, and suggestions must use `CustomSuggestion`.
 - Keep adapter sources and optional version-specific source sets in the shared platform directory. Resolve them from the repository root in the shared build script. Target directories hold build outputs and Gradle state.
 - Keep the shadow jar for Velocity and the runtime jar for each backend. The root `releaseArtifacts` task stages the current version under `build/releases`. Upgrade linked artifacts together when a change affects the wire protocol.
-- Maintain the existing per-version Fabric adapters. Paper and Purpur share an artifact. Check Forge and NeoForge on their own runtimes. Forge currently uses Proxy Compatible Forge for Velocity forwarding. Moonbase provides modern forwarding on Fabric and NeoForge.
+- Maintain the per-version adapters. Paper and Purpur share an artifact. Check Forge and NeoForge on their own runtimes. Forge currently uses Proxy Compatible Forge for Velocity forwarding. Moonbase provides modern forwarding on Fabric and NeoForge.
 - Preserve license notices when reusing upstream code and include the applicable notice in the shipped jars.
 
 ## Verification and GitHub Actions

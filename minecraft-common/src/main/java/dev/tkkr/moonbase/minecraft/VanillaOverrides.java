@@ -66,19 +66,24 @@ final class VanillaOverrides {
                            Moonbase moonbase) {
         RootCommandNode<CommandSourceStack> root = dispatcher.getRoot();
         CommandNode<CommandSourceStack> vanilla = root.getChild(name);
-        if (vanilla == null || root.getChild("minecraft:" + name) == null || !remove(root, name)) {
+        CommandNode<CommandSourceStack> namespaced = root.getChild("minecraft:" + name);
+        if (vanilla == null || namespaced == null || !remove(root, name)) {
             return false;
         }
+        retarget(root, vanilla, namespaced);
         Predicate<CommandSourceStack> vanillaAllowed = vanilla.getRequirement();
         Predicate<CommandSourceStack> moonbaseRuns = source ->
                 source.getEntity() instanceof ServerPlayer player && moonbaseHandles.test(player, name);
         var literal = Commands.literal(name)
-                .requires(wrap.apply(source -> vanillaAllowed.test(source) || moonbaseRuns.test(source)))
+                .requires(wrap.apply(new SourcelessRequirement(
+                        source -> vanillaAllowed.test(source) || moonbaseRuns.test(source),
+                        context -> SourcelessRequirement.vanilla(vanillaAllowed, context))))
                 .executes(context -> route(dispatcher, context, name, "", moonbaseHandles, moonbase))
                 .then(RequiredArgumentBuilder.<CommandSourceStack, Object>argument("args", greedy(arguments))
-                        .requires(wrap.apply(moonbaseRuns.negate()))
-                        .suggests(ServerSuggestions.of((source, builder) ->
-                                vanillaSuggestions(dispatcher, source, name, builder)))
+                        .requires(wrap.apply(new SourcelessRequirement(moonbaseRuns.negate(), context -> true)))
+                        // Brigadier suggests from every child, usable or not, so skip players who run Moonbase.
+                        .suggests(ServerSuggestions.of((source, builder) -> moonbaseRuns.test(source)
+                                ? builder.buildFuture() : vanillaSuggestions(dispatcher, source, name, builder)))
                         .executes(context -> route(dispatcher, context, name,
                                 String.join(" ", CommandTree.arguments(context)), moonbaseHandles, moonbase)));
         CommandTree.attach(literal, name, arguments, wrap.apply(moonbaseRuns), values,
@@ -116,8 +121,7 @@ final class VanillaOverrides {
         String prefix = "minecraft:" + name + " ";
         int offset = builder.getStart() - prefix.length();
         try {
-            var parsed = dispatcher.parse(prefix + builder.getRemaining(), source);
-            return dispatcher.getCompletionSuggestions(parsed).thenApply(suggestions -> Suggestions.create(
+            return ServerSuggestions.vanilla(dispatcher, source, prefix + builder.getRemaining()).thenApply(suggestions -> Suggestions.create(
                     builder.getInput(), suggestions.getList().stream().map(suggestion -> new Suggestion(
                             StringRange.between(suggestion.getRange().getStart() + offset,
                                     suggestion.getRange().getEnd() + offset),
@@ -136,6 +140,22 @@ final class VanillaOverrides {
             vanilla.getChildren().forEach(builder::then);
         }
         return builder.build();
+    }
+
+    /**
+     * Points root aliases that redirect to a removed vanilla node, such as {@code /tp} and {@code /minecraft:tp} to
+     * {@code /teleport}, at its {@code /minecraft:<name>} copy. Since 26.4 the server rejects a command tree whose
+     * redirects lead outside it.
+     */
+    private static void retarget(RootCommandNode<CommandSourceStack> root, CommandNode<CommandSourceStack> removed,
+                                 CommandNode<CommandSourceStack> replacement) {
+        for (CommandNode<CommandSourceStack> alias : List.copyOf(root.getChildren())) {
+            if (alias.getRedirect() == removed && remove(root, alias.getName())) {
+                root.addChild(LiteralArgumentBuilder.<CommandSourceStack>literal(alias.getName())
+                        .requires(alias.getRequirement()).executes(alias.getCommand())
+                        .forward(replacement, alias.getRedirectModifier(), alias.isFork()).build());
+            }
+        }
     }
 
     /** Brigadier has no removal API, so the root's child maps are edited directly. */

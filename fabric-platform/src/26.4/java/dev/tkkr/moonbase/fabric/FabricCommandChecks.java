@@ -1,9 +1,14 @@
 package dev.tkkr.moonbase.fabric;
 
 import net.fabricmc.fabric.api.permission.v1.PermissionContext;
+import net.fabricmc.fabric.api.permission.v1.PermissionContextOwner;
 import net.fabricmc.fabric.api.permission.v1.PermissionPredicates;
 import net.minecraft.commands.CommandSourceStack;
+import dev.tkkr.moonbase.minecraft.SourcelessRequirement;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.permissions.LevelBasedPermissionSet;
+import net.minecraft.server.permissions.PermissionSet;
+import net.minecraft.server.permissions.PermissionSetSupplier;
 
 import java.util.function.Predicate;
 
@@ -19,10 +24,26 @@ public final class FabricCommandChecks {
             if (candidate instanceof CommandSourceStack source) {
                 return predicate.test(source);
             }
-            return context.get(PermissionContext.ENTITY) instanceof ServerPlayer player
-                    && predicate.test(player.createCommandSourceStack());
+            if (context.get(PermissionContext.ENTITY) instanceof ServerPlayer player) {
+                return predicate.test(player.createCommandSourceStack());
+            }
+            // A context without a source, such as a data-pack function being loaded, has only a permission level.
+            return SourcelessRequirement.testWithoutSource(predicate, new SourcelessContext(context));
         }, false);
         return (Predicate<CommandSourceStack>) supported;
+    }
+
+    /** A permission context without a command source, passed on so wrapped vanilla checks still see it. */
+    private record SourcelessContext(PermissionContext context) implements PermissionSetSupplier, PermissionContextOwner {
+        @Override
+        public PermissionSet permissions() {
+            return LevelBasedPermissionSet.forLevel(context.permissionLevel());
+        }
+
+        @Override
+        public PermissionContext getPermissionContext() {
+            return context;
+        }
     }
 
     public static com.mojang.brigadier.arguments.ArgumentType<String> word() {

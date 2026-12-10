@@ -5,10 +5,12 @@ Moonbase combines server utilities and tkChat's server-authored chat with a Velo
 | Platform | Minecraft target |
 | --- | --- |
 | Velocity | 4.3.2 or a compatible newer build |
-| Paper and Purpur | 26.3, using the same jar |
-| Fabric | Separate 26.3 and 26.4 jars with matching Fabric API |
-| Forge | 26.3 |
-| NeoForge | 26.3 |
+| Paper and Purpur | 26.1.1 and later 26.x releases, using one jar |
+| Fabric | One jar per minor version (26.1, 26.2, 26.3, 26.4) with matching Fabric API |
+| Forge | One jar per minor version (26.1, 26.2, 26.3, 26.4) |
+| NeoForge | One jar per minor version (26.1, 26.2, 26.3, 26.4) |
+
+Each Fabric, Forge, and NeoForge jar is named for its minor version and also loads on that version's patch releases. For example, `Moonbase-Fabric-26.1` runs on 26.1, 26.1.1, and 26.1.2. Paper has no 26.1 release, and Purpur starts at 26.1.2.
 
 Build with Java 25 and `./gradlew check releaseArtifacts`. Runtime jars are staged in `build/releases`. Upgrade Velocity and its linked backend jars together to keep the network command protocol compatible. GitHub Actions builds each target in a separate matrix job and attaches the combined runtime jars to successful CI runs.
 
@@ -94,6 +96,8 @@ Omit the Moonbase link environment variables. The server creates a local `config
 ## Verification scope
 
 Local smoke tests used simulated clients through Velocity. They verified chat, TPA, `/playtime`, and `/seen` on Paper/Purpur, Fabric, Forge, and NeoForge. The Paper–Fabric 26.3 run also covered signed-command cancellation, social spy, vanish, teleport opt-out, cross-server `/back`, and offline teleport into an empty backend. The Fabric 26.4 run used a single backend through Velocity. The Forge test used Forge 66.1.11 with Proxy Compatible Forge 1.3.1. The NeoForge test used Moonbase’s built-in forwarding. Standalone Paper and Fabric 26.3 runs covered playtime, logout lookup, local teleport commands, saved homes, and item and world utilities.
+
+Standalone offline-mode dedicated servers tested the per-minor jars on each loader's release builds. A test client joined each server and ran 20 utility commands, and a test-only mod force-applied every Moonbase mixin. Fabric, Forge, and NeoForge passed on 26.1, 26.1.1, 26.1.2, 26.2, 26.3, and 26.4, and the Paper jar passed on 26.1.2, 26.2, 26.3, and 26.4. The 26.4 runs also loaded a data-pack function that uses `/tp`, `/teleport`, and `/list`. Forge 26.4 used 67.0.0 and NeoForge 26.4 used 26.4.0.4-beta and 26.4.0.9-beta. The Forge 26.2 run used 65.1.6, because Forge 65.1.7 fails to start a dedicated server even without mods. Paper 26.1.1 (build 29) fails to create a world even without plugins, so use Paper 26.1.2 or later. A longer Fabric 26.4 run compared an op and a non-op player, the console, data-pack functions, `/reload`, and server-side suggestions against the same server without Moonbase. Vanilla results and function loading matched, and a Prism Launcher 26.4 client joined and received the command tree for both permission levels.
 
 Real Prism Launcher clients authenticated through Velocity with profile-key enforcement enabled. They verified signed-command cancellation on Paper 26.3 and signed-command rewriting on Paper 26.3, Fabric 26.3, and Fabric 26.4. The Paper–Fabric 26.3 network also verified cross-server TPA, `/back`, activity tracking, and vanish in the client tab list. Paper's read-only `/invsee` and Fabric's unlimited-block placement were checked in-game. A controlled test reproduced global chat loss during the Velocity configuration phase. The same message arrived once after the phase completed with Moonbase’s per-connection buffer. With TAB 6.2.1 on the proxy, a remote vanished player stayed out of the observer’s global tab list across a backend switch and reappeared on unvanish.
 

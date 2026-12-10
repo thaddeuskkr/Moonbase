@@ -3,14 +3,23 @@ plugins {
     id("net.fabricmc.fabric-loom")
 }
 
+// Each target builds against the first release of its minor version and accepts that minor's later patch releases.
 val minecraftVersion = project.name.removePrefix("fabric-")
 val (fabricApiVersion, fabricLoaderVersion, placeholderVersion) = when (minecraftVersion) {
+    "26.1" -> Triple("0.145.1+26.1", "0.18.4", "b3IPAHgB")
+    "26.2" -> Triple("0.161.1+26.2", "0.18.4", "NDqH16LT")
     "26.3" -> Triple("0.161.0+26.3", "0.19.5", "lXytLqWj")
     "26.4" -> Triple("0.169.2+26.4", "0.20.1", "JQNA7QrS")
     else -> error("Unsupported Fabric target: $minecraftVersion")
 }
+val permissionsApiVersion = if (minecraftVersion == "26.4") "0.7.2" else "0.7.0"
 
-val permissionsAccessWidener = rootProject.file("fabric-platform/src/$minecraftVersion/resources/vanilla-permissions.accesswidener")
+val versionedSources: (File, String) -> Pair<List<File>, Set<File>> by rootProject.extra
+val (fabricLayers, fabricReplaced) = versionedSources(rootProject.file("fabric-platform/src"), minecraftVersion)
+val (commonLayers, commonReplaced) = versionedSources(rootProject.file("minecraft-common/src"), minecraftVersion)
+val replacedSources = fabricReplaced + commonReplaced
+
+val permissionsAccessWidener = fabricLayers.map { it.resolve("resources/vanilla-permissions.accesswidener") }.last(File::isFile)
 loom {
     accessWidenerPath = permissionsAccessWidener
 }
@@ -21,19 +30,18 @@ sourceSets {
             "fabric-platform/src/main/java",
             "fabric-platform/src/modern/java",
             "fabric-platform/src/permissions/java",
-            "fabric-platform/src/$minecraftVersion/java",
             "minecraft-common/src/main/java",
-            "minecraft-common/src/$minecraftVersion/java",
             "backend-common/src/main/java",
             "core/src/main/java",
             "placeholder-bridge/src/main/java",
             "placeholder-bridge/src/adventure/java"
-        ).map(rootProject::file))
+        ).map(rootProject::file) + (fabricLayers + commonLayers).map { it.resolve("java") })
+        java.exclude { it.file in replacedSources }
         resources.setSrcDirs(listOf(
             rootProject.file("fabric-platform/src/main/resources"),
-            rootProject.file("fabric-platform/src/$minecraftVersion/resources"),
             rootProject.file("minecraft-common/src/main/resources")
-        ))
+        ) + fabricLayers.map { it.resolve("resources") })
+        resources.exclude { it.file in replacedSources }
     }
     test {
         java.setSrcDirs(listOf(rootProject.file("fabric-platform/src/test/java")))
@@ -45,8 +53,7 @@ dependencies {
     minecraft("com.mojang:minecraft:$minecraftVersion")
     implementation("net.fabricmc:fabric-loader:$fabricLoaderVersion")
     implementation("net.fabricmc.fabric-api:fabric-api:$fabricApiVersion")
-    val permissionsApi = if (minecraftVersion == "26.3") "0.7.0" else "0.7.2"
-    include(implementation("me.lucko:fabric-permissions-api:$permissionsApi") {
+    include(implementation("me.lucko:fabric-permissions-api:$permissionsApiVersion") {
         exclude(group = "net.fabricmc.fabric-api")
     })
     include(implementation("com.moandjiezana.toml:toml4j:0.7.2") {

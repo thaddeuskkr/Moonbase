@@ -22,7 +22,8 @@ import java.net.InetSocketAddress;
 abstract class ForwardingLoginMixin {
     @Shadow @Final private MinecraftServer server;
     @Shadow @Final private Connection connection;
-    @Shadow private GameProfile authenticatedProfile;
+    // Renamed to resolvedUserProfile in 26.4.
+    @Shadow(aliases = "resolvedUserProfile") private GameProfile authenticatedProfile;
     @Shadow public abstract void disconnect(Component reason);
 
     @Unique private volatile int moonbase$query;
