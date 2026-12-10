@@ -5,12 +5,15 @@ import dev.tkkr.moonbase.link.BackendActions.Type;
 
 import java.io.IOException;
 import java.time.Clock;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.UUID;
 import dev.tkkr.moonbase.utility.TeleportRequests.Request;
 import java.util.function.Supplier;
@@ -160,6 +163,21 @@ public final class UtilityCommands<P> {
             Map.entry("invuln-enabled", "<green>God mode enabled for <player>.</green>"),
             Map.entry("invuln-disabled", "<yellow>God mode disabled for <player>.</yellow>"));
 
+    /** Messages for a player that someone else targeted, keyed by the outcome's key plus {@code -received}. */
+    private static final Map<String, String> RECEIVED = Map.ofEntries(
+            Map.entry("gamemode-complete-received", "<green>Your game mode was set to <new>.</green>"),
+            Map.entry("clearinventory-complete-received", "<green>Your inventory was cleared.</green>"),
+            Map.entry("walkspeed-complete-received", "<green>Your walking speed was set to <new>.</green>"),
+            Map.entry("flyspeed-complete-received", "<green>Your flying speed was set to <new>.</green>"),
+            Map.entry("fly-enabled-received", "<green>Your fly mode was enabled.</green>"),
+            Map.entry("fly-disabled-received", "<yellow>Your fly mode was disabled.</yellow>"),
+            Map.entry("invuln-enabled-received", "<green>Your god mode was enabled.</green>"),
+            Map.entry("invuln-disabled-received", "<yellow>Your god mode was disabled.</yellow>"),
+            Map.entry("extinguish-received", "<green>You were extinguished.</green>"),
+            Map.entry("exp-given-received", "<green>You received <amount> levels and are now level <new>.</green>"),
+            Map.entry("exp-set-received", "<green>Your level was set to <new>.</green>"),
+            Map.entry("exp-reset-received", "<green>Your level was reset to 0.</green>"));
+
     /** Standalone fallback for a toggle's {@code <name>-enabled} or {@code <name>-disabled} message. */
     public static String toggleFallback(String key) {
         return TOGGLES.get(key);
@@ -292,17 +310,17 @@ public final class UtilityCommands<P> {
                 case "give" -> give(player, args);
                 case "item" -> {
                     if (itemAllowed(player, args)) {
-                        operation(player, player, command, args, true);
+                        operation(player, player, command, args, new Outcomes(player, 1));
                     }
                 }
                 case "exp" -> experience(player, args);
                 case "more", "hat", "time", "weather", "day", "night", "serverinfo",
-                        "itemname", "itemlore", "enchant" -> operation(player, player, command, args, true);
+                        "itemname", "itemlore", "enchant" -> operation(player, player, command, args, new Outcomes(player, 1));
                 case "near" -> nearby(player);
                 case "motd" -> lines(player, utilities().motd(), "motd",
                         "<gray>No message of the day has been configured.</gray>");
                 case "rules" -> lines(player, utilities().rules(), "rules", "<gray>No rules have been configured.</gray>");
-                case "repair" -> gameplay(player, player, command, true);
+                case "repair" -> gameplay(player, player, command, new Outcomes(player, 1));
                 case "enderchest", "workbench", "anvil", "grindstone", "stonecutter", "cartographytable",
                         "smithingtable", "loom", "wastebin" -> openMenu(player, command);
                 case "sudo" -> sudo(player, args);
@@ -1030,7 +1048,7 @@ public final class UtilityCommands<P> {
                 Map.of("players", visible.isEmpty() ? "—" : String.join(", ", visible)));
     }
 
-    private void speed(P sender, P player, String command, String[] args, boolean report) {
+    private void speed(P sender, P player, String command, String[] args, Outcomes outcomes) {
         String kind = command;
         int index = 0;
         if (command.equals("speed")) {
@@ -1045,7 +1063,7 @@ public final class UtilityCommands<P> {
                 int speed = Integer.parseInt(args[index]);
                 int max = kind.equals("flyspeed") ? utilities().maxFlySpeed() : utilities().maxWalkSpeed();
                 if (speed > max && speed <= 10) {
-                    respond(sender, "speed-limit", "<red>That speed is too high. The highest allowed is <max>.</red>",
+                    outcomes.always(player, "speed-limit", "<red>That speed is too high. The highest allowed is <max>.</red>",
                             Map.of("max", Integer.toString(max)));
                     return;
                 }
@@ -1059,22 +1077,24 @@ public final class UtilityCommands<P> {
                             : "<red>Walking speed could not be changed for <player>.</red>";
                     String key = kind + (changed ? "-complete" : "-failed");
                     if (!changed) {
-                        respond(sender, key, fallback, values);
+                        outcomes.always(player, key, fallback, values);
                         return;
                     }
-                    respond(player, key, fallback, values);
-                    if (!same(sender, player) && report) {
-                        respond(sender, key, fallback, values);
+                    if (!same(sender, player)) {
+                        respond(player, key + "-received", RECEIVED.get(key + "-received"), values);
+                    } else if (outcomes.tells(player)) {
+                        respond(player, key, fallback, values);
                     }
+                    outcomes.report(player, key, fallback, values);
                     return;
                 }
             }
         } catch (NumberFormatException ignored) {
         }
         if (command.equals("flyspeed")) {
-            respond(sender, "flight-speed-usage", "<red>Usage: /flyspeed <0–10> [player]</red>");
+            outcomes.always(player, "flight-speed-usage", "<red>Usage: /flyspeed <0–10> [player]</red>", Map.of());
         } else {
-            respond(sender, "speed-usage", "<red>Usage: /speed [walk|fly] [0–10] [player]</red>");
+            outcomes.always(player, "speed-usage", "<red>Usage: /speed [walk|fly] [0–10] [player]</red>", Map.of());
         }
     }
 
@@ -1097,17 +1117,79 @@ public final class UtilityCommands<P> {
         if (subjects == null) {
             return;
         }
-        boolean report = subjects.size() <= 8;
+        Outcomes outcomes = new Outcomes(sender, subjects.size());
         for (P subject : subjects) {
             switch (command) {
-                case "gamemode", "rest", "clearinventory" -> operation(sender, subject, command, own, report);
-                case "walkspeed", "flyspeed", "speed" -> speed(sender, subject, command, own, report);
-                default -> gameplay(sender, subject, command, report);
+                case "gamemode", "rest", "clearinventory" -> operation(sender, subject, command, own, outcomes);
+                case "walkspeed", "flyspeed", "speed" -> speed(sender, subject, command, own, outcomes);
+                default -> gameplay(sender, subject, command, outcomes);
             }
         }
-        if (!report) {
-            respond(sender, "applied-all", "<green>Ran /<command> for <count> players.</green>",
-                    Map.of("command", command, "count", Integer.toString(subjects.size())));
+        outcomes.send();
+    }
+
+    /**
+     * What one command did to its targets. With one target the sender hears about it at once, as before. With several,
+     * the sender gets one message per outcome instead, naming the player when only one shares it and counting the
+     * players otherwise; each target other than the sender still gets its own message.
+     */
+    private final class Outcomes {
+        private final P sender;
+        private final boolean several;
+        private final Map<String, Outcome> collected = new LinkedHashMap<>();
+
+        private record Outcome(String key, String fallback, Map<String, String> values, List<String> players) {
+        }
+
+        Outcomes(P sender, int targets) {
+            this.sender = sender;
+            this.several = targets > 1;
+        }
+
+        boolean several() {
+            return several;
+        }
+
+        /** Whether {@code subject} gets its own message; a sender among several targets gets the summary instead. */
+        boolean tells(P subject) {
+            return !(several && same(sender, subject));
+        }
+
+        /** Tells the sender what happened to {@code subject}. With one target, only when it is someone else. */
+        void report(P subject, String key, String fallback, Map<String, String> values) {
+            if (several) {
+                collect(subject, key, fallback, values);
+            } else if (!same(sender, subject)) {
+                respond(sender, key, fallback, values);
+            }
+        }
+
+        /** Tells the sender what happened to {@code subject}, even when it is the sender, such as a failure. */
+        void always(P subject, String key, String fallback, Map<String, String> values) {
+            if (several) {
+                collect(subject, key, fallback, values);
+            } else {
+                respond(sender, key, fallback, values);
+            }
+        }
+
+        private void collect(P subject, String key, String fallback, Map<String, String> values) {
+            Map<String, String> shared = new TreeMap<>(values);
+            shared.remove("player");
+            collected.computeIfAbsent(key + shared, ignored -> new Outcome(key, fallback, shared, new ArrayList<>()))
+                    .players().add(platform.name(subject));
+        }
+
+        /** Sends the collected outcomes. A message without a player, such as a usage error, is sent once. */
+        void send() {
+            for (Outcome outcome : collected.values()) {
+                Map<String, String> values = new HashMap<>(outcome.values());
+                values.put("player", outcome.players().size() == 1 ? outcome.players().getFirst()
+                        : settings.get().messages().getOrDefault("target-count", "<count> players")
+                        .replace("<count>", Integer.toString(outcome.players().size())));
+                respond(sender, outcome.key(), outcome.fallback(), values);
+            }
+            collected.clear();
         }
     }
 
@@ -1309,19 +1391,21 @@ public final class UtilityCommands<P> {
         if (!itemAllowed(player, item)) {
             return;
         }
+        Outcomes outcomes = new Outcomes(player, recipients.size());
         for (P recipient : recipients) {
             Map<String, String> values = Map.of("player", platform.name(recipient), "sender", platform.name(player),
                     "item", itemName(recipient, item[0]), "amount", Integer.toString(UtilityArguments.itemCount(item)));
             if (!platform.operation(recipient, "item", item)) {
-                respond(player, "give-failed",
+                outcomes.always(recipient, "give-failed",
                         "<red>That item does not exist or is disabled, or the amount is not between 1 and 2304.</red>", values);
-                return;
+                break;
             }
-            respond(player, "give-complete", "<green>Giving <amount> of <item> to <player>.</green>", values);
+            outcomes.always(recipient, "give-complete", "<green>Giving <amount> of <item> to <player>.</green>", values);
             if (!same(player, recipient)) {
                 respond(recipient, "give-received", "<green><sender> gave you <amount> × <item>.</green>", values);
             }
         }
+        outcomes.send();
     }
 
     private String itemName(P player, String input) {
@@ -1329,7 +1413,7 @@ public final class UtilityCommands<P> {
         return id == null ? input : id;
     }
 
-    private void operation(P sender, P player, String command, String[] args, boolean report) {
+    private void operation(P sender, P player, String command, String[] args, Outcomes outcomes) {
         if (command.equals("serverinfo")) {
             respond(player, "server-memory", "<gray>Java heap in use: <used> MiB, max: <max> MiB.</gray>",
                     Map.of("used", Long.toString((Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory()) >> 20),
@@ -1447,16 +1531,20 @@ public final class UtilityCommands<P> {
             default -> throw new IllegalArgumentException("Unknown operation " + command);
         }
         if (!platform.operation(player, command, args)) {
-            respond(sender, command + "-failed", failure, values);
+            outcomes.always(player, command + "-failed", failure, values);
             return;
         }
-        respond(player, key, success, values);
-        if (!same(sender, player) && report) {
-            if (command.equals("rest")) {
-                respond(sender, "rest-other", "<green>Resting <player>.</green>", values);
+        if (outcomes.tells(player)) {
+            if (!same(sender, player) && RECEIVED.containsKey(key + "-received")) {
+                respond(player, key + "-received", RECEIVED.get(key + "-received"), values);
             } else {
-                respond(sender, key, success, values);
+                respond(player, key, success, values);
             }
+        }
+        if (command.equals("rest")) {
+            outcomes.report(player, "rest-other", "<green>Resting <player>.</green>", values);
+        } else {
+            outcomes.report(player, key, success, values);
         }
     }
 
@@ -1482,16 +1570,44 @@ public final class UtilityCommands<P> {
             return;
         }
         String amount = amountRequired ? args[args.length - 1] : "0";
+        Outcomes outcomes = new Outcomes(player, subjects.size());
+        List<String> levels = new ArrayList<>();
         for (P subject : subjects) {
             String level = Integer.toString(platform.experienceLevel(subject));
             if (action.equals("show")) {
-                respond(player, "experience", "<gray><player> is at level <level>.</gray>",
-                        Map.of("player", platform.name(subject), "level", level));
+                if (outcomes.several()) {
+                    levels.add(platform.name(subject) + " (" + level + ")");
+                } else {
+                    respond(player, "experience", "<gray><player> is at level <level>.</gray>",
+                            Map.of("player", platform.name(subject), "level", level));
+                }
                 continue;
             }
             if (!platform.operation(subject, "exp", new String[]{action, amount})) {
-                respond(player, "exp-failed", "<red>Experience levels must be a whole number from 0 to 10000.</red>");
-                return;
+                outcomes.always(subject, "exp-failed",
+                        "<red>Experience levels must be a whole number from 0 to 10000.</red>", Map.of());
+                break;
+            }
+            if (!same(player, subject)) {
+                String received = switch (action) {
+                    case "give" -> "exp-given-received";
+                    case "set" -> "exp-set-received";
+                    default -> "exp-reset-received";
+                };
+                respond(subject, received, RECEIVED.get(received), Map.of("amount", amount,
+                        "new", Integer.toString(platform.experienceLevel(subject))));
+            }
+            if (outcomes.several()) {
+                Map<String, String> shared = Map.of("player", platform.name(subject), "amount", amount);
+                switch (action) {
+                    case "give" -> outcomes.always(subject, "exp-given-all",
+                            "<green>Gave <amount> levels to <player>.</green>", shared);
+                    case "set" -> outcomes.always(subject, "exp-set-all",
+                            "<green>Set the level of <player> to <amount>.</green>", shared);
+                    default -> outcomes.always(subject, "exp-reset-all",
+                            "<green>Reset the level of <player> to 0.</green>", shared);
+                }
+                continue;
             }
             Map<String, String> values = Map.of("player", platform.name(subject), "amount", amount,
                     "new", Integer.toString(platform.experienceLevel(subject)));
@@ -1504,19 +1620,24 @@ public final class UtilityCommands<P> {
                         "<green><player> now has level 0.</green>", values);
             }
         }
+        if (!levels.isEmpty()) {
+            respond(player, "experience-all", "<gray>Experience levels: <players></gray>",
+                    Map.of("players", String.join(", ", levels)));
+        }
+        outcomes.send();
     }
 
     /** Runs a player-state command on {@code player}, telling {@code sender} when they targeted someone else. */
-    private void gameplay(P sender, P player, String command, boolean report) {
+    private void gameplay(P sender, P player, String command, Outcomes outcomes) {
         String item = command.equals("repair") ? itemName(player, "") : "";
         Map<String, String> named = Map.of("player", platform.name(player), "item", item);
         boolean other = !same(sender, player);
         if (command.equals("repair") && !utilities().repairEnchanted() && "true".equals(platform.current(player, "enchanted"))) {
-            respond(sender, "repair-enchanted", "<red>Enchanted items cannot be repaired on this server.</red>", named);
+            outcomes.always(player, "repair-enchanted", "<red>Enchanted items cannot be repaired on this server.</red>", named);
             return;
         }
         if (!platform.gameplay(player, command, 0)) {
-            respond(sender, command + "-failed", switch (command) {
+            outcomes.always(player, command + "-failed", switch (command) {
                 case "fly" -> "<red>Flight could not be toggled for <player>.</red>";
                 case "heal" -> "<red><player> could not be healed.</red>";
                 case "feed" -> "<red><player>'s hunger could not be restored.</red>";
@@ -1529,31 +1650,34 @@ public final class UtilityCommands<P> {
         switch (command) {
             case "fly", "invuln" -> {
                 boolean enabled = platform.ability(player, command);
-                toggled(player, command, enabled);
-                if (other && report) {
-                    String key = command + (enabled ? "-enabled" : "-disabled");
-                    respond(sender, key, TOGGLES.get(key), named);
+                String key = command + (enabled ? "-enabled" : "-disabled");
+                if (other) {
+                    respond(player, key + "-received", RECEIVED.get(key + "-received"), named);
+                } else if (outcomes.tells(player)) {
+                    toggled(player, command, enabled);
                 }
+                outcomes.report(player, key, TOGGLES.get(key), named);
             }
             case "heal" -> {
-                respond(player, "heal-complete", "<green>You have been healed.</green>");
-                if (other && report) {
-                    respond(sender, "heal-other", "<green>Healed <player>.</green>", named);
+                if (outcomes.tells(player)) {
+                    respond(player, "heal-complete", "<green>You have been healed.</green>");
                 }
+                outcomes.report(player, "heal-other", "<green>Healed <player>.</green>", named);
             }
             case "feed" -> {
-                respond(player, "feed-complete", "<green>Your appetite was sated.</green>");
-                if (other && report) {
-                    respond(sender, "feed-other", "<green>You satiated the appetite of <player>.</green>", named);
+                if (outcomes.tells(player)) {
+                    respond(player, "feed-complete", "<green>Your appetite was sated.</green>");
                 }
+                outcomes.report(player, "feed-other", "<green>You satiated the appetite of <player>.</green>", named);
             }
             case "repair" -> respond(player, "repair-complete", "<green>You have successfully repaired your: <item>.</green>", named);
             default -> {
-                if (!other) {
+                if (other) {
+                    respond(player, "extinguish-received", RECEIVED.get("extinguish-received"), named);
+                } else if (outcomes.tells(player)) {
                     respond(player, "extinguish-complete", "<green>You extinguished yourself.</green>");
-                } else if (report) {
-                    respond(sender, "extinguish-other", "<green>You extinguished <player>.</green>", named);
                 }
+                outcomes.report(player, "extinguish-other", "<green>You extinguished <player>.</green>", named);
             }
         }
     }

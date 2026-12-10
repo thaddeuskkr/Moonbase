@@ -181,8 +181,9 @@ final class PaperUtilities implements UtilityCommands.Platform<Player>, Listener
 
     /**
      * Moonbase's version of a vanilla command name. {@code /moonbase:<name>} always runs Moonbase's command. The bare
-     * name runs it only for players on a server that overrides it; every other source runs
-     * {@code /minecraft:<name>} unchanged, so console, command blocks, and functions keep vanilla behavior.
+     * name runs it only for players who type it on a server that overrides it; every other source runs
+     * {@code /minecraft:<name>} unchanged, so console, command blocks, and functions keep vanilla behavior, even
+     * when a player runs the function.
      * Brigadier is used directly because only the parse input tells the two names apart. Players who may run
      * Moonbase's version see its arguments; players who get vanilla on the bare name see vanilla's.
      */
@@ -227,7 +228,8 @@ final class PaperUtilities implements UtilityCommands.Platform<Player>, Listener
 
     private boolean runsMoonbase(CommandSourceStack source, String alias, boolean namespaced) {
         return source.getSender() instanceof Player player
-                && (namespaced ? allowed(player, PaperUtilities.permission(alias)) : overrides(player, alias));
+                && (namespaced ? allowed(player, PaperUtilities.permission(alias))
+                : overrides(player, alias) && !FunctionCalls.running());
     }
 
     private void runVanillaName(CommandSourceStack source, String alias, boolean namespaced, String[] args) {

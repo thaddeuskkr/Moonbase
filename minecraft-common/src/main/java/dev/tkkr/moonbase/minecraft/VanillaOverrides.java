@@ -29,8 +29,8 @@ import java.util.stream.Stream;
 /**
  * Lets Moonbase take vanilla command names. Each vanilla command Moonbase can replace is copied to
  * {@code /minecraft:<name>} first. The short name then becomes a switch: players on a server whose settings override
- * that command run Moonbase's version, and every other source (console, command blocks, functions, or players when
- * the override is off) runs the vanilla copy unchanged. Each side has its own argument branch, so a player sees the
+ * that command run Moonbase's version when they type it, and every other source (console, command blocks, functions
+ * even when a player runs them, or players when the override is off) runs the vanilla copy unchanged. Each side has its own argument branch, so a player sees the
  * argument names and suggestions of the version they will run.
  */
 final class VanillaOverrides {
@@ -106,7 +106,9 @@ final class VanillaOverrides {
 
     private static int route(CommandDispatcher<CommandSourceStack> dispatcher, CommandSourceStack source,
                              String name, String args, BiPredicate<ServerPlayer, String> moonbaseHandles, Moonbase moonbase) {
-        if (source.getEntity() instanceof ServerPlayer player && moonbaseHandles.test(player, name)) {
+        // Functions always run vanilla, even when a player runs them.
+        if (source.getEntity() instanceof ServerPlayer player && moonbaseHandles.test(player, name)
+                && !FunctionCalls.running()) {
             return moonbase.run(player, name, args.isEmpty() ? new String[0] : args.split("\\s+"));
         }
         // Run the vanilla copy through the server so its errors and feedback reach the source as usual.

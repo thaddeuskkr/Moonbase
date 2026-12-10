@@ -303,8 +303,25 @@ class UtilityCommandsFeedbackTest {
 
         assertEquals(List.of("You have been healed.", "Healed Bob.",
                 "Set game mode to creative for Alice."), output.subList(0, 3));
-        assertEquals(List.of("Alice: Your appetite was sated.", "Bob: Your appetite was sated.",
-                "Alice: You satiated the appetite of Bob."), addressed);
+        assertEquals(List.of("Bob: Your appetite was sated.", "Alice: You satiated the appetite of 2 players."),
+                addressed);
+
+        addressed.clear();
+        commands.execute(alice, "clearinventory", new String[]{"*"});
+        commands.execute(alice, "clearinventory", new String[]{"bo"});
+        commands.execute(alice, "clearinventory", new String[]{"@s"});
+        assertEquals(List.of("Bob: Your inventory was cleared.",
+                "Alice: Cleared all inventory items from 2 players.",
+                "Bob: Your inventory was cleared.",
+                "Alice: Cleared all inventory items from Bob.",
+                "Alice: Cleared all inventory items from Alice."), addressed);
+
+        addressed.clear();
+        commands.execute(alice, "gamemode", new String[]{"creative", "bo"});
+        commands.execute(alice, "extinguish", new String[]{"bo"});
+        assertEquals(List.of("Bob: Your game mode was set to creative.",
+                "Alice: Set game mode to creative for Bob.",
+                "Bob: You were extinguished.", "Alice: You extinguished Bob."), addressed);
     }
 
     private UtilityCommands<Player> commands() throws Exception {
