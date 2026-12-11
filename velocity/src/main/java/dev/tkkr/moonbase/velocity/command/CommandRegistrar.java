@@ -14,6 +14,7 @@ import dev.tkkr.moonbase.velocity.config.AppConfig;
 import dev.tkkr.moonbase.velocity.config.ConfigReloadResult;
 import dev.tkkr.moonbase.velocity.config.ResponseKey;
 import dev.tkkr.moonbase.velocity.integration.VelocityAccessController;
+import dev.tkkr.moonbase.velocity.service.MailService;
 import dev.tkkr.moonbase.velocity.service.NetworkMessageService;
 import dev.tkkr.moonbase.velocity.service.VelocityChatService;
 import dev.tkkr.moonbase.velocity.service.ResponseService;
@@ -63,12 +64,13 @@ public final class CommandRegistrar {
             NetworkMessageService networkMessages,
             SocialSpyService spies,
             ResponseService responses,
+            MailService mail,
             AppConfig config,
             Supplier<CompletionStage<ConfigReloadResult>> reload
     ) {
         List<CommandSpec> specs = specifications(
                 proxy, channels, states, repository, chat, access, networkMessages,
-                spies, responses, config, reload);
+                spies, responses, mail, config, reload);
         List<RegisteredCommand> previous = registered;
         previous.forEach(entry -> commands.unregister(entry.meta()));
 
@@ -108,6 +110,7 @@ public final class CommandRegistrar {
             NetworkMessageService networkMessages,
             SocialSpyService spies,
             ResponseService responses,
+            MailService mail,
             AppConfig config,
             Supplier<CompletionStage<ConfigReloadResult>> reload
     ) {
@@ -182,6 +185,10 @@ public final class CommandRegistrar {
                 "/moonbase dmtoggle",
                 "Toggle whether you accept private messages.",
                 "msgtoggle");
+        add(specs, rootChildren, "mail", "mail", Permissions.command("mail"),
+                mail.command(),
+                "/moonbase mail [read [page]|send <player> <message>|clear [all|read|number]]",
+                "Read your mail, send mail to any player who has joined before, or delete mail.");
         add(specs, rootChildren, "broadcast", "broadcast", Permissions.command("broadcast"),
                 new BroadcastCommand(networkMessages, config.chat, responses),
                 "/moonbase broadcast <message>",

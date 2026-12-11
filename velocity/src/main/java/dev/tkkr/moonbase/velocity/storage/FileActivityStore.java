@@ -45,6 +45,11 @@ public final class FileActivityStore implements ActivityStore {
     }
 
     @Override
+    public CompletionStage<PlayerActivity.Ranking> ranking(String server, int offset, int limit, UUID self) {
+        return CompletableFuture.completedFuture(activity.ranking(server, offset, limit, self));
+    }
+
+    @Override
     public void checkpoint() throws IOException {
         activity.flush();
     }

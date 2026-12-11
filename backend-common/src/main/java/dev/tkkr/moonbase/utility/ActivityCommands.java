@@ -91,6 +91,102 @@ public final class ActivityCommands {
                 Map.of("player", name, "server", server.getKey(), "duration", format(server.getValue())));
     }
 
+    /** A {@code /playtimetop} request: a server, or null for total playtime, and a page counting from 1. */
+    public record TopQuery(String server, int page) {
+        /** The index of the first entry on this page. */
+        public int offset(int pageSize) {
+            return (int) Math.min(Integer.MAX_VALUE, (long) (page - 1) * pageSize);
+        }
+    }
+
+    /**
+     * Reads {@code /playtimetop [server] [page]}: a lone number is a page. Sends the usage message and returns null
+     * when the arguments do not fit.
+     */
+    public static TopQuery top(String[] args, Messages messages) {
+        String server = null;
+        String page = null;
+        if (args.length == 1) {
+            if (args[0].chars().allMatch(Character::isDigit)) {
+                page = args[0];
+            } else {
+                server = args[0];
+            }
+        } else if (args.length == 2) {
+            server = args[0];
+            page = args[1];
+        } else if (args.length > 2) {
+            server = "";
+        }
+        int number;
+        try {
+            number = page == null ? 1 : Integer.parseInt(page);
+        } catch (NumberFormatException tooLarge) {
+            number = 0;
+        }
+        if (number < 1 || (server != null && (server.isEmpty() || server.length() > 128))) {
+            messages.send("playtime-top-usage", "<red>Usage: /playtimetop [server] [page]</red>");
+            return null;
+        }
+        return new TopQuery(server, number);
+    }
+
+    /** Sends a page of the playtime leaderboard for {@code query}. */
+    public static void respondTop(PlayerActivity.Ranking ranking, TopQuery query, int pageSize, Messages messages) {
+        if (ranking.total() == 0) {
+            if (query.server() == null) {
+                messages.send("playtime-top-empty", "<red>No playtime has been recorded yet.</red>");
+            } else {
+                messages.send("playtime-unknown-server", "<red>No playtime has been recorded on <server> yet.</red>",
+                        Map.of("server", query.server()));
+            }
+            return;
+        }
+        int pages = (ranking.total() + pageSize - 1) / pageSize;
+        if (query.page() > pages) {
+            messages.send("playtime-top-page-missing", "<red>There is no page <page>. The leaderboard has <pages> page(s).</red>",
+                    Map.of("page", Integer.toString(query.page()), "pages", Integer.toString(pages)));
+            return;
+        }
+        Map<String, String> header = Map.of("page", Integer.toString(query.page()), "pages", Integer.toString(pages),
+                "count", Integer.toString(ranking.total()),
+                "server", ranking.server() == null ? "" : ranking.server());
+        if (ranking.server() == null) {
+            messages.send("playtime-top-header", "<gold>Top playtime</gold> <gray>· page <page> of <pages></gray>", header);
+        } else {
+            messages.send("playtime-top-header-server",
+                    "<gold>Top playtime on <server></gold> <gray>· page <page> of <pages></gray>", header);
+        }
+        PlayerActivity.Ranked self = ranking.self();
+        for (PlayerActivity.Ranked entry : ranking.entries()) {
+            if (self != null && entry.id().equals(self.id())) {
+                messages.send("playtime-top-entry-self",
+                        "<gray><rank>.</gray> <green><player></green> <gray>· <duration></gray>", ranked(entry));
+            } else {
+                messages.send("playtime-top-entry",
+                        "<gray><rank>.</gray> <white><player></white> <gray>· <duration></gray>", ranked(entry));
+            }
+        }
+        if (self != null && ranking.entries().stream().noneMatch(entry -> entry.id().equals(self.id()))) {
+            messages.send("playtime-top-self", "<gray>Your rank: <rank> of <count> with <duration>.</gray>",
+                    with(ranked(self), "count", Integer.toString(ranking.total())));
+        }
+        if (query.page() < pages) {
+            String next = "/playtimetop " + (ranking.server() == null ? "" : ranking.server() + " ") + (query.page() + 1);
+            messages.send("playtime-top-next", "<gray>Use <command> for the next page.</gray>", Map.of("command", next));
+        }
+    }
+
+    private static Map<String, String> ranked(PlayerActivity.Ranked entry) {
+        return Map.of("rank", Integer.toString(entry.rank()), "player", entry.name(), "duration", format(entry.millis()));
+    }
+
+    private static Map<String, String> with(Map<String, String> values, String key, String value) {
+        var merged = new java.util.HashMap<>(values);
+        merged.put(key, value);
+        return Map.copyOf(merged);
+    }
+
     static String format(long millis) {
         Duration time = Duration.ofMillis(millis);
         if (time.toDays() > 0) {

@@ -20,24 +20,40 @@ import java.util.stream.Collectors;
 public record UtilitySettings(Set<String> disabledCommands, Teleport teleport, Homes homes, boolean perWarpPermissions,
                               int nearRadius, int maxWalkSpeed, int maxFlySpeed, int maxItemAmount,
                               Set<String> itemBlacklist, boolean repairEnchanted, List<String> motd, List<String> rules,
-                              boolean motdOnJoin) {
+                              boolean motdOnJoin, Mail mail, int playtimeTopPageSize) {
     private static final Pattern TIER = Pattern.compile("[a-z0-9_-]{1,32}");
     private static final Pattern ITEM = Pattern.compile("[a-z0-9_.-]+:[a-z0-9_./-]+");
 
     public static final UtilitySettings DEFAULTS = new UtilitySettings(Set.of(),
-            new Teleport(60, 0, true, 0, true), new Homes(3, Map.of(), true), false,
-            200, 10, 10, 64, Set.of(), true, List.of("<gray>Welcome, <name>!</gray>"), List.of(), false);
+            new Teleport(60, 0, true, 0, true, true, 3), new Homes(3, Map.of(), true), false,
+            200, 10, 10, 64, Set.of(), true, List.of("<gray>Welcome, <name>!</gray>"), List.of(), false,
+            new Mail(50, 10, 30, 5), 10);
 
     /**
      * {@code delaySeconds} is the warmup before a player's own travel command moves them, and {@code cooldownSeconds}
-     * the wait between those teleports.
+     * the wait between those teleports. With {@code safeLanding}, accepted teleport requests, homes, and warps check
+     * the destination and move a player to the nearest safe spot within {@code safeLandingRadius} blocks, or refuse.
      */
     public record Teleport(int requestTimeoutSeconds, int delaySeconds, boolean cancelOnMove, int cooldownSeconds,
-                           boolean backOnDeath) {
+                           boolean backOnDeath, boolean safeLanding, int safeLandingRadius) {
         public Teleport {
             range("teleport.request-timeout-seconds", requestTimeoutSeconds, 5, 600);
             range("teleport.delay-seconds", delaySeconds, 0, 60);
             range("teleport.cooldown-seconds", cooldownSeconds, 0, 3600);
+            range("teleport.safe-landing-radius", safeLandingRadius, 0, 16);
+        }
+    }
+
+    /**
+     * Offline mail limits: the most unread and read messages a mailbox keeps, the most of them from one sender, the
+     * days a message is kept ({@code 0} keeps it until it is cleared), and the wait between a player's messages.
+     */
+    public record Mail(int maxMessages, int maxPerSender, int expiryDays, int sendCooldownSeconds) {
+        public Mail {
+            range("mail.max-messages", maxMessages, 1, 500);
+            range("mail.max-per-sender", maxPerSender, 1, 500);
+            range("mail.expiry-days", expiryDays, 0, 3650);
+            range("mail.send-cooldown-seconds", sendCooldownSeconds, 0, 3600);
         }
     }
 
@@ -90,6 +106,8 @@ public record UtilitySettings(Set<String> disabledCommands, Teleport teleport, H
         itemBlacklist = itemBlacklist.stream().map(UtilitySettings::itemId).collect(Collectors.toUnmodifiableSet());
         motd = lines("motd", motd);
         rules = lines("rules", rules);
+        java.util.Objects.requireNonNull(mail, "mail");
+        range("playtime-top-page-size", playtimeTopPageSize, 1, 50);
     }
 
     /** Reports whether {@code command}, or the command it is an alias of, is disabled. */
@@ -114,6 +132,8 @@ public record UtilitySettings(Set<String> disabledCommands, Teleport teleport, H
         values.setProperty("teleport.cancel-on-move", Boolean.toString(teleport.cancelOnMove()));
         values.setProperty("teleport.cooldown-seconds", Integer.toString(teleport.cooldownSeconds()));
         values.setProperty("teleport.back-on-death", Boolean.toString(teleport.backOnDeath()));
+        values.setProperty("teleport.safe-landing", Boolean.toString(teleport.safeLanding()));
+        values.setProperty("teleport.safe-landing-radius", Integer.toString(teleport.safeLandingRadius()));
         values.setProperty("homes.default-limit", Integer.toString(homes.defaultLimit()));
         homes.limits().forEach((tier, limit) -> values.setProperty("homes.limit." + tier, Integer.toString(limit)));
         values.setProperty("homes.bed-or-spawn-fallback", Boolean.toString(homes.bedOrSpawnFallback()));
@@ -127,6 +147,11 @@ public record UtilitySettings(Set<String> disabledCommands, Teleport teleport, H
         values.setProperty("motd", String.join("\n", motd));
         values.setProperty("rules", String.join("\n", rules));
         values.setProperty("motd-on-join", Boolean.toString(motdOnJoin));
+        values.setProperty("mail.max-messages", Integer.toString(mail.maxMessages()));
+        values.setProperty("mail.max-per-sender", Integer.toString(mail.maxPerSender()));
+        values.setProperty("mail.expiry-days", Integer.toString(mail.expiryDays()));
+        values.setProperty("mail.send-cooldown-seconds", Integer.toString(mail.sendCooldownSeconds()));
+        values.setProperty("playtime-top-page-size", Integer.toString(playtimeTopPageSize));
     }
 
     /** Reads settings written by {@link #write}, using the default for each missing property. */
@@ -143,7 +168,9 @@ public record UtilitySettings(Set<String> disabledCommands, Teleport teleport, H
                         number(values, "teleport.delay-seconds", defaults.teleport.delaySeconds()),
                         flag(values, "teleport.cancel-on-move", defaults.teleport.cancelOnMove()),
                         number(values, "teleport.cooldown-seconds", defaults.teleport.cooldownSeconds()),
-                        flag(values, "teleport.back-on-death", defaults.teleport.backOnDeath())),
+                        flag(values, "teleport.back-on-death", defaults.teleport.backOnDeath()),
+                        flag(values, "teleport.safe-landing", defaults.teleport.safeLanding()),
+                        number(values, "teleport.safe-landing-radius", defaults.teleport.safeLandingRadius())),
                 new Homes(number(values, "homes.default-limit", defaults.homes.defaultLimit()), limits,
                         flag(values, "homes.bed-or-spawn-fallback", defaults.homes.bedOrSpawnFallback())),
                 flag(values, "warps.per-warp-permissions", defaults.perWarpPermissions),
@@ -154,7 +181,12 @@ public record UtilitySettings(Set<String> disabledCommands, Teleport teleport, H
                 list(values.getProperty("item-blacklist", "")),
                 flag(values, "repair-enchanted", defaults.repairEnchanted),
                 text(values, "motd", defaults.motd), text(values, "rules", defaults.rules),
-                flag(values, "motd-on-join", defaults.motdOnJoin));
+                flag(values, "motd-on-join", defaults.motdOnJoin),
+                new Mail(number(values, "mail.max-messages", defaults.mail.maxMessages()),
+                        number(values, "mail.max-per-sender", defaults.mail.maxPerSender()),
+                        number(values, "mail.expiry-days", defaults.mail.expiryDays()),
+                        number(values, "mail.send-cooldown-seconds", defaults.mail.sendCooldownSeconds())),
+                number(values, "playtime-top-page-size", defaults.playtimeTopPageSize));
     }
 
     /** The default properties for a new standalone {@code config.properties}, in their documented order. */
@@ -163,10 +195,11 @@ public record UtilitySettings(Set<String> disabledCommands, Teleport teleport, H
         DEFAULTS.write(values);
         var ordered = new LinkedHashMap<String, String>();
         for (String key : List.of("disabled-commands", "teleport.request-timeout-seconds", "teleport.delay-seconds",
-                "teleport.cancel-on-move", "teleport.cooldown-seconds", "teleport.back-on-death", "homes.default-limit",
-                "homes.bed-or-spawn-fallback", "warps.per-warp-permissions", "near-radius", "max-walk-speed",
-                "max-fly-speed", "max-item-amount", "item-blacklist", "repair-enchanted", "motd", "rules",
-                "motd-on-join")) {
+                "teleport.cancel-on-move", "teleport.cooldown-seconds", "teleport.back-on-death", "teleport.safe-landing",
+                "teleport.safe-landing-radius", "homes.default-limit", "homes.bed-or-spawn-fallback",
+                "warps.per-warp-permissions", "near-radius", "max-walk-speed", "max-fly-speed", "max-item-amount",
+                "item-blacklist", "repair-enchanted", "motd", "rules", "motd-on-join", "mail.max-messages",
+                "mail.max-per-sender", "mail.expiry-days", "mail.send-cooldown-seconds", "playtime-top-page-size")) {
             ordered.put(key, values.getProperty(key));
         }
         return ordered;

@@ -3,6 +3,7 @@ package dev.tkkr.moonbase.velocity.link;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import com.velocitypowered.api.proxy.ProxyServer;
+import dev.tkkr.moonbase.link.BackendCompatibility;
 import dev.tkkr.moonbase.link.MoonbaseLog;
 import dev.tkkr.moonbase.link.BackendSettings;
 import dev.tkkr.moonbase.link.LinkAuthentication;
@@ -26,6 +27,8 @@ public final class ConfigAuthority implements AutoCloseable {
     private final byte[] secret;
     private final MoonbaseLog log;
     private final Set<String> linked = ConcurrentHashMap.newKeySet();
+    /** The latest compatibility report from each backend, by lowercase server name. */
+    private final Map<String, BackendCompatibility> compatibility = new ConcurrentHashMap<>();
     private volatile AppConfig config;
 
     public ConfigAuthority(ProxyServer proxy, AppConfig configuration, MoonbaseLog log) throws IOException {
@@ -77,9 +80,15 @@ public final class ConfigAuthority implements AutoCloseable {
                 exchange.sendResponseHeaders(404, -1);
                 return;
             }
-            if (!"GET".equals(exchange.getRequestMethod())) {
-                exchange.getResponseHeaders().set("Allow", "GET");
+            // Backends POST their compatibility report. Older backends GET with no report.
+            if (!"POST".equals(exchange.getRequestMethod()) && !"GET".equals(exchange.getRequestMethod())) {
+                exchange.getResponseHeaders().set("Allow", "POST, GET");
                 exchange.sendResponseHeaders(405, -1);
+                return;
+            }
+            byte[] body = exchange.getRequestBody().readNBytes(BackendCompatibility.MAX_BYTES + 1);
+            if (body.length > BackendCompatibility.MAX_BYTES) {
+                exchange.sendResponseHeaders(413, -1);
                 return;
             }
             String backend = exchange.getRequestHeaders().getFirst(LinkAuthentication.BACKEND);
@@ -88,7 +97,7 @@ public final class ConfigAuthority implements AutoCloseable {
             String remote = exchange.getRemoteAddress().getAddress().getHostAddress();
             String rejection = !LinkAuthentication.isBackendId(backend) || !validNonce(nonce)
                     ? "it sent a malformed request. Check that the backend runs the same Moonbase version"
-                    : !LinkAuthentication.verify(secret, "request", backend, nonce, new byte[0], signature)
+                    : !LinkAuthentication.verify(secret, "request", backend, nonce, body, signature)
                     ? "its signature does not match. Check that MOONBASE_LINK_SECRET is identical on Velocity and the backend"
                     : proxy.getServer(backend).isEmpty()
                     ? "no server named \"" + backend + "\" exists in velocity.toml [servers]. Set MOONBASE_BACKEND_ID "
@@ -107,6 +116,7 @@ public final class ConfigAuthority implements AutoCloseable {
             if (linked.add(backend)) {
                 log.info("Moonbase backend \"" + backend + "\" linked from " + remote);
             }
+            remember(backend, body);
             byte[] bytes = encode(config, backend);
             exchange.getResponseHeaders().set("Cache-Control", "no-store");
             exchange.getResponseHeaders().set(LinkAuthentication.SIGNATURE,
@@ -114,6 +124,35 @@ public final class ConfigAuthority implements AutoCloseable {
             exchange.sendResponseHeaders(200, bytes.length);
             exchange.getResponseBody().write(bytes);
         }
+    }
+
+    private void remember(String backend, byte[] body) {
+        String key = backend.toLowerCase(java.util.Locale.ROOT);
+        if (body.length == 0) {
+            compatibility.remove(key);
+            return;
+        }
+        try {
+            BackendCompatibility report = BackendCompatibility.decode(body);
+            BackendCompatibility previous = compatibility.put(key, report);
+            if (!report.equals(previous)) {
+                log.info("Moonbase backend \"" + backend + "\" runs " + report.platform() + " "
+                        + report.minecraftVersion() + (report.content().isEmpty() ? " with no modded content"
+                        : " with modded content from " + String.join(", ", report.content().keySet())));
+            }
+        } catch (IOException | RuntimeException malformed) {
+            compatibility.remove(key);
+            log.warnLimited("compatibility-" + backend, "Moonbase could not read the compatibility report from \""
+                    + backend + "\": " + malformed.getMessage() + ". Teleports to it are refused until it sends a valid one.");
+        }
+    }
+
+    /**
+     * Returns the latest compatibility report from {@code server}, or null when it has not sent one, such as when it
+     * is not linked, still starting, or runs an older Moonbase.
+     */
+    public BackendCompatibility compatibility(String server) {
+        return compatibility.get(server.toLowerCase(java.util.Locale.ROOT));
     }
 
     private static boolean validNonce(String value) {

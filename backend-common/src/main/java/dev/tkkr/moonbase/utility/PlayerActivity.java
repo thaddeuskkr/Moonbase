@@ -22,6 +22,64 @@ public final class PlayerActivity {
         }
     }
 
+    /** A player's place on the playtime leaderboard, counting from 1. */
+    public record Ranked(int rank, UUID id, String name, long millis) {
+    }
+
+    /**
+     * One page of the playtime leaderboard. {@code server} is the recorded spelling of the server the board covers,
+     * or null for total playtime; {@code total} counts every ranked player; {@code self} is the requesting player's
+     * place, or null when they have no playtime there.
+     */
+    public record Ranking(String server, int total, java.util.List<Ranked> entries, Ranked self) {
+        public Ranking {
+            entries = java.util.List.copyOf(entries);
+        }
+    }
+
+    /** Orders the leaderboard: most playtime first, ties by player ID so every proxy agrees. */
+    public static final java.util.Comparator<Map.Entry<UUID, Long>> LEADERBOARD =
+            Map.Entry.<UUID, Long>comparingByValue().reversed()
+                    .thenComparing(entry -> entry.getKey().toString());
+
+    /**
+     * Returns a player's playtime on {@code server}, matched without regard to case, or in total when it is null.
+     */
+    public static long millis(View view, String server) {
+        if (server == null) {
+            return view.totalMillis();
+        }
+        return view.serverMillis().entrySet().stream().filter(entry -> entry.getKey().equalsIgnoreCase(server))
+                .mapToLong(Map.Entry::getValue).sum();
+    }
+
+    /**
+     * Builds the leaderboard page starting at {@code offset} from {@code views}, ranking players with any playtime on
+     * {@code server}, or in total when it is null.
+     */
+    public static Ranking rank(java.util.Collection<View> views, String server, int offset, int limit, UUID self) {
+        Map<UUID, View> byId = new HashMap<>();
+        views.forEach(view -> byId.put(view.id(), view));
+        var order = byId.values().stream().map(view -> Map.entry(view.id(), millis(view, server)))
+                .filter(entry -> entry.getValue() > 0).sorted(LEADERBOARD).toList();
+        java.util.List<Ranked> page = new java.util.ArrayList<>();
+        Ranked own = null;
+        for (int index = 0; index < order.size(); index++) {
+            var entry = order.get(index);
+            Ranked ranked = new Ranked(index + 1, entry.getKey(), byId.get(entry.getKey()).name(), entry.getValue());
+            if (index >= offset && index < offset + limit) {
+                page.add(ranked);
+            }
+            if (entry.getKey().equals(self)) {
+                own = ranked;
+            }
+        }
+        String spelling = server == null ? null : byId.values().stream()
+                .flatMap(view -> view.serverMillis().keySet().stream())
+                .filter(name -> name.equalsIgnoreCase(server)).findFirst().orElse(server);
+        return new Ranking(spelling, order.size(), page, own);
+    }
+
     private static final class Entry {
         final Map<String, Long> totals = new HashMap<>();
         String name;
@@ -127,6 +185,11 @@ public final class PlayerActivity {
     /** Returns every recorded player, for importing this file into another store. */
     public synchronized java.util.List<View> all() {
         return entries.keySet().stream().map(this::find).toList();
+    }
+
+    /** Returns a page of the playtime leaderboard, including time from current sessions. */
+    public synchronized Ranking ranking(String server, int offset, int limit, UUID self) {
+        return rank(all(), server, offset, limit, self);
     }
 
     public void flush() throws IOException {

@@ -42,6 +42,11 @@ public final class MoonbasePaperPlugin extends JavaPlugin implements Listener, P
         try {
             log = new MoonbaseLog(getSLF4JLogger()::info, getSLF4JLogger()::warn);
             link = BackendLink.start(UtilityDefaults.standalone(getDataPath()), log);
+            if (link.networked()) {
+                // Plugins cannot add blocks, items, or entities, so vanilla clients can join any Paper server.
+                link.report(new dev.tkkr.moonbase.link.BackendCompatibility(getServer().getName(),
+                        getServer().getMinecraftVersion(), java.util.Map.of()));
+            }
             initializeUtilities(link);
         } catch (IOException error) {
             throw new IllegalStateException("Could not initialize Moonbase backend utilities", error);

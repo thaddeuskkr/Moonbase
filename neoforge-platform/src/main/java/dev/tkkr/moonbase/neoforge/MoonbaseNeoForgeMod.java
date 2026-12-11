@@ -31,7 +31,9 @@ public final class MoonbaseNeoForgeMod {
     }
 
     private void start(ServerStartingEvent event) {
-        MinecraftUtilities.start(event.getServer(), LOGGER);
+        MinecraftUtilities.start(event.getServer(), LOGGER, "neoforge",
+                id -> net.neoforged.fml.ModList.get().getModContainerById(id)
+                        .map(mod -> mod.getModInfo().getVersion().toString()).orElse(null));
     }
 
     private void stop(ServerStoppingEvent event) {

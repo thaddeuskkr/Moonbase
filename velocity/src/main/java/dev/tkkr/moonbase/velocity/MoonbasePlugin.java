@@ -37,6 +37,11 @@ import dev.tkkr.moonbase.velocity.storage.FileActivityStore;
 import dev.tkkr.moonbase.velocity.storage.FileTeleportPreferenceStore;
 import dev.tkkr.moonbase.velocity.storage.MariaDbActivityStore;
 import dev.tkkr.moonbase.velocity.storage.MariaDbTeleportPreferenceStore;
+import dev.tkkr.moonbase.velocity.storage.MariaDbMailStore;
+import dev.tkkr.moonbase.velocity.service.MailService;
+import dev.tkkr.moonbase.velocity.service.AnnouncementService;
+import dev.tkkr.moonbase.utility.FileMailStore;
+import dev.tkkr.moonbase.utility.MailStore;
 import dev.tkkr.moonbase.velocity.storage.TeleportPreferenceStore;
 import dev.tkkr.moonbase.velocity.link.NetworkActivity;
 import dev.tkkr.moonbase.velocity.link.NetworkUtilities;
@@ -189,6 +194,10 @@ public final class MoonbasePlugin {
     private ConfigAuthority configAuthority;
     private NetworkUtilities networkUtilities;
     private NetworkActivity networkActivity;
+    /** The activity store until {@link #networkActivity}, which closes it, takes it over. */
+    private ActivityStore activityStore;
+    private MailService mail;
+    private AnnouncementService announcements;
     private SocialRepository repository;
     private MessageTransport transport;
     private ItemLinkService itemLinks;
@@ -275,26 +284,25 @@ public final class MoonbasePlugin {
             networkMessages = new NetworkMessageService(
                     transport, itemLinks, coordinates, placeholders, formatting);
 
+            ActivityStore activity = createActivityStore(config);
+            activityStore = activity;
+            mail = new MailService(proxy, createMailStore(config), activity, chat, responses, logger,
+                    config.utilities.settings().mail());
+            registerRuntimeListener(mail);
+
             commandRegistrar = new CommandRegistrar(this, proxy, version);
             commandRegistrar.register(
                     proxy, channels, states, repository, chat, access, networkMessages, spies,
-                    responses, config, this::reloadConfig);
+                    responses, mail, config, this::reloadConfig);
 
             registerRuntimeListener(itemLinks);
             registerRuntimeListener(coordinates);
             registerRuntimeListener(placeholders);
             registerRuntimeListener(new ChatListener(chat, states, responses));
-            ActivityStore activity = createActivityStore(config);
-            TeleportPreferenceStore preferences;
-            try {
-                preferences = configAuthority == null ? null : createTeleportPreferences(config);
-            } catch (Exception failure) {
-                activity.close();
-                throw failure;
-            }
+            TeleportPreferenceStore preferences = configAuthority == null ? null : createTeleportPreferences(config);
             if (configAuthority != null) {
                 networkUtilities = new NetworkUtilities(proxy, this, access, responses, config.utilities, activity,
-                        preferences, linkLog);
+                        preferences, linkLog, configAuthority::compatibility);
                 registerRuntimeListener(networkUtilities);
                 registerRuntimeListener(new SignedInputBridge(proxy, networkUtilities));
                 chat.visibility(networkUtilities::canSee);
@@ -309,7 +317,11 @@ public final class MoonbasePlugin {
             networkActivity = new NetworkActivity(proxy, this, activity, access, responses,
                     (viewer, target) -> networkUtilities == null || networkUtilities.canSee(viewer, target),
                     logger, config.utilities);
+            activityStore = null;
             registerRuntimeListener(networkActivity);
+            announcements = new AnnouncementService(proxy, this, logger,
+                    (viewer, target) -> networkUtilities == null || networkUtilities.canSee(viewer, target),
+                    config.announcements.settings());
             PlayerLifecycleListener lifecycle = new PlayerLifecycleListener(
                     this, proxy, logger, states, conversations, spies, chat,
                     networkMessages, responses, player -> networkUtilities != null && networkUtilities.hidden(player));
@@ -390,7 +402,7 @@ public final class MoonbasePlugin {
 
             commandRegistrar.register(
                     proxy, replacementChannels, states, repository, chat, access,
-                    networkMessages, spies, responses, config, this::reloadConfig);
+                    networkMessages, spies, responses, mail, config, this::reloadConfig);
             access.reconfigure(config.libertyBans.failClosed);
             itemLinks.reconfigure(config.itemLinks);
             coordinates.reconfigure(config.coordinates);
@@ -406,6 +418,8 @@ public final class MoonbasePlugin {
             channels = replacementChannels;
             responses.reconfigure(config.formats.responsePrefix, config.messages);
             networkActivity.reconfigure(config.utilities);
+            mail.reconfigure(config.utilities.settings().mail());
+            announcements.reconfigure(config.announcements.settings());
             if (configAuthority != null) {
                 configAuthority.update(config);
                 networkUtilities.reconfigure(config.utilities);
@@ -460,6 +474,16 @@ public final class MoonbasePlugin {
                 Clock.systemUTC()));
     }
 
+    /** Keeps offline mail with the social data, like {@link #createActivityStore}. */
+    private MailStore createMailStore(AppConfig config) throws Exception {
+        if (repository instanceof MariaDbSocialRepository mariadb) {
+            return new MariaDbMailStore(mariadb.dataSource(), config.mariadb, Clock.systemUTC());
+        }
+        return new FileMailStore(dataDirectory.resolve("mail.properties"), Clock.systemUTC(),
+                java.util.concurrent.Executors.newSingleThreadExecutor(
+                        Thread.ofPlatform().name("moonbase-mail").daemon().factory()));
+    }
+
     private TeleportPreferenceStore createTeleportPreferences(AppConfig config) throws Exception {
         if (repository instanceof MariaDbSocialRepository mariadb) {
             return new MariaDbTeleportPreferenceStore(mariadb.dataSource(), config.mariadb, logger);
@@ -510,6 +534,22 @@ public final class MoonbasePlugin {
         if (networkActivity != null) {
             networkActivity.close();
             networkActivity = null;
+        }
+        if (activityStore != null) {
+            try {
+                activityStore.close();
+            } catch (Exception error) {
+                logger.warn("Could not save Moonbase player activity", error);
+            }
+            activityStore = null;
+        }
+        if (mail != null) {
+            mail.close();
+            mail = null;
+        }
+        if (announcements != null) {
+            announcements.close();
+            announcements = null;
         }
         reloading.set(false);
         for (Object listener : List.copyOf(registeredRuntimeListeners)) {

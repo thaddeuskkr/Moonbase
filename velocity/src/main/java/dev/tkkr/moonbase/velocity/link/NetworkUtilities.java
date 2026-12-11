@@ -63,13 +63,33 @@ public final class NetworkUtilities implements AutoCloseable {
     private static final Set<String> COMMANDS = UtilityCommands.PROXY_COMMANDS;
 
     /** Ends a travel teleport that the player's server refused after telling them why, such as a cooldown. */
-    private static final class Refused extends RuntimeException {
+    private static class Refused extends RuntimeException {
         private Refused() {
             super("Teleport refused", null, false, false);
         }
     }
 
+    /** Ends a teleport that found no safe place to land, after the moving player heard why. */
+    private static final class Unsafe extends Refused {
+    }
+
+    /** Ends a teleport between servers that was refused before the switch, carrying the reason to report. */
+    private static final class Blocked extends Refused {
+        private final Notice notice;
+
+        private Blocked(Notice notice) {
+            this.notice = notice;
+        }
+    }
+
+    /** A switch Moonbase started, so a kick from {@code destination} returns the player to {@code origin}. */
+    private record Switch(RegisteredServer origin, RegisteredServer destination,
+                          java.util.concurrent.atomic.AtomicBoolean told) {
+    }
+
     private static final Refused REFUSED = new Refused();
+    private static final Unsafe UNSAFE = new Unsafe();
+    private static final String BYPASS_CROSS_SERVER = "moonbase.bypass.cross_server";
     private final ProxyServer proxy;
     private final ActivityStore activity;
     private final VelocityAccessController access;
@@ -82,6 +102,8 @@ public final class NetworkUtilities implements AutoCloseable {
     private final Set<UUID> changingVisibility = ConcurrentHashMap.newKeySet();
     private final Set<Player> teleporting = ConcurrentHashMap.newKeySet();
     private final Map<Player, CrossServerBack> previousServer = new ConcurrentHashMap<>();
+    private final Map<Player, Switch> switching = new ConcurrentHashMap<>();
+    private final CrossServerCheck crossServer;
     private final Set<UUID> hidden = ConcurrentHashMap.newKeySet();
     private volatile AppConfig.Utilities settings;
     private final MoonbaseLog log;
@@ -91,8 +113,10 @@ public final class NetworkUtilities implements AutoCloseable {
 
     public NetworkUtilities(ProxyServer proxy, Object plugin, VelocityAccessController access,
                             ResponseService responses, AppConfig.Utilities settings, ActivityStore activity,
-                            TeleportPreferenceStore preferences, MoonbaseLog log) {
+                            TeleportPreferenceStore preferences, MoonbaseLog log,
+                            java.util.function.Function<String, dev.tkkr.moonbase.link.BackendCompatibility> reports) {
         this.log = log;
+        crossServer = new CrossServerCheck(() -> this.settings.crossServer(), reports, this::ping, Clock.systemUTC());
         this.plugin = plugin;
         this.proxy = proxy;
         this.activity = activity;
@@ -273,6 +297,23 @@ public final class NetworkUtilities implements AutoCloseable {
                     ResponseService.text("player", target.getUsername()));
             return;
         }
+        // Refuse a request that could not be completed now, rather than after the other player accepts it.
+        Player moving = here ? target : player;
+        RegisteredServer toward = server(here ? player : target);
+        if (toward == null) {
+            sendRequest(player, target, here, confirm);
+            return;
+        }
+        permit(player, moving, toward).whenComplete((ignored, error) -> {
+            if (error == null) {
+                sendRequest(player, target, here, confirm);
+            } else if (confirm) {
+                tell(player, unwrap(error) instanceof Blocked blocked ? blocked.notice : FAILED);
+            }
+        });
+    }
+
+    private void sendRequest(Player player, Player target, boolean here, boolean confirm) {
         int timeout = settings.settings().teleport().requestTimeoutSeconds();
         Request request = requests.create(player.getUniqueId(), target.getUniqueId(), here, timeout);
         if (preferences.autoAccept(target.getUniqueId())) {
@@ -352,9 +393,22 @@ public final class NetworkUtilities implements AutoCloseable {
         }
         Player moving = request.here() ? recipient : requester;
         Player destination = request.here() ? requester : recipient;
-        exclusive(moving, () -> travel(moving, () -> transferTo(moving, destination))).whenComplete((success, error) -> {
+        RegisteredServer toward = server(destination);
+        exclusive(moving, () -> (toward == null ? CompletableFuture.<Void>completedFuture(null)
+                : permit(requester, moving, toward))
+                .thenCompose(checked -> travel(moving, () -> landSafely(requester, moving, destination))))
+                .whenComplete((success, error) -> {
             if (error == null && Boolean.TRUE.equals(success)) {
                 arrived(moving, toPlayer(destination));
+            } else if (unwrap(error) instanceof Blocked blocked) {
+                tell(requester, blocked.notice);
+                if (recipient != requester) {
+                    tell(recipient, blocked.notice);
+                }
+            } else if (unwrap(error) instanceof Unsafe) {
+                tell(destination, "landing-unsafe-to-you",
+                        "<red><player> could not teleport to you because there is no safe place to land near you.</red>",
+                        ResponseService.text("player", moving.getUsername()));
             } else if (!refused(error)) {
                 tell(recipient, "teleport-failed", "<red>Unable to teleport to that destination.</red>");
                 tell(requester, "teleport-failed", "<red>Unable to teleport to that destination.</red>");
@@ -392,17 +446,55 @@ public final class NetworkUtilities implements AutoCloseable {
         });
     }
 
-    private CompletableFuture<Boolean> teleport(Player moving, Player destination) {
-        return exclusive(moving, () -> transferTo(moving, destination));
+    private CompletableFuture<Boolean> teleport(Player sender, Player moving, Player destination) {
+        return exclusive(moving, () -> transferTo(sender, moving, destination));
     }
 
-    private CompletableFuture<Boolean> transferTo(Player moving, Player destination) {
+    private CompletableFuture<Boolean> transferTo(Player sender, Player moving, Player destination) {
         ServerConnection target = destination.getCurrentServer().orElse(null);
         if (target == null) {
             return CompletableFuture.completedFuture(false);
         }
-        return transfer(moving, target.getServer(), new Action(Type.TELEPORT, destination.getUniqueId().toString()),
-                () -> destination.getCurrentServer().orElse(null) == target);
+        return permit(sender, moving, target.getServer()).thenCompose(checked -> transfer(moving, target.getServer(),
+                new Action(Type.TELEPORT, destination.getUniqueId().toString()),
+                () -> destination.getCurrentServer().orElse(null) == target));
+    }
+
+    /**
+     * Moves {@code moving} to {@code destination} for an accepted teleport request, with the safe-landing check.
+     * Before a server switch, the destination's server says whether anyone could land there, so a refusal does not
+     * send the player away and back. The arrival server checks again with the moving player's game mode and flight.
+     * Completes with {@link Unsafe} when there was nowhere safe to land.
+     */
+    private CompletableFuture<Boolean> landSafely(Player requester, Player moving, Player destination) {
+        ServerConnection target = destination.getCurrentServer().orElse(null);
+        ServerConnection origin = moving.getCurrentServer().orElse(null);
+        if (target == null || origin == null) {
+            return CompletableFuture.completedFuture(false);
+        }
+        Action arrive = new Action(Type.TELEPORT_SAFE, destination.getUniqueId().toString());
+        BooleanSupplier valid = () -> destination.getCurrentServer().orElse(null) == target;
+        if (origin.getServer().equals(target.getServer())) {
+            return request(origin, arrive).thenCompose(reply -> landed(moving, reply));
+        }
+        // The destination may have changed servers during the warmup, so check the server it is on now.
+        return permit(requester, moving, target.getServer())
+                .thenCompose(checked -> request(target, new Action(Type.LANDING, ""))).thenCompose(reply -> {
+            if (reply == null) {
+                tell(moving, "landing-unsafe",
+                        "<red>That destination is not safe, and there is no safe place to land near it.</red>");
+                return CompletableFuture.<Boolean>failedFuture(UNSAFE);
+            }
+            return transfer(moving, target.getServer(), arrive, valid);
+        });
+    }
+
+    /** Reads a same-server {@link Type#TELEPORT_SAFE} reply: a token, the unsafe marker, or a failure. */
+    private static CompletableFuture<Boolean> landed(Player moving, String reply) {
+        if (BackendActions.UNSAFE.equals(reply)) {
+            return CompletableFuture.failedFuture(UNSAFE);
+        }
+        return CompletableFuture.completedFuture(reply != null);
     }
 
     /**
@@ -459,10 +551,14 @@ public final class NetworkUtilities implements AutoCloseable {
     }
 
     private static boolean refused(Throwable error) {
+        return unwrap(error) instanceof Refused;
+    }
+
+    private static Throwable unwrap(Throwable error) {
         while (error instanceof java.util.concurrent.CompletionException && error.getCause() != null) {
             error = error.getCause();
         }
-        return error instanceof Refused;
+        return error;
     }
 
     private CompletableFuture<Boolean> exclusive(Player player, Supplier<CompletableFuture<Boolean>> operation) {
@@ -491,16 +587,29 @@ public final class NetworkUtilities implements AutoCloseable {
                 return CompletableFuture.completedFuture(false);
             }
             Position departure = Position.decode(encoded);
-            return player.createConnectionRequest(destination).connect().thenCompose(result -> {
+            var attempt = new Switch(origin.getServer(), destination, new java.util.concurrent.atomic.AtomicBoolean());
+            switching.put(player, attempt);
+            return player.createConnectionRequest(destination).connect()
+                    .whenComplete((result, error) -> switching.remove(player, attempt)).thenCompose(result -> {
                 ServerConnection arrived = player.getCurrentServer().orElse(null);
                 if (!result.isSuccessful()) {
                     release(player);
+                    // A kick during the switch was already reported when the player was returned to their server.
+                    return CompletableFuture.<Boolean>failedFuture(attempt.told().get() ? REFUSED
+                            : new Blocked(connectFailed(destination, result.getReasonComponent().orElse(null))));
                 }
-                if (!result.isSuccessful() || arrived == null || !arrived.getServer().equals(destination)) {
+                if (arrived == null || !arrived.getServer().equals(destination)) {
                     return CompletableFuture.completedFuture(false);
                 }
                 var move = valid.getAsBoolean() ? request(arrived, action) : CompletableFuture.<String>completedFuture(null);
                 return move.handle((token, error) -> error == null ? token : null).thenCompose(token -> {
+                    if (BackendActions.UNSAFE.equals(token)) {
+                        // The arrival server told the player there was nowhere safe to land; send them back.
+                        if (player.getCurrentServer().orElse(null) == arrived) {
+                            player.createConnectionRequest(origin.getServer()).connect();
+                        }
+                        return CompletableFuture.<Boolean>failedFuture(UNSAFE);
+                    }
                     if (token != null && player.getCurrentServer().orElse(null) == arrived) {
                         previousServer.put(player, new CrossServerBack(origin.getServer(), departure, arrived, token));
                         return CompletableFuture.completedFuture(true);
@@ -554,13 +663,16 @@ public final class NetworkUtilities implements AutoCloseable {
         if (command.equals("tpall")) {
             tell(player, "teleporting-all", "<green>Teleporting all players...</green>");
         }
+        // /tpall reports each refusal once, rather than once for every player it could not move.
+        Set<Notice> reported = command.equals("tpall") ? ConcurrentHashMap.newKeySet() : null;
         DirectTeleports.execute(player, command, args, proxy.getAllPlayers(), name -> target(player, name),
                 this::canSee, this::teleportDisabled,
                 access.hasPermission(player, "moonbase.command." + command + ".others"),
-                (moving, destination) -> finishTeleport(player, moving, teleport(moving, destination), toPlayer(destination),
-                        command.equals("tpall") ? null
+                (moving, destination) -> finishTeleport(player, moving, teleport(player, moving, destination),
+                        toPlayer(destination), command.equals("tpall") ? null
                                 : new Notice("teleported-other-to-player", "<green>Teleported <player> to <target>.</green>",
-                                        Map.of("player", moving.getUsername(), "target", destination.getUsername()))),
+                                        Map.of("player", moving.getUsername(), "target", destination.getUsername())),
+                        reported),
                 reason -> {
                     switch (reason) {
                         case USAGE -> tell(player, "direct-teleport-usage",
@@ -596,8 +708,9 @@ public final class NetworkUtilities implements AutoCloseable {
                     ResponseService.text("player", target == null ? name : target.name()));
             return;
         }
-        finishTeleport(player, player, exclusive(player, () -> transfer(player, server,
-                new Action(Type.TELEPORT_OFFLINE, target.id().toString()), () -> proxy.getPlayer(target.id()).isEmpty())),
+        finishTeleport(player, player, exclusive(player, () -> permit(player, player, server).thenCompose(checked ->
+                transfer(player, server, new Action(Type.TELEPORT_OFFLINE, target.id().toString()),
+                        () -> proxy.getPlayer(target.id()).isEmpty()))),
                 new Notice("teleported-offline",
                         "<green>Teleported you to <player>'s logout location at <coords> in <world>.</green>",
                         Map.of("player", target.name())), null);
@@ -619,8 +732,9 @@ public final class NetworkUtilities implements AutoCloseable {
                     }
                     CrossServerBack back = previousServer.get(player);
                     if (back != null && back.arrived() == location && back.destinationToken().equals(token)) {
-                        return transfer(player, back.origin(), new Action(Type.TELEPORT_POSITION, back.position().encode()),
-                                player::isActive);
+                        return permit(player, player, back.origin()).thenCompose(checked -> transfer(player,
+                                back.origin(), new Action(Type.TELEPORT_POSITION, back.position().encode()),
+                                player::isActive));
                     }
                     return send(player, new Action(Type.BACK, token));
                 });
@@ -631,11 +745,24 @@ public final class NetworkUtilities implements AutoCloseable {
 
     private void finishTeleport(Player sender, Player moving, CompletableFuture<Boolean> result, Notice arrived,
                                 Notice other) {
+        finishTeleport(sender, moving, result, arrived, other, null);
+    }
+
+    /**
+     * Reports how a teleport ended. A refusal between servers goes to {@code sender}, once per distinct reason when
+     * {@code reported} collects them.
+     */
+    private void finishTeleport(Player sender, Player moving, CompletableFuture<Boolean> result, Notice arrived,
+                                Notice other, Set<Notice> reported) {
         result.whenComplete((success, error) -> {
             if (error == null && Boolean.TRUE.equals(success)) {
                 arrived(moving, arrived);
                 if (sender != moving && other != null) {
                     tell(sender, other.key(), other.fallback(), other.values());
+                }
+            } else if (unwrap(error) instanceof Blocked blocked) {
+                if (reported == null || reported.add(blocked.notice)) {
+                    tell(sender, blocked.notice);
                 }
             } else if (!refused(error)) {
                 tell(sender, "teleport-failed", "<red>Unable to teleport to that destination.</red>");
@@ -718,6 +845,29 @@ public final class NetworkUtilities implements AutoCloseable {
             // A failed plugin-initiated connection fires no later event, so never hold messages indefinitely.
             proxy.getScheduler().buildTask(plugin, () -> release(player, queue)).delay(Duration.ofSeconds(15)).schedule();
         }
+    }
+
+    /**
+     * Keeps a player Moonbase is moving between servers connected when the destination refuses them partway through
+     * the switch. Without this, a client that already left its server for the destination is disconnected.
+     */
+    @Subscribe(priority = Short.MIN_VALUE + 1)
+    public void kickedDuringTeleport(KickedFromServerEvent event) {
+        Player player = event.getPlayer();
+        Switch attempt = switching.get(player);
+        if (attempt == null || !event.getServer().equals(attempt.destination())) {
+            return;
+        }
+        attempt.told().set(true);
+        Component message = responses.backend("teleport-kicked",
+                "<red>You could not join <destination>, so you stayed on <origin>: <reason></red>",
+                ResponseService.text("destination", attempt.destination().getServerInfo().getName()),
+                ResponseService.text("origin", attempt.origin().getServerInfo().getName()),
+                ResponseService.component("reason", event.getServerKickReason()
+                        .orElse(Component.text("the server refused the connection"))));
+        RegisteredServer current = server(player);
+        event.setResult(attempt.origin().equals(current) ? KickedFromServerEvent.Notify.create(message)
+                : KickedFromServerEvent.RedirectPlayer.create(attempt.origin(), message));
     }
 
     @Subscribe(priority = Short.MIN_VALUE)
@@ -921,6 +1071,86 @@ public final class NetworkUtilities implements AutoCloseable {
             }
         }
         player.sendMessage(message);
+    }
+
+    private static final Notice FAILED = new Notice("teleport-failed", "<red>Unable to teleport to that destination.</red>",
+            Map.of());
+
+    private void tell(Player player, Notice notice) {
+        tell(player, notice.key(), notice.fallback(), notice.values());
+    }
+
+    private static RegisteredServer server(Player player) {
+        return player.getCurrentServer().map(ServerConnection::getServer).orElse(null);
+    }
+
+    private static String name(RegisteredServer server) {
+        return server.getServerInfo().getName();
+    }
+
+    /**
+     * Completes when {@code sender} may move {@code moving} from their server to {@code destination}, or fails with
+     * {@link Blocked} and the reason. Moving within one server is always permitted.
+     */
+    private CompletableFuture<Void> permit(Player sender, Player moving, RegisteredServer destination) {
+        RegisteredServer origin = server(moving);
+        if (origin == null || origin.equals(destination)) {
+            return CompletableFuture.completedFuture(null);
+        }
+        String from = name(origin);
+        String to = name(destination);
+        boolean bypass = access.hasPermission(sender, BYPASS_CROSS_SERVER);
+        return crossServer.check(moving.getProtocolVersion().getProtocol(), from, to, bypass).thenCompose(verdict ->
+                verdict.allowed() ? CompletableFuture.<Void>completedFuture(null)
+                        : CompletableFuture.<Void>failedFuture(new Blocked(refusal(verdict, moving, from, to))));
+    }
+
+    /** The message for a refused teleport between servers. Every message accepts the same placeholders. */
+    private static Notice refusal(CrossServerCheck.Verdict verdict, Player moving, String origin, String destination) {
+        Map<String, String> values = Map.of("player", moving.getUsername(), "origin", origin,
+                "destination", destination, "content", String.join(", ", verdict.missing().keySet()));
+        return switch (verdict.outcome()) {
+            case DISABLED -> new Notice("cross-server-disabled",
+                    "<red>Teleports between servers are disabled.</red>", values);
+            case OUTGOING -> new Notice("cross-server-outgoing",
+                    "<red>Teleports out of <origin> are disabled.</red>", values);
+            case INCOMING -> new Notice("cross-server-incoming",
+                    "<red><destination> does not accept teleports from other servers.</red>", values);
+            case GROUP -> new Notice("cross-server-group",
+                    "<red>Teleports from <origin> to <destination> are not allowed.</red>", values);
+            case VERSION -> new Notice("cross-server-version",
+                    "<red><destination> does not support <player>'s game version, so the teleport was cancelled.</red>",
+                    values);
+            case CONTENT -> new Notice("cross-server-content",
+                    "<red><destination> needs mods that players coming from <origin> may not have (<content>), so the "
+                            + "teleport was cancelled.</red>", values);
+            case UNKNOWN -> new Notice("cross-server-unknown",
+                    "<red>Moonbase cannot confirm that players on <origin> can join <destination>, so the teleport was "
+                            + "cancelled.</red>", values);
+            case UNAVAILABLE -> new Notice("cross-server-unavailable",
+                    "<red><destination> cannot be reached right now.</red>", values);
+            case ALLOWED -> throw new IllegalArgumentException("An allowed teleport has no refusal");
+        };
+    }
+
+    private static Notice connectFailed(RegisteredServer destination, Component reason) {
+        String text = reason == null ? "" : net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer
+                .plainText().serialize(reason);
+        return new Notice("teleport-connect-failed", "<red>Could not connect to <destination>: <reason></red>",
+                Map.of("destination", name(destination), "reason",
+                        text.isBlank() ? "the connection was refused" : text));
+    }
+
+    /** Pings {@code server} as a client of {@code protocol} and completes with the protocol it reports. */
+    private CompletableFuture<Integer> ping(String server, int protocol) {
+        RegisteredServer registered = proxy.getServer(server).orElse(null);
+        if (registered == null) {
+            return CompletableFuture.failedFuture(new IllegalArgumentException("No server named " + server));
+        }
+        var options = com.velocitypowered.api.proxy.server.PingOptions.builder()
+                .version(com.velocitypowered.api.network.ProtocolVersion.getProtocolVersion(protocol))
+                .timeout(Duration.ofMillis(2500)).build();
+        return registered.ping(options).thenApply(ping -> ping.getVersion().getProtocol());
     }
 
     private void release(Player player) {

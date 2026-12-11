@@ -77,7 +77,8 @@ public final class MinecraftUtilities implements UtilityCommands.Platform<Server
         this.server = server;
         this.link = link;
         commands = new UtilityCommands<>(this, link::settings, directory, link.networked(), Clock.systemUTC(), logger);
-        chat = link.networked() ? null : new StandaloneChat<>(this, link, directory, Clock.systemUTC(), logger);
+        chat = link.networked() ? null
+                : new StandaloneChat<>(this, link, directory, Clock.systemUTC(), logger, commands::known);
         checkpoints = link.networked() ? null : java.util.concurrent.Executors.newSingleThreadScheduledExecutor(task ->
                 Thread.ofPlatform().name("Moonbase activity checkpoint").daemon().unstarted(task));
         if (checkpoints != null) {
@@ -85,14 +86,29 @@ public final class MinecraftUtilities implements UtilityCommands.Platform<Server
                 commands.checkpointActivity();
                 chat.checkpoint();
             }, 30, 30, java.util.concurrent.TimeUnit.SECONDS);
+            var announcer = new dev.tkkr.moonbase.utility.StandaloneAnnouncer<>(this,
+                    () -> link.settings().announcements(), Clock.systemUTC());
+            checkpoints.scheduleWithFixedDelay(() -> server.execute(() -> {
+                if (runtime == this) {
+                    announcer.tick();
+                }
+            }), 1, 1, java.util.concurrent.TimeUnit.SECONDS);
         }
     }
 
-    public static void start(MinecraftServer server, org.slf4j.Logger logger) {
+    /**
+     * Starts Moonbase on a mod-loader server. {@code platform} names the loader, and {@code modVersion} returns the
+     * version of the loaded mod with an ID, or null when none is loaded, for the compatibility report.
+     */
+    public static void start(MinecraftServer server, org.slf4j.Logger logger, String platform,
+                             java.util.function.Function<String, String> modVersion) {
         Path directory = Path.of("config", "moonbase");
         BackendLink link = null;
         try {
             link = BackendLink.start(UtilityDefaults.standalone(directory), new MoonbaseLog(logger::info, logger::warn));
+            if (link.networked()) {
+                link.report(MinecraftCompatibility.report(server, platform, modVersion));
+            }
             runtime = new MinecraftUtilities(server, directory, link, logger::warn);
         } catch (IOException | RuntimeException error) {
             if (link != null) {
@@ -437,7 +453,81 @@ public final class MinecraftUtilities implements UtilityCommands.Platform<Server
     private boolean unsafe(net.minecraft.world.level.block.state.BlockState state) {
         return state.is(Blocks.MAGMA_BLOCK) || state.is(Blocks.CAMPFIRE) || state.is(Blocks.SOUL_CAMPFIRE)
                 || state.is(Blocks.CACTUS) || state.is(Blocks.POWDER_SNOW) || state.is(Blocks.FIRE)
-                || state.is(Blocks.SOUL_FIRE) || state.is(Blocks.SWEET_BERRY_BUSH) || state.is(Blocks.WITHER_ROSE);
+                || state.is(Blocks.SOUL_FIRE) || state.is(Blocks.SWEET_BERRY_BUSH) || state.is(Blocks.WITHER_ROSE)
+                || state.is(Blocks.NETHER_PORTAL) || state.is(Blocks.END_PORTAL) || state.is(Blocks.END_GATEWAY);
+    }
+
+    /** Half the width and the height of a standing player's hitbox. */
+    private static final double HALF_WIDTH = 0.3;
+    private static final double HEIGHT = 1.8;
+    /** The farthest a player can fall without taking damage. */
+    private static final int SAFE_FALL = 3;
+
+    private net.minecraft.server.level.ServerLevel level(Position position) {
+        Identifier identifier = Identifier.tryParse(position.world());
+        return identifier == null ? null : server.getLevel(ResourceKey.create(Registries.DIMENSION, identifier));
+    }
+
+    @Override
+    public boolean safe(ServerPlayer player, Position destination, boolean supported) {
+        var level = level(destination);
+        if (level == null) {
+            return true;
+        }
+        double x = destination.x();
+        double y = destination.y();
+        double z = destination.z();
+        // Collision checks treat chunks that are not loaded as empty, so load the ones the player would stand in.
+        for (int chunkX = (int) Math.floor(x - HALF_WIDTH) >> 4; chunkX <= (int) Math.floor(x + HALF_WIDTH) >> 4; chunkX++) {
+            for (int chunkZ = (int) Math.floor(z - HALF_WIDTH) >> 4; chunkZ <= (int) Math.floor(z + HALF_WIDTH) >> 4; chunkZ++) {
+                level.getChunk(chunkX, chunkZ);
+            }
+        }
+        var body = new net.minecraft.world.phys.AABB(x - HALF_WIDTH, y, z - HALF_WIDTH, x + HALF_WIDTH, y + HEIGHT,
+                z + HALF_WIDTH);
+        if (y < level.getMinY() || !level.getWorldBorder().isWithinBounds(BlockPos.containing(x, y, z))
+                || !level.noCollision(body)
+                || blocks(level, x, y - 0.5, z, y + HEIGHT, state -> unsafe(state) || state.is(Blocks.LAVA_CAULDRON)
+                        || state.getFluidState().is(net.minecraft.tags.FluidTags.LAVA))) {
+            return false;
+        }
+        return !supported || !level.noCollision(new net.minecraft.world.phys.AABB(x - HALF_WIDTH, y - SAFE_FALL,
+                z - HALF_WIDTH, x + HALF_WIDTH, y, z + HALF_WIDTH))
+                || blocks(level, x, y - SAFE_FALL, z, y,
+                        state -> state.getFluidState().is(net.minecraft.tags.FluidTags.WATER));
+    }
+
+    /** Reports whether any block a standing player's footprint covers between {@code bottom} and {@code top} matches. */
+    private static boolean blocks(net.minecraft.server.level.ServerLevel level, double x, double bottom, double z,
+                                  double top,
+                                  java.util.function.Predicate<net.minecraft.world.level.block.state.BlockState> test) {
+        var cursor = new BlockPos.MutableBlockPos();
+        for (int blockX = (int) Math.floor(x - HALF_WIDTH); blockX <= (int) Math.floor(x + HALF_WIDTH); blockX++) {
+            for (int blockZ = (int) Math.floor(z - HALF_WIDTH); blockZ <= (int) Math.floor(z + HALF_WIDTH); blockZ++) {
+                for (int blockY = Math.max(level.getMinY(), (int) Math.floor(bottom));
+                        blockY <= Math.min(level.getMaxY(), (int) Math.floor(top)); blockY++) {
+                    if (test.test(level.getBlockState(cursor.set(blockX, blockY, blockZ)))) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    @Override
+    public Position nearestSafe(ServerPlayer player, Position destination, int radius) {
+        var level = level(destination);
+        if (level == null) {
+            return null;
+        }
+        BlockPos center = BlockPos.containing(destination.x(), destination.y(), destination.z());
+        return UtilityArguments.nearestSafe(center.getX(), center.getY(), center.getZ(), radius,
+                UtilityCommands.LANDING_HEIGHT, level.getMinY() + 1, level.getMaxY() - 1, (x, y, z) -> {
+                    Position spot = safeAbove(player, level, new BlockPos(x, y, z));
+                    return spot == null ? null : new Position(spot.world(), spot.x(), spot.y(), spot.z(),
+                            destination.yaw(), destination.pitch());
+                });
     }
 
     private Item item(ServerPlayer player, String input) {
@@ -626,6 +716,18 @@ public final class MinecraftUtilities implements UtilityCommands.Platform<Server
                 item.setDamageValue(0);
             }
             case "extinguish" -> player.clearFire();
+            case "hover" -> {
+                var abilities = player.getAbilities();
+                if (!abilities.mayfly) {
+                    return false;
+                }
+                abilities.flying = true;
+                player.onUpdateAbilities();
+            }
+            case "suicide" -> {
+                player.kill(player.level());
+                return player.isDeadOrDying();
+            }
             case "invuln" -> PlayerState.setInvulnerable(player, !PlayerState.invulnerable(player));
             case "enderchest" -> player.openMenu(new SimpleMenuProvider(
                     (id, inventory, viewer) -> ChestMenu.threeRows(id, inventory, player.getEnderChestInventory()),

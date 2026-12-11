@@ -26,7 +26,9 @@ public final class MoonbaseForgeMod {
         if (FMLEnvironment.dist != Dist.DEDICATED_SERVER) {
             return;
         }
-        ServerStartingEvent.BUS.addListener(event -> MinecraftUtilities.start(event.getServer(), LOGGER));
+        ServerStartingEvent.BUS.addListener(event -> MinecraftUtilities.start(event.getServer(), LOGGER, "forge",
+                id -> net.minecraftforge.fml.ModList.getModContainerById(id)
+                        .map(mod -> mod.getModInfo().getVersion().toString()).orElse(null)));
         ServerStoppingEvent.BUS.addListener(event -> MinecraftUtilities.stop());
         RegisterCommandsEvent.BUS.addListener(event -> MinecraftUtilities.register(event.getDispatcher()));
         PlayerEvent.PlayerLoggedInEvent.BUS.addListener(event -> {

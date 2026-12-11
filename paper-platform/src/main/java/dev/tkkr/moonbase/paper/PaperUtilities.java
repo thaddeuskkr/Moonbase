@@ -69,12 +69,15 @@ final class PaperUtilities implements UtilityCommands.Platform<Player>, Listener
         commands = new UtilityCommands<>(this, link::settings, plugin.getDataPath(), link.networked(), Clock.systemUTC(),
                 plugin.getLogger()::warning);
         chat = link.networked() ? null : new StandaloneChat<>(this, link, plugin.getDataPath(), Clock.systemUTC(),
-                plugin.getLogger()::warning);
+                plugin.getLogger()::warning, commands::known);
         if (chat != null) {
             plugin.getServer().getScheduler().runTaskTimerAsynchronously(plugin, () -> {
                 commands.checkpointActivity();
                 chat.checkpoint();
             }, 600, 600);
+            var announcer = new dev.tkkr.moonbase.utility.StandaloneAnnouncer<>(this,
+                    () -> link.settings().announcements(), Clock.systemUTC());
+            plugin.getServer().getScheduler().runTaskTimer(plugin, announcer::tick, 20, 20);
         }
         var commandNames = UtilityCommands.backendCommands(link.networked());
         for (String alias : commandNames) {
@@ -416,9 +419,76 @@ final class PaperUtilities implements UtilityCommands.Platform<Player>, Listener
     private boolean unsafe(Material material) {
         return switch (material) {
             case MAGMA_BLOCK, CAMPFIRE, SOUL_CAMPFIRE, CACTUS, POWDER_SNOW, FIRE, SOUL_FIRE, SWEET_BERRY_BUSH,
-                    WITHER_ROSE -> true;
+                    WITHER_ROSE, NETHER_PORTAL, END_PORTAL, END_GATEWAY -> true;
             default -> false;
         };
+    }
+
+    /** Half the width and the height of a standing player's hitbox. */
+    private static final double HALF_WIDTH = 0.3;
+    private static final double HEIGHT = 1.8;
+    /** The farthest a player can fall without taking damage. */
+    private static final int SAFE_FALL = 3;
+
+    private static World world(Position position) {
+        NamespacedKey key = NamespacedKey.fromString(position.world());
+        return key == null ? null : Bukkit.getWorld(key);
+    }
+
+    @Override
+    public boolean safe(Player player, Position destination, boolean supported) {
+        World world = world(destination);
+        if (world == null) {
+            return true;
+        }
+        double x = destination.x();
+        double y = destination.y();
+        double z = destination.z();
+        for (int chunkX = (int) Math.floor(x - HALF_WIDTH) >> 4; chunkX <= (int) Math.floor(x + HALF_WIDTH) >> 4; chunkX++) {
+            for (int chunkZ = (int) Math.floor(z - HALF_WIDTH) >> 4; chunkZ <= (int) Math.floor(z + HALF_WIDTH) >> 4; chunkZ++) {
+                world.getChunkAt(chunkX, chunkZ);
+            }
+        }
+        var body = new org.bukkit.util.BoundingBox(x - HALF_WIDTH, y, z - HALF_WIDTH, x + HALF_WIDTH, y + HEIGHT, z + HALF_WIDTH);
+        if (y < world.getMinHeight() || !world.getWorldBorder().isInside(new Location(world, x, y, z))
+                || world.hasCollisionsIn(body)
+                || blocks(world, x, y - 0.5, z, y + HEIGHT, block -> unsafe(block.getType())
+                        || block.getType() == Material.LAVA || block.getType() == Material.LAVA_CAULDRON)) {
+            return false;
+        }
+        return !supported || world.hasCollisionsIn(new org.bukkit.util.BoundingBox(x - HALF_WIDTH, y - SAFE_FALL,
+                z - HALF_WIDTH, x + HALF_WIDTH, y, z + HALF_WIDTH))
+                || blocks(world, x, y - SAFE_FALL, z, y, block -> block.getType() == Material.WATER
+                        || block.getType() == Material.BUBBLE_COLUMN);
+    }
+
+    /** Reports whether any block a standing player's footprint covers between {@code bottom} and {@code top} matches. */
+    private static boolean blocks(World world, double x, double bottom, double z, double top,
+                                  java.util.function.Predicate<org.bukkit.block.Block> test) {
+        for (int blockX = (int) Math.floor(x - HALF_WIDTH); blockX <= (int) Math.floor(x + HALF_WIDTH); blockX++) {
+            for (int blockZ = (int) Math.floor(z - HALF_WIDTH); blockZ <= (int) Math.floor(z + HALF_WIDTH); blockZ++) {
+                for (int blockY = Math.max(world.getMinHeight(), (int) Math.floor(bottom));
+                        blockY <= Math.min(world.getMaxHeight() - 1, (int) Math.floor(top)); blockY++) {
+                    if (test.test(world.getBlockAt(blockX, blockY, blockZ))) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    @Override
+    public Position nearestSafe(Player player, Position destination, int radius) {
+        World world = world(destination);
+        if (world == null) {
+            return null;
+        }
+        Location facing = new Location(world, destination.x(), destination.y(), destination.z(), destination.yaw(),
+                destination.pitch());
+        return UtilityArguments.nearestSafe(facing.getBlockX(), facing.getBlockY(), facing.getBlockZ(), radius,
+                UtilityCommands.LANDING_HEIGHT, world.getMinHeight() + 1, world.getMaxHeight() - 2,
+                (x, y, z) -> safeAbove(facing, x, y, z));
     }
 
     @Override
@@ -596,6 +666,17 @@ final class PaperUtilities implements UtilityCommands.Platform<Player>, Listener
                 item.setItemMeta(damaged);
             }
             case "extinguish" -> player.setFireTicks(0);
+            case "hover" -> {
+                if (!player.getAllowFlight()) {
+                    return false;
+                }
+                player.setFlying(true);
+            }
+            case "suicide" -> {
+                player.damage(Float.MAX_VALUE, org.bukkit.damage.DamageSource.builder(
+                        org.bukkit.damage.DamageType.GENERIC_KILL).build());
+                return player.isDead() || player.getHealth() <= 0;
+            }
             case "invuln" -> player.setInvulnerable(!player.isInvulnerable());
             case "enderchest" -> player.openInventory(player.getEnderChest());
             case "workbench" -> player.openInventory(MenuType.CRAFTING.create(player));

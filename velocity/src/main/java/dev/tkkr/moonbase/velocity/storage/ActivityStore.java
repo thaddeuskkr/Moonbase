@@ -30,6 +30,12 @@ public interface ActivityStore extends AutoCloseable {
     /** Completes with {@code null} when nothing is recorded for the player. */
     CompletionStage<Lookup> find(UUID id);
 
+    /**
+     * Completes with a page of the playtime leaderboard for {@code server}, matched without regard to case, or for
+     * total playtime when it is null, and the place of {@code self}.
+     */
+    CompletionStage<PlayerActivity.Ranking> ranking(String server, int offset, int limit, UUID self);
+
     /** Saves the time accumulated by connected players. */
     void checkpoint() throws Exception;
 

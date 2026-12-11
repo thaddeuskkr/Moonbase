@@ -23,6 +23,7 @@ public final class AppConfig {
     public String defaultChannel = "local";
     public BackendLink backendLink = new BackendLink();
     public Utilities utilities = new Utilities();
+    public Announcements announcements = new Announcements();
     public Chat chat = new Chat();
     public Notifications notifications = new Notifications();
     public Mentions mentions = new Mentions();
@@ -36,6 +37,83 @@ public final class AppConfig {
     public List<Channel> channels = new ArrayList<>();
     @JsonIgnore
     public ResponseMessages messages;
+
+    /**
+     * Scheduled announcements. Each entry of {@code messages} is either the text or a mapping with {@code text} and
+     * any of {@code prefix}, {@code format}, and {@code servers}.
+     */
+    public static final class Announcements {
+        private static final dev.tkkr.moonbase.utility.Announcements DEFAULTS =
+                dev.tkkr.moonbase.utility.Announcements.DISABLED;
+        public boolean enabled = DEFAULTS.enabled();
+        public int intervalSeconds = DEFAULTS.intervalSeconds();
+        public String order = "sequential";
+        public int minPlayers = DEFAULTS.minimumPlayers();
+        public String prefix = DEFAULTS.prefix();
+        public String format = DEFAULTS.format();
+        public List<Object> messages = new ArrayList<>();
+        @JsonIgnore
+        private dev.tkkr.moonbase.utility.Announcements validated;
+
+        /** The checked settings; {@link #validate()} builds them. */
+        public dev.tkkr.moonbase.utility.Announcements settings() {
+            if (validated == null) {
+                validate();
+            }
+            return validated;
+        }
+
+        void validate() {
+            if (messages == null) {
+                throw new IllegalArgumentException("announcements.messages cannot be null; use []");
+            }
+            List<dev.tkkr.moonbase.utility.Announcements.Entry> entries = new ArrayList<>();
+            for (int index = 0; index < messages.size(); index++) {
+                entries.add(entry(messages.get(index), index + 1));
+            }
+            validated = new dev.tkkr.moonbase.utility.Announcements(enabled, intervalSeconds,
+                    dev.tkkr.moonbase.utility.Announcements.random(order), minPlayers, prefix, format, entries);
+        }
+
+        private static dev.tkkr.moonbase.utility.Announcements.Entry entry(Object value, int number) {
+            String where = "announcements.messages entry " + number;
+            if (value instanceof String text) {
+                return new dev.tkkr.moonbase.utility.Announcements.Entry(text);
+            }
+            if (!(value instanceof Map<?, ?> fields)) {
+                throw new IllegalArgumentException(where + " must be text or a mapping with text");
+            }
+            for (Object key : fields.keySet()) {
+                if (!Set.of("text", "prefix", "format", "servers").contains(String.valueOf(key))) {
+                    throw new IllegalArgumentException(where + " has unknown key " + key
+                            + "; use text, prefix, format, or servers");
+                }
+            }
+            Object text = fields.get("text");
+            Object prefix = fields.get("prefix");
+            Object format = fields.get("format");
+            Object servers = fields.get("servers");
+            if (!(text instanceof String) || (prefix != null && !(prefix instanceof String))
+                    || (format != null && !(format instanceof String))) {
+                throw new IllegalArgumentException(where + " needs text, and its prefix and format must be text");
+            }
+            Set<String> names = new java.util.HashSet<>();
+            if (servers instanceof String single) {
+                names.add(single);
+            } else if (servers instanceof List<?> list) {
+                for (Object server : list) {
+                    if (!(server instanceof String name) || name.isBlank()) {
+                        throw new IllegalArgumentException(where + " servers must be server names");
+                    }
+                    names.add(name);
+                }
+            } else if (servers != null) {
+                throw new IllegalArgumentException(where + " servers must be a list of server names");
+            }
+            return new dev.tkkr.moonbase.utility.Announcements.Entry((String) text, (String) prefix,
+                    (String) format, names);
+        }
+    }
 
     public static final class BackendLink {
         public boolean enabled;
@@ -61,6 +139,8 @@ public final class AppConfig {
         public List<String> motd = new ArrayList<>(DEFAULTS.motd());
         public List<String> rules = new ArrayList<>(DEFAULTS.rules());
         public boolean motdOnJoin = DEFAULTS.motdOnJoin();
+        public Mail mail = new Mail();
+        public int playtimeTopPageSize = DEFAULTS.playtimeTopPageSize();
         @JsonIgnore
         private UtilitySettings settings = DEFAULTS;
 
@@ -70,6 +150,25 @@ public final class AppConfig {
             public boolean cancelOnMove = DEFAULTS.teleport().cancelOnMove();
             public int cooldownSeconds = DEFAULTS.teleport().cooldownSeconds();
             public boolean backOnDeath = DEFAULTS.teleport().backOnDeath();
+            public boolean safeLanding = DEFAULTS.teleport().safeLanding();
+            public int safeLandingRadius = DEFAULTS.teleport().safeLandingRadius();
+            public CrossServer crossServer = new CrossServer();
+        }
+
+        /** Velocity's rules for teleports between servers. Backends never receive them. */
+        public static final class CrossServer {
+            public boolean enabled = true;
+            public List<String> noOutgoing = new ArrayList<>();
+            public List<String> noIncoming = new ArrayList<>();
+            public Map<String, List<String>> groups = new LinkedHashMap<>();
+            public boolean checkCompatibility = true;
+        }
+
+        public static final class Mail {
+            public int maxMessages = DEFAULTS.mail().maxMessages();
+            public int maxPerSender = DEFAULTS.mail().maxPerSender();
+            public int expiryDays = DEFAULTS.mail().expiryDays();
+            public int sendCooldownSeconds = DEFAULTS.mail().sendCooldownSeconds();
         }
 
         public static final class Homes {
@@ -82,9 +181,18 @@ public final class AppConfig {
             public boolean perWarpPermissions = DEFAULTS.perWarpPermissions();
         }
 
+        @JsonIgnore
+        private dev.tkkr.moonbase.velocity.link.CrossServerRules crossServerRules =
+                dev.tkkr.moonbase.velocity.link.CrossServerRules.DEFAULTS;
+
         /** The validated utility settings that Velocity applies and sends to linked backends. */
         public UtilitySettings settings() {
             return settings;
+        }
+
+        /** The validated rules for teleports between servers, which only Velocity applies. */
+        public dev.tkkr.moonbase.velocity.link.CrossServerRules crossServer() {
+            return crossServerRules;
         }
 
         /** The vanilla commands Moonbase replaces on {@code server}, from its entry or the network default. */
@@ -106,18 +214,32 @@ public final class AppConfig {
                                 + "; use " + String.join(", ", UtilityCommands.VANILLA_OVERRIDES));
                     });
             if (disabledCommands == null || teleport == null || homes == null || homes.limits == null || warps == null
-                    || itemBlacklist == null || motd == null || rules == null) {
+                    || itemBlacklist == null || motd == null || rules == null || mail == null) {
                 throw new IllegalArgumentException("utilities settings cannot be empty; remove a key to use its default");
             }
             try {
                 settings = new UtilitySettings(new java.util.HashSet<>(disabledCommands),
                         new UtilitySettings.Teleport(teleport.requestTimeoutSeconds, teleport.delaySeconds,
-                                teleport.cancelOnMove, teleport.cooldownSeconds, teleport.backOnDeath),
+                                teleport.cancelOnMove, teleport.cooldownSeconds, teleport.backOnDeath,
+                                teleport.safeLanding, teleport.safeLandingRadius),
                         new UtilitySettings.Homes(homes.defaultLimit, homes.limits, homes.bedOrSpawnFallback),
                         warps.perWarpPermissions, nearRadius, maxWalkSpeed, maxFlySpeed, maxItemAmount,
-                        new java.util.HashSet<>(itemBlacklist), repairEnchanted, motd, rules, motdOnJoin);
+                        new java.util.HashSet<>(itemBlacklist), repairEnchanted, motd, rules, motdOnJoin,
+                        new UtilitySettings.Mail(mail.maxMessages, mail.maxPerSender, mail.expiryDays,
+                                mail.sendCooldownSeconds),
+                        playtimeTopPageSize);
             } catch (IllegalArgumentException | NullPointerException invalid) {
                 throw new IllegalArgumentException("utilities." + invalid.getMessage(), invalid);
+            }
+            if (teleport.crossServer == null) {
+                throw new IllegalArgumentException("utilities.teleport.cross-server cannot be empty");
+            }
+            try {
+                var cross = teleport.crossServer;
+                crossServerRules = dev.tkkr.moonbase.velocity.link.CrossServerRules.of(cross.enabled, cross.noOutgoing,
+                        cross.noIncoming, cross.groups, cross.checkCompatibility);
+            } catch (IllegalArgumentException | NullPointerException invalid) {
+                throw new IllegalArgumentException("utilities.teleport." + invalid.getMessage(), invalid);
             }
         }
     }
@@ -131,6 +253,10 @@ public final class AppConfig {
             throw new IllegalArgumentException("utilities cannot be empty");
         }
         utilities.validate();
+        if (announcements == null) {
+            throw new IllegalArgumentException("announcements cannot be empty");
+        }
+        announcements.validate();
         if (instanceId == null || instanceId.isBlank()) {
             throw new IllegalArgumentException("instance-id cannot be blank");
         }

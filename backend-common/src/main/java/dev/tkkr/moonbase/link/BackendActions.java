@@ -22,8 +22,15 @@ public final class BackendActions {
      * cooldown and starts the warmup, replying with nothing or with the warmup's token and length in milliseconds;
      * {@code TRAVEL_CHECK} confirms that warmup, and {@code TRAVEL_DONE} starts the cooldown after the teleport.
      */
+    /** The value a safe teleport, {@link Type#TELEPORT_SAFE}, returns when there was nowhere safe to land. */
+    public static final String UNSAFE = "unsafe";
+
+    /**
+     * {@link Type#TELEPORT_SAFE} moves the carrier to a player with the safe-landing check, and {@link Type#LANDING}
+     * asks the carrier's server whether the carrier stands somewhere safe to land.
+     */
     public enum Type {
-        TELEPORT, TELEPORT_POSITION, TELEPORT_COORDINATES, TELEPORT_OFFLINE, POSITION, PREVIOUS, BACK,
+        TELEPORT, TELEPORT_SAFE, LANDING, TELEPORT_POSITION, TELEPORT_COORDINATES, TELEPORT_OFFLINE, POSITION, PREVIOUS, BACK,
         TRAVEL_START, TRAVEL_CHECK, TRAVEL_DONE, VANISH, COMMAND, SIGNED_INPUT, SUCCESS, FAILURE
     }
 

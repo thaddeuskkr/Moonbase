@@ -107,6 +107,67 @@ class ConfigLoaderTest {
         assertEquals(fallback.formats.join, bundled.formats.join);
         assertEquals(fallback.formats.leave, bundled.formats.leave);
         assertEquals(fallback.formats.serverSwitch, bundled.formats.serverSwitch);
+        assertEquals(fallback.announcements.settings(), bundled.announcements.settings());
+    }
+
+    @Test
+    void crossServerRulesLoadFromTheTeleportSection() throws Exception {
+        assertEquals(dev.tkkr.moonbase.velocity.link.CrossServerRules.DEFAULTS,
+                new ConfigLoader().load(directory).utilities.crossServer());
+        Path configPath = directory.resolve("config.yml");
+        String bundled = Files.readString(configPath);
+        Files.writeString(configPath, bundled.replace("      no-outgoing: []", "      no-outgoing: [Minigames]")
+                .replace("      groups: {}", "      groups:\n        survival: [survival, survival-nether]")
+                .replace("      check-compatibility: true", "      check-compatibility: false"));
+        var rules = new ConfigLoader().load(directory).utilities.crossServer();
+        assertEquals(java.util.Set.of("minigames"), rules.noOutgoing());
+        assertEquals(java.util.Map.of("survival", "survival", "survival-nether", "survival"), rules.groups());
+        assertEquals(false, rules.checkCompatibility());
+        assertEquals(dev.tkkr.moonbase.velocity.link.CrossServerRules.Refusal.GROUP, rules.check("lobby", "survival"));
+
+        Files.writeString(configPath, bundled.replace("      groups: {}",
+                "      groups:\n        a: [lobby]\n        b: [lobby]"));
+        var invalid = assertThrows(IllegalArgumentException.class, () -> new ConfigLoader().load(directory));
+        assertEquals("utilities.teleport.cross-server.groups lists lobby in more than one group", invalid.getMessage());
+    }
+
+    @Test
+    void announcementsAcceptTextOrMappingsAndRejectUnknownKeys() throws Exception {
+        new ConfigLoader().load(directory);
+        Path configPath = directory.resolve("config.yml");
+        String bundled = Files.readString(configPath);
+        Files.writeString(configPath, bundled.replace("  messages: []\n", """
+                  messages:
+                    - '<gray>Read the rules.</gray>'
+                    - text: |
+                        first
+                        second
+                      prefix: '[Vote] '
+                      format: '<message>!'
+                      servers: [Survival, lobby]
+                    - text: only here
+                      servers: creative
+                """).replace("interval-seconds: 300", "interval-seconds: 45").replace("order: sequential", "order: random"));
+        var announcements = new ConfigLoader().load(directory).announcements.settings();
+        assertEquals(45, announcements.intervalSeconds());
+        assertTrue(announcements.random());
+        assertEquals(3, announcements.messages().size());
+        var vote = announcements.messages().get(1);
+        assertEquals(java.util.List.of("first", "second"), vote.lines());
+        assertEquals("[Vote] ", vote.prefix());
+        assertEquals("<message>!", vote.format());
+        assertEquals(java.util.Set.of("survival", "lobby"), vote.servers());
+        assertEquals(java.util.Set.of("creative"), announcements.messages().get(2).servers());
+
+        Files.writeString(configPath, bundled.replace("  messages: []\n", """
+                  messages:
+                    - txt: typo
+                """));
+        var invalid = assertThrows(IllegalArgumentException.class, () -> new ConfigLoader().load(directory));
+        assertEquals("announcements.messages entry 1 has unknown key txt; use text, prefix, format, or servers",
+                invalid.getMessage());
+        Files.writeString(configPath, bundled.replace("format: '<prefix><message>'", "format: '<prefix>'"));
+        assertThrows(IllegalArgumentException.class, () -> new ConfigLoader().load(directory));
     }
 
     @Test
@@ -119,9 +180,15 @@ class ConfigLoaderTest {
         Files.writeString(configPath, bundled.replace("delay-seconds: 0", "delay-seconds: 3")
                 .replace("limits: {}", "limits:\n      vip: 5")
                 .replace("disabled-commands: []", "disabled-commands: [near]")
-                .replace("item-blacklist: []", "item-blacklist: [bedrock]"));
+                .replace("item-blacklist: []", "item-blacklist: [bedrock]")
+                .replace("safe-landing-radius: 3", "safe-landing-radius: 8")
+                .replace("expiry-days: 30", "expiry-days: 0")
+                .replace("playtime-top-page-size: 10", "playtime-top-page-size: 20"));
         var configured = new ConfigLoader().load(directory).utilities.settings();
         assertEquals(3, configured.teleport().delaySeconds());
+        assertEquals(8, configured.teleport().safeLandingRadius());
+        assertEquals(0, configured.mail().expiryDays());
+        assertEquals(20, configured.playtimeTopPageSize());
         assertEquals(java.util.Map.of("vip", 5), configured.homes().limits());
         assertTrue(configured.disabled("nearby") && configured.blacklisted("minecraft:bedrock"));
 

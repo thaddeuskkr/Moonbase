@@ -212,6 +212,245 @@ public final class MariaDbActivityStore implements ActivityStore {
         });
     }
 
+    /**
+     * Ranks stored totals plus this proxy's unsaved and live time. Only this proxy's players have time the database
+     * does not hold yet, and it only adds to their totals, so the database's top {@code offset + limit} players and
+     * this proxy's players together hold every player on the requested page. Other proxies' players count from their
+     * last checkpoint, at most 30 seconds old.
+     */
+    @Override
+    public CompletionStage<PlayerActivity.Ranking> ranking(String server, int offset, int limit, UUID self) {
+        String key = server == null ? null : server.toLowerCase(Locale.ROOT);
+        return supply(() -> {
+            Map<UUID, Long> pending;
+            Map<UUID, String> localNames;
+            String localSpelling;
+            synchronized (this) {
+                pending = pending(key);
+                localNames = localNames();
+                localSpelling = key == null ? null : localSpelling(key);
+            }
+            try (Connection connection = dataSource.getConnection()) {
+                Set<UUID> excluded = new HashSet<>(pending.keySet());
+                Map<UUID, Long> stored = storedTotals(connection, key, union(pending.keySet(), self));
+                Map<UUID, Long> merged = new HashMap<>();
+                for (UUID id : pending.keySet()) {
+                    merged.put(id, stored.getOrDefault(id, 0L) + pending.get(id));
+                }
+                int total = Math.toIntExact(Math.min(Integer.MAX_VALUE, countStored(connection, key, excluded)
+                        + merged.values().stream().filter(millis -> millis > 0).count()));
+                Map<UUID, Long> candidates = new HashMap<>(merged);
+                if (offset < total) {
+                    topStored(connection, key, (long) offset + limit).forEach(candidates::putIfAbsent);
+                }
+                var order = candidates.entrySet().stream().filter(entry -> entry.getValue() > 0)
+                        .sorted(PlayerActivity.LEADERBOARD).toList();
+                List<Map.Entry<UUID, Long>> page = order.subList(Math.min(offset, order.size()),
+                        Math.min(offset + limit, order.size()));
+                Long own = self == null ? null : merged.getOrDefault(self, stored.get(self));
+                Set<UUID> named = new HashSet<>();
+                page.forEach(entry -> named.add(entry.getKey()));
+                if (own != null && own > 0) {
+                    named.add(self);
+                }
+                Map<UUID, String> names = new HashMap<>(storedNames(connection, named));
+                names.putAll(localNames);
+                List<PlayerActivity.Ranked> entries = new ArrayList<>();
+                for (int index = 0; index < page.size(); index++) {
+                    var entry = page.get(index);
+                    entries.add(new PlayerActivity.Ranked(offset + index + 1, entry.getKey(),
+                            names.getOrDefault(entry.getKey(), entry.getKey().toString()), entry.getValue()));
+                }
+                PlayerActivity.Ranked ranked = null;
+                if (own != null && own > 0) {
+                    var mine = Map.entry(self, own);
+                    long ahead = merged.entrySet().stream().filter(entry -> !entry.getKey().equals(self)
+                            && entry.getValue() > 0 && PlayerActivity.LEADERBOARD.compare(entry, mine) < 0).count();
+                    excluded.add(self);
+                    ahead += countAhead(connection, key, excluded, self, own);
+                    ranked = new PlayerActivity.Ranked(Math.toIntExact(Math.min(Integer.MAX_VALUE, ahead + 1)), self,
+                            names.getOrDefault(self, self.toString()), own);
+                }
+                String spelling = key == null ? null
+                        : localSpelling != null ? localSpelling : storedSpelling(connection, key, server);
+                return new PlayerActivity.Ranking(spelling, total, entries, ranked);
+            }
+        });
+    }
+
+    private static Set<UUID> union(Set<UUID> ids, UUID extra) {
+        Set<UUID> all = new HashSet<>(ids);
+        if (extra != null) {
+            all.add(extra);
+        }
+        return all;
+    }
+
+    /** Time this proxy has not saved yet, per player, on servers named {@code key} or on every server when null. */
+    private Map<UUID, Long> pending(String key) {
+        Instant now = clock.instant();
+        Map<UUID, Long> pending = new HashMap<>();
+        unsaved.forEach((id, totals) -> totals.forEach((server, millis) -> {
+            if (key == null || server.toLowerCase(Locale.ROOT).equals(key)) {
+                pending.merge(id, millis, Long::sum);
+            }
+        }));
+        sessions.forEach((id, session) -> {
+            if (key == null || session.server.toLowerCase(Locale.ROOT).equals(key)) {
+                pending.merge(id, elapsed(session, now), Long::sum);
+            }
+        });
+        return pending;
+    }
+
+    /** The current names of players this proxy knows about, which may be newer than the stored ones. */
+    private Map<UUID, String> localNames() {
+        Map<UUID, String> names = new HashMap<>();
+        departures.forEach((id, row) -> names.put(id, row.name()));
+        sessions.forEach((id, session) -> names.put(id, session.name));
+        return names;
+    }
+
+    private String localSpelling(String key) {
+        for (Session session : sessions.values()) {
+            if (session.server.toLowerCase(Locale.ROOT).equals(key)) {
+                return session.server;
+            }
+        }
+        for (Map<String, Long> totals : unsaved.values()) {
+            for (String server : totals.keySet()) {
+                if (server.toLowerCase(Locale.ROOT).equals(key)) {
+                    return server;
+                }
+            }
+        }
+        return null;
+    }
+
+    private String serverFilter(String key) {
+        return key == null ? "" : " WHERE LOWER(server) = ?";
+    }
+
+    private static String notIn(Set<UUID> ids) {
+        return ids.isEmpty() ? "" : " AND player_id NOT IN (" + String.join(", ", java.util.Collections.nCopies(ids.size(), "?")) + ")";
+    }
+
+    /** Sets the server filter and {@code ids}, in order, starting at parameter {@code index}; returns the next index. */
+    private static int bind(PreparedStatement statement, int index, String key, java.util.Collection<UUID> ids)
+            throws SQLException {
+        if (key != null) {
+            statement.setString(index++, key);
+        }
+        for (UUID id : ids) {
+            statement.setString(index++, id.toString());
+        }
+        return index;
+    }
+
+    private Map<UUID, Long> storedTotals(Connection connection, String key, Set<UUID> ids) throws SQLException {
+        Map<UUID, Long> totals = new HashMap<>();
+        if (ids.isEmpty()) {
+            return totals;
+        }
+        List<UUID> ordered = new ArrayList<>(ids);
+        String sql = "SELECT player_id, SUM(millis) FROM " + playtimeTable + " WHERE player_id IN ("
+                + String.join(", ", java.util.Collections.nCopies(ordered.size(), "?")) + ")"
+                + (key == null ? "" : " AND LOWER(server) = ?") + " GROUP BY player_id";
+        try (PreparedStatement statement = connection.prepareStatement(sql)) {
+            int index = 1;
+            for (UUID id : ordered) {
+                statement.setString(index++, id.toString());
+            }
+            if (key != null) {
+                statement.setString(index, key);
+            }
+            try (ResultSet result = statement.executeQuery()) {
+                while (result.next()) {
+                    totals.put(UUID.fromString(result.getString(1)), result.getLong(2));
+                }
+            }
+        }
+        return totals;
+    }
+
+    /** Counts stored players with playtime, leaving out {@code excluded}, whose totals this proxy counts itself. */
+    private long countStored(Connection connection, String key, Set<UUID> excluded) throws SQLException {
+        List<UUID> ids = new ArrayList<>(excluded);
+        String sql = "SELECT COUNT(*) FROM (SELECT player_id FROM " + playtimeTable + serverFilter(key)
+                + " GROUP BY player_id HAVING SUM(millis) > 0) ranked WHERE 1 = 1" + notIn(excluded);
+        try (PreparedStatement statement = connection.prepareStatement(sql)) {
+            bind(statement, 1, key, ids);
+            try (ResultSet result = statement.executeQuery()) {
+                return result.next() ? result.getLong(1) : 0;
+            }
+        }
+    }
+
+    /** Returns the {@code limit} players with the most stored playtime, in leaderboard order. */
+    private Map<UUID, Long> topStored(Connection connection, String key, long limit) throws SQLException {
+        Map<UUID, Long> top = new HashMap<>();
+        String sql = "SELECT player_id, SUM(millis) AS total FROM " + playtimeTable + serverFilter(key)
+                + " GROUP BY player_id HAVING total > 0 ORDER BY total DESC, player_id ASC LIMIT ?";
+        try (PreparedStatement statement = connection.prepareStatement(sql)) {
+            int index = bind(statement, 1, key, List.of());
+            statement.setLong(index, Math.min(limit, Integer.MAX_VALUE));
+            try (ResultSet result = statement.executeQuery()) {
+                while (result.next()) {
+                    top.put(UUID.fromString(result.getString(1)), result.getLong(2));
+                }
+            }
+        }
+        return top;
+    }
+
+    /** Counts stored players, other than {@code excluded}, who rank ahead of {@code self} with {@code millis}. */
+    private long countAhead(Connection connection, String key, Set<UUID> excluded, UUID self, long millis)
+            throws SQLException {
+        List<UUID> ids = new ArrayList<>(excluded);
+        String sql = "SELECT COUNT(*) FROM (SELECT player_id, SUM(millis) AS total FROM " + playtimeTable
+                + serverFilter(key) + " GROUP BY player_id) ranked WHERE (total > ? OR (total = ? AND player_id < ?))"
+                + notIn(excluded);
+        try (PreparedStatement statement = connection.prepareStatement(sql)) {
+            int index = bind(statement, 1, key, List.of());
+            statement.setLong(index++, millis);
+            statement.setLong(index++, millis);
+            statement.setString(index++, self.toString());
+            bind(statement, index, null, ids);
+            try (ResultSet result = statement.executeQuery()) {
+                return result.next() ? result.getLong(1) : 0;
+            }
+        }
+    }
+
+    private Map<UUID, String> storedNames(Connection connection, Set<UUID> ids) throws SQLException {
+        Map<UUID, String> names = new HashMap<>();
+        if (ids.isEmpty()) {
+            return names;
+        }
+        List<UUID> ordered = new ArrayList<>(ids);
+        try (PreparedStatement statement = connection.prepareStatement("SELECT player_id, username FROM "
+                + activityTable + " WHERE player_id IN ("
+                + String.join(", ", java.util.Collections.nCopies(ordered.size(), "?")) + ")")) {
+            bind(statement, 1, null, ordered);
+            try (ResultSet result = statement.executeQuery()) {
+                while (result.next()) {
+                    names.put(UUID.fromString(result.getString(1)), result.getString(2));
+                }
+            }
+        }
+        return names;
+    }
+
+    private String storedSpelling(Connection connection, String key, String fallback) throws SQLException {
+        try (PreparedStatement statement = connection.prepareStatement(
+                "SELECT server FROM " + playtimeTable + " WHERE LOWER(server) = ? LIMIT 1")) {
+            statement.setString(1, key);
+            try (ResultSet result = statement.executeQuery()) {
+                return result.next() ? result.getString(1) : fallback;
+            }
+        }
+    }
+
     @Override
     public void checkpoint() {
         synchronized (this) {

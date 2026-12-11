@@ -65,6 +65,58 @@ class BackendLinkTest {
     }
 
     @Test
+    void sendsTheSignedCompatibilityReportWithEachRequest() throws Exception {
+        String secret = "local-config-test-secret-at-least-32-bytes";
+        byte[] payload = new BackendSettings("", true, Map.of()).encode();
+        var report = new BackendCompatibility("NeoForge", "26.1", Map.of("create", "6.0.1", "ae2", ""));
+        var received = new java.util.concurrent.LinkedBlockingQueue<BackendCompatibility>();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        var executor = Executors.newVirtualThreadPerTaskExecutor();
+        server.setExecutor(executor);
+        server.createContext(LinkAuthentication.CONFIG_PATH, exchange -> {
+            try (exchange) {
+                String nonce = exchange.getRequestHeaders().getFirst(LinkAuthentication.NONCE);
+                byte[] body = exchange.getRequestBody().readAllBytes();
+                if ("POST".equals(exchange.getRequestMethod()) && body.length > 0 && LinkAuthentication.verify(
+                        LinkAuthentication.secret(secret), "request", "lobby", nonce, body,
+                        exchange.getRequestHeaders().getFirst(LinkAuthentication.SIGNATURE))) {
+                    received.add(BackendCompatibility.decode(body));
+                }
+                exchange.getResponseHeaders().set(LinkAuthentication.SIGNATURE, LinkAuthentication.sign(
+                        LinkAuthentication.secret(secret), "response", "lobby", nonce, payload));
+                exchange.sendResponseHeaders(200, payload.length);
+                exchange.getResponseBody().write(payload);
+            }
+        });
+        server.start();
+        try (var link = new BackendLink(Map.of(
+                "MOONBASE_PROXY_URL", "http://127.0.0.1:" + server.getAddress().getPort(),
+                "MOONBASE_BACKEND_ID", "lobby",
+                "MOONBASE_LINK_SECRET", secret), BackendSettings.UNAVAILABLE, MoonbaseLog.NONE)) {
+            link.report(report);
+            assertEquals(report, received.poll(10, TimeUnit.SECONDS));
+        } finally {
+            server.stop(0);
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
+    void compatibilityListsContentAClientFromAnotherServerMayLack() throws Exception {
+        var paper = new BackendCompatibility("paper", "26.1", Map.of());
+        var create = new BackendCompatibility("neoforge", "26.1", Map.of("create", "6.0.1"));
+        var newer = new BackendCompatibility("neoforge", "26.1", Map.of("create", "6.1.0", "ae2", "19"));
+        assertEquals(Map.of(), paper.missingFrom(create));
+        assertEquals(Map.of("create", "6.0.1"), create.missingFrom(paper));
+        assertEquals(Map.of("create", "6.1.0", "ae2", "19"), newer.missingFrom(create));
+        assertEquals(Map.of(), create.missingFrom(create));
+        assertEquals(newer, BackendCompatibility.decode(newer.encode()));
+        assertEquals("neoforge", BackendCompatibility.decode(newer.encode()).platform());
+        org.junit.jupiter.api.Assertions.assertThrows(java.io.IOException.class,
+                () -> BackendCompatibility.decode("content.x=1".getBytes()));
+    }
+
+    @Test
     void explainsARejectedLinkAndReportsStandaloneMode() throws Exception {
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext(LinkAuthentication.CONFIG_PATH, exchange -> {
@@ -112,6 +164,13 @@ class BackendLinkTest {
         values.setProperty("homes.limit.vip", "5");
         values.setProperty("item-blacklist", "bedrock,minecraft:barrier");
         values.setProperty("motd", "First <name>\nSecond");
+        values.setProperty("teleport.safe-landing", "false");
+        values.setProperty("teleport.safe-landing-radius", "7");
+        values.setProperty("mail.max-messages", "20");
+        values.setProperty("mail.max-per-sender", "4");
+        values.setProperty("mail.expiry-days", "0");
+        values.setProperty("mail.send-cooldown-seconds", "60");
+        values.setProperty("playtime-top-page-size", "15");
         var utilities = dev.tkkr.moonbase.utility.UtilitySettings.read(values);
         var settings = new BackendSettings("", true, Map.of(), java.util.Set.of("tp"), utilities);
 
@@ -123,6 +182,10 @@ class BackendLinkTest {
         assertTrue(!decoded.available("nearby") && !decoded.available("call") && decoded.available("home"));
         assertEquals(5, decoded.utilities().homes().limit(permission -> permission.equals("moonbase.homes.vip")));
         assertEquals(3, decoded.utilities().homes().limit(permission -> false));
+        assertTrue(!decoded.utilities().teleport().safeLanding());
+        assertEquals(7, decoded.utilities().teleport().safeLandingRadius());
+        assertEquals(new dev.tkkr.moonbase.utility.UtilitySettings.Mail(20, 4, 0, 60), decoded.utilities().mail());
+        assertEquals(15, decoded.utilities().playtimeTopPageSize());
     }
 
     @Test
@@ -137,6 +200,13 @@ class BackendLinkTest {
             BackendSettings.decode(bytes.toByteArray());
         });
         values.setProperty("teleport.delay-seconds", "0");
+        values.setProperty("teleport.safe-landing-radius", "17");
+        assertThrows(java.io.IOException.class, () -> {
+            bytes.reset();
+            values.store(bytes, null);
+            BackendSettings.decode(bytes.toByteArray());
+        });
+        values.remove("teleport.safe-landing-radius");
         values.setProperty("disabled-commands", "kill");
         assertThrows(java.io.IOException.class, () -> {
             bytes.reset();
@@ -153,7 +223,10 @@ class BackendLinkTest {
 
         assertEquals(dev.tkkr.moonbase.utility.UtilitySettings.DEFAULTS, settings.utilities());
         assertTrue(written.contains("teleport.delay-seconds=0") && written.contains("motd=<gray>Welcome, <name>!</gray>")
-                && written.contains("# Add homes.limit.<tier>=<count>"), written);
+                && written.contains("# Add homes.limit.<tier>=<count>") && written.contains("teleport.safe-landing=true")
+                && written.contains("mail.expiry-days=30") && written.contains("announcements.enabled=false")
+                && written.contains("# Scheduled announcements."), written);
+        assertEquals(dev.tkkr.moonbase.utility.Announcements.DISABLED, settings.announcements());
         java.nio.file.Files.writeString(directory.resolve("config.properties"),
                 written.replace("teleport.delay-seconds=0", "teleport.delay-seconds=4"));
         assertEquals(4, dev.tkkr.moonbase.utility.UtilityDefaults.standalone(directory).utilities().teleport().delaySeconds());

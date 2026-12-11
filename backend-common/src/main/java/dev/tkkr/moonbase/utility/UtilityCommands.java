@@ -32,7 +32,8 @@ public final class UtilityCommands<P> {
     public static final List<String> VANILLA_OVERRIDES = List.of(
             "gamemode", "give", "time", "weather", "clear", "xp", "enchant", "tp", "list");
     public static final Set<String> NETWORK_ACTIVITY_COMMANDS = Set.of(
-            "playtime", "seen", "list", "online", "playerlist", "plist", "who", "ping", "pong", "whois");
+            "playtime", "playtimetop", "ptop", "seen", "list", "online", "playerlist", "plist", "who", "ping", "pong",
+            "whois");
     public static final List<String> COMMANDS = List.of(
             "tpa", "tpahere", "tpaall", "tpaccept", "tpyes", "tpdeny", "tpno", "tpacancel", "tpcancel", "tpauto",
             "tptoggle", "tp", "teleport", "tele", "tp2p", "call", "tpask", "tpo", "tphere", "s", "tpohere", "tpall",
@@ -44,8 +45,9 @@ public final class UtilityCommands<P> {
             "extinguish", "ext", "invuln", "god", "godmode", "tgm",
             "enderchest", "ec", "echest", "workbench", "wb", "craft", "wbench", "anvil", "grindstone", "stonecutter",
             "cartographytable", "carttable", "smithingtable", "smithtable", "loom", "wastebin", "disposal", "trash",
-            "top", "near", "nearby", "bed", "rules", "motd",
-            "playtime", "seen", "list", "online", "playerlist", "plist", "who", "ping", "pong", "whois",
+            "top", "near", "nearby", "bed", "rules", "motd", "suicide",
+            "playtime", "playtimetop", "ptop", "seen", "list", "online", "playerlist", "plist", "who", "ping", "pong",
+            "whois",
             "depth", "height", "compass", "direction",
             "getpos", "coords", "position", "whereami", "getlocation", "getloc", "rest", "hat", "head",
             "more", "item", "i", "give", "itemdb", "itemname", "iname", "itemrename", "irename",
@@ -111,7 +113,26 @@ public final class UtilityCommands<P> {
         long time(P player);
         String itemId(P player, String input);
         boolean operation(P player, String command, String[] args);
+        /**
+         * Applies a player effect: toggles {@code fly} and {@code invuln}, sets {@code flyspeed} and {@code walkspeed},
+         * and runs {@code heal}, {@code feed}, {@code repair}, {@code extinguish}, the menus, {@code hover}, which
+         * starts a player who may fly flying, and {@code suicide}, which kills the player as {@code /kill} does.
+         * Returns false when the effect did not apply.
+         */
         boolean gameplay(P player, String command, float value);
+        /**
+         * Reports whether a standing player fits at {@code destination} without suffocating or touching fire, lava, or
+         * another harmful block. With {@code supported}, the player must also stand on something, or have ground or
+         * water within three blocks below them. A destination in a world that is not loaded counts as safe, so the
+         * teleport itself reports the failure.
+         */
+        boolean safe(P player, Position destination, boolean supported);
+        /**
+         * Returns the nearest block-centred spot to {@code destination}, at most {@code radius} blocks away
+         * horizontally and {@link #LANDING_HEIGHT} vertically, where a player stands on solid, harmless ground with
+         * free space for their feet and head, keeping the destination's facing. Returns null when there is none.
+         */
+        Position nearestSafe(P player, Position destination, int radius);
         /** Reports whether a toggled ability, {@code fly} or {@code invuln}, is currently active. */
         boolean ability(P player, String ability);
         /**
@@ -130,6 +151,8 @@ public final class UtilityCommands<P> {
     }
 
     private static final Pattern NAME = Pattern.compile("[a-zA-Z0-9_-]{1,32}");
+    /** How far above or below a destination {@link Platform#nearestSafe} looks for a safe spot. */
+    public static final int LANDING_HEIGHT = 16;
 
     /** A configurable response: its {@code backend} message key, standalone fallback, and placeholders. */
     private record Feedback(String key, String fallback, Map<String, String> values) {
@@ -146,6 +169,10 @@ public final class UtilityCommands<P> {
             "<red>This server's spawn could not be found.</red>");
     private static final Feedback TELEPORTED_SPAWN = new Feedback("teleported-spawn",
             "<green>Teleported you to spawn at <coords> in <world>.</green>");
+    private static final Feedback LANDING_UNSAFE = new Feedback("landing-unsafe",
+            "<red>That destination is not safe, and there is no safe place to land near it.</red>");
+    private static final Feedback LANDING_ADJUSTED = new Feedback("landing-adjusted",
+            "<yellow>Your destination was not safe, so you landed at the nearest safe spot instead.</yellow>");
     private static final Map<String, String> TOGGLES = Map.ofEntries(
             Map.entry("vanish-enabled", "<green>You are now invisible to other players.</green>"),
             Map.entry("vanish-disabled", "<yellow>You are no longer invisible to other players.</yellow>"),
@@ -302,6 +329,8 @@ public final class UtilityCommands<P> {
                         new Feedback("teleported-jump",
                                 "<green>Teleported you to the block you were looking at, landing at <coords>.</green>"));
                 case "playtime", "seen", "whois" -> activity(player, command, args);
+                case "playtimetop" -> playtimeTop(player, args);
+                case "suicide" -> suicide(player);
                 case "list" -> list(player);
                 case "ping" -> respond(player, "ping", "<gray>Pong! Your latency is <ping> ms.</gray>",
                         Map.of("ping", Integer.toString(platform.ping(player))));
@@ -376,6 +405,30 @@ public final class UtilityCommands<P> {
                     P target = platform.find(UUID.fromString(value));
                     token = target == null ? null : teleport(player, platform.position(target));
                 }
+                case TELEPORT_SAFE -> {
+                    P target = platform.find(UUID.fromString(value));
+                    if (target == null) {
+                        return null;
+                    }
+                    Position destination = platform.position(target);
+                    Landing landing = landing(player, destination);
+                    if (landing == null) {
+                        respond(player, LANDING_UNSAFE.key(), LANDING_UNSAFE.fallback());
+                        return dev.tkkr.moonbase.link.BackendActions.UNSAFE;
+                    }
+                    token = teleport(player, landing.position());
+                    if (token != null) {
+                        landed(player, destination, landing);
+                    }
+                }
+                case LANDING -> {
+                    // Velocity asks before moving someone here from another server. The arrival check, which knows the
+                    // moving player's game mode and flight, decides; this only spares them a pointless server switch.
+                    Position here = platform.position(player);
+                    var teleport = utilities().teleport();
+                    return !teleport.safeLanding() || platform.safe(player, here, false)
+                            || platform.nearestSafe(player, here, teleport.safeLandingRadius()) != null ? "" : null;
+                }
                 case TELEPORT_POSITION -> token = teleport(player, Position.decode(value));
                 case TELEPORT_COORDINATES -> {
                     coordinates(player, value.split(" "));
@@ -448,6 +501,12 @@ public final class UtilityCommands<P> {
         warmups.remove(id);
         previous.remove(id);
         unlimited.remove(id);
+    }
+
+    /** Finds a player who has joined this standalone server by name, or null when none has or when linked. */
+    public MailCommands.Recipient known(String name) {
+        PlayerActivity.View view = activity == null ? null : activity.find(name);
+        return view == null ? null : new MailCommands.Recipient(view.id(), view.name());
     }
 
     public void checkpointActivity() {
@@ -601,12 +660,20 @@ public final class UtilityCommands<P> {
         P moving = request.here() ? recipient : requester;
         P destination = request.here() ? requester : recipient;
         UUID destinationId = platform.id(destination);
+        String movingName = platform.name(moving);
         travel(moving, () -> {
             P current = platform.find(destinationId);
             return current == null ? null : platform.position(current);
         }, new Feedback("target-unavailable", "<red>That player is not online or cannot be targeted.</red>"),
                 new Feedback("teleported-to-player", "<green>Teleported you to <player>.</green>",
-                        Map.of("player", platform.name(destination))));
+                        Map.of("player", platform.name(destination))), () -> {
+                    P current = platform.find(destinationId);
+                    if (current != null) {
+                        respond(current, "landing-unsafe-to-you",
+                                "<red><player> could not teleport to you because there is no safe place to land near you.</red>",
+                                Map.of("player", movingName));
+                    }
+                });
         return true;
     }
 
@@ -751,6 +818,7 @@ public final class UtilityCommands<P> {
             respond(player, "no-permission", "<red>You do not have permission to do that.</red>");
             return;
         }
+        String travelerName = platform.name(traveler);
         if (command.startsWith("set")) {
             if (home && same(owner, player) && locations.get(key) == null) {
                 int limit = utilities().homes().limit(permission -> platform.allowed(player, permission));
@@ -793,12 +861,17 @@ public final class UtilityCommands<P> {
             respond(player, "target-unavailable", "<red>That player is not online or cannot be targeted.</red>");
         } else if (home) {
             travel(traveler, () -> locations.get(key), missing,
-                    new Feedback("teleported-home", "<green>Teleported you to home <home> at <coords> in <world>.</green>", named));
+                    new Feedback("teleported-home", "<green>Teleported you to home <home> at <coords> in <world>.</green>", named),
+                    QUIETLY);
         } else if (same(traveler, player)) {
             travel(player, () -> locations.get(key), missing,
-                    new Feedback("teleported-warp", "<green>Teleported you to warp <warp> at <coords> in <world>.</green>", named));
+                    new Feedback("teleported-warp", "<green>Teleported you to warp <warp> at <coords> in <world>.</green>", named),
+                    QUIETLY);
         } else if (move(traveler, locations.get(key), missing,
-                new Feedback("teleported-warp", "<green>Teleported you to warp <warp> at <coords> in <world>.</green>", named))
+                new Feedback("teleported-warp", "<green>Teleported you to warp <warp> at <coords> in <world>.</green>", named),
+                () -> respond(player, "landing-unsafe-other",
+                        "<red>There is no safe place for <player> to land at that destination.</red>",
+                        Map.of("player", travelerName)), same(traveler, player))
                 && !same(traveler, player)) {
             respond(player, "teleported-other-warp", "<green>Teleported <player> to warp <warp>.</green>",
                     Map.of("player", platform.name(traveler), "warp", name));
@@ -860,23 +933,75 @@ public final class UtilityCommands<P> {
      * and warmup. {@code destination} is read again when the warmup ends.
      */
     private void travel(P player, Supplier<Position> destination, Feedback missing, Feedback arrived) {
+        travel(player, destination, missing, arrived, null);
+    }
+
+    /**
+     * Moves {@code player} like {@link #travel(Object, Supplier, Feedback, Feedback)}. When {@code unsafe} is not
+     * null, the safe-landing check applies: before a warmup starts, so the player does not wait for nothing, and
+     * again when it ends. {@code unsafe} runs after the player hears there is nowhere safe to land.
+     */
+    private void travel(P player, Supplier<Position> destination, Feedback missing, Feedback arrived, Runnable unsafe) {
         if (!cooledDown(player)) {
             return;
         }
-        if (destination.get() == null) {
+        Position planned = destination.get();
+        if (planned == null) {
             respond(player, missing.key(), missing.fallback(), missing.values());
             return;
         }
+        int delay = warmupSeconds(player);
+        if (delay > 0 && unsafe != null && landing(player, planned) == null) {
+            respond(player, LANDING_UNSAFE.key(), LANDING_UNSAFE.fallback());
+            unsafe.run();
+            return;
+        }
         Runnable go = () -> {
-            if (move(player, destination.get(), missing, arrived)) {
+            if (move(player, destination.get(), missing, arrived, unsafe, true)) {
                 startCooldown(player);
             }
         };
-        int delay = warmupSeconds(player);
         if (delay == 0) {
             go.run();
         } else {
             warmup(player, delay, go);
+        }
+    }
+
+    /** The {@code unsafe} action for a player's own trip, who hears about it themselves. */
+    private static final Runnable QUIETLY = () -> {
+    };
+
+    /** A destination that passed the safe-landing check, and whether the player must start flying to stay there. */
+    private record Landing(Position position, boolean hover) {
+    }
+
+    /**
+     * Applies the safe-landing check to {@code destination}: returns it when the player can stand there, or float
+     * there because they may fly, else the nearest safe spot, else null. Players in creative or spectator mode, and
+     * every player while the check is off, go to the destination unchanged.
+     */
+    private Landing landing(P player, Position destination) {
+        var teleport = utilities().teleport();
+        String mode = platform.current(player, "gamemode");
+        if (!teleport.safeLanding() || "creative".equals(mode) || "spectator".equals(mode)
+                || platform.safe(player, destination, true)) {
+            return new Landing(destination, false);
+        }
+        if (platform.ability(player, "fly") && platform.safe(player, destination, false)) {
+            return new Landing(destination, true);
+        }
+        Position nearest = platform.nearestSafe(player, destination, teleport.safeLandingRadius());
+        return nearest == null ? null : new Landing(nearest, false);
+    }
+
+    /** Finishes a safe landing: starts the player flying when they need to, and says when the spot moved. */
+    private void landed(P player, Position destination, Landing landing) {
+        if (landing.hover()) {
+            platform.gameplay(player, "hover", 0);
+        }
+        if (!landing.position().equals(destination)) {
+            respond(player, LANDING_ADJUSTED.key(), LANDING_ADJUSTED.fallback());
         }
     }
 
@@ -1020,12 +1145,31 @@ public final class UtilityCommands<P> {
 
     /** Teleports the player and reports the destination, or the {@code missing} feedback when there is none. */
     private boolean move(P player, Position position, Feedback missing, Feedback arrived) {
+        return move(player, position, missing, arrived, null, true);
+    }
+
+    /**
+     * Teleports the player like {@link #move(Object, Position, Feedback, Feedback)}, applying the safe-landing check
+     * when {@code unsafe} is not null. When there is nowhere safe to land, the player hears so if {@code tell} is
+     * set, and then {@code unsafe} runs. Leave {@code tell} unset when someone else is moving the player.
+     */
+    private boolean move(P player, Position position, Feedback missing, Feedback arrived, Runnable unsafe,
+                         boolean tell) {
         if (position == null) {
             respond(player, missing.key(), missing.fallback(), missing.values());
             return false;
         }
-        if (teleport(player, position) != null) {
-            respond(player, arrived.key(), arrived.fallback(), with(arrived.values(), place(position)));
+        Landing landing = unsafe == null ? new Landing(position, false) : landing(player, position);
+        if (landing == null) {
+            if (tell) {
+                respond(player, LANDING_UNSAFE.key(), LANDING_UNSAFE.fallback());
+            }
+            unsafe.run();
+            return false;
+        }
+        if (teleport(player, landing.position()) != null) {
+            respond(player, arrived.key(), arrived.fallback(), with(arrived.values(), place(landing.position())));
+            landed(player, position, landing);
             return true;
         }
         respond(player, "teleport-failed", "<red>Unable to teleport to that destination.</red>");
@@ -1318,6 +1462,28 @@ public final class UtilityCommands<P> {
                         return target != null && platform.canSee(player, target);
                     }, platform.allowed(player, "moonbase.command.playtime.others"),
                     (key, fallback, values) -> respond(player, key, fallback, values));
+        }
+    }
+
+    private void playtimeTop(P player, String[] args) {
+        if (activity == null) {
+            return;
+        }
+        ActivityCommands.Messages messages = (key, fallback, values) -> respond(player, key, fallback, values);
+        ActivityCommands.TopQuery query = ActivityCommands.top(args, messages);
+        if (query != null) {
+            int size = utilities().playtimeTopPageSize();
+            ActivityCommands.respondTop(activity.ranking(query.server(), query.offset(size), size, platform.id(player)),
+                    query, size, messages);
+        }
+    }
+
+    /** Kills the player as {@code /kill} would, so death messages, drops, and {@code /back} work as usual. */
+    private void suicide(P player) {
+        if (platform.gameplay(player, "suicide", 0)) {
+            respond(player, "suicide", "<gray>You took your own life.</gray>");
+        } else {
+            respond(player, "suicide-failed", "<red>You cannot die right now.</red>");
         }
     }
 
@@ -1791,6 +1957,7 @@ public final class UtilityCommands<P> {
             case "nearby" -> "near";
             case "online", "playerlist", "plist", "who" -> "list";
             case "pong" -> "ping";
+            case "ptop" -> "playtimetop";
             case "height" -> "depth";
             case "direction" -> "compass";
             case "coords", "position", "whereami", "getlocation", "getloc" -> "getpos";

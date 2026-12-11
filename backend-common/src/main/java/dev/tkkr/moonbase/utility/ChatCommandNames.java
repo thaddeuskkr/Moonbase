@@ -18,7 +18,7 @@ public final class ChatCommandNames {
             "channel", "ch", "message", "msg", "tell", "w", "m", "t", "pm", "whisper", "reply", "r",
             "me", "action", "describe", "group", "party", "groupchat", "gc", "pc", "ignore", "block",
             "dmtoggle", "msgtoggle", "broadcast", "bc", "bcast", "shout", "clearchat", "socialspy", "spy",
-            "global", "g", "local", "l", "moonbase");
+            "global", "g", "local", "l", "mail", "moonbase");
 
     private ChatCommandNames() {
     }

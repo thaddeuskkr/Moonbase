@@ -34,15 +34,28 @@ public final class StandaloneChat<P> {
     private final Consumer<String> logger;
     private final Set<UUID> spies = new HashSet<>();
     private final Map<UUID, UUID> replies = new HashMap<>();
+    private final MailCommands mail;
+    /** Finds a player who has joined this server before by name, for mail to offline players. */
+    private final java.util.function.Function<String, MailCommands.Recipient> known;
 
     public StandaloneChat(UtilityCommands.Platform<P> platform, BackendLink link, Path directory,
                           Clock clock, Consumer<String> logger) throws IOException {
+        this(platform, link, directory, clock, logger, name -> null);
+    }
+
+    public StandaloneChat(UtilityCommands.Platform<P> platform, BackendLink link, Path directory,
+                          Clock clock, Consumer<String> logger,
+                          java.util.function.Function<String, MailCommands.Recipient> known) throws IOException {
         this.platform = platform;
         this.link = link;
         this.directory = directory;
         this.clock = clock;
         this.logger = logger;
+        this.known = known;
         state = new StandaloneSocialRepository(directory.resolve("chat-state.properties"));
+        // Mail operations run in place: they are small and each one is written to disk before it returns.
+        mail = new MailCommands(new FileMailStore(directory.resolve("mail.properties"), clock, Runnable::run), clock,
+                () -> link.settings().utilities().mail(), logger);
     }
 
     public static String permission(String alias) {
@@ -52,7 +65,7 @@ public final class StandaloneChat<P> {
     public static boolean publiclyAvailable(String permission) {
         return switch (permission) {
             case PREFIX + "moonbase", PREFIX + "channel", PREFIX + "message", PREFIX + "reply", PREFIX + "me",
-                    PREFIX + "group", PREFIX + "groupchat", PREFIX + "ignore", PREFIX + "dmtoggle",
+                    PREFIX + "group", PREFIX + "groupchat", PREFIX + "ignore", PREFIX + "dmtoggle", PREFIX + "mail",
                     "moonbase.channel.local.send", "moonbase.channel.local.receive", "moonbase.channel.global.send",
                     "moonbase.channel.global.receive", "moonbase.channel.group.send", "moonbase.channel.group.receive" -> true;
             default -> false;
@@ -62,6 +75,9 @@ public final class StandaloneChat<P> {
     public void joined(P player) {
         if (platform.allowed(player, "moonbase.socialspy.default") && platform.allowed(player, PREFIX + "socialspy")) {
             spies.add(platform.id(player));
+        }
+        if (link.settings().utilitiesEnabled() && platform.allowed(player, PREFIX + "mail")) {
+            mail.joined(platform.id(player), mailSender(player));
         }
     }
 
@@ -129,6 +145,7 @@ public final class StandaloneChat<P> {
                     }
                 }
                 case "socialspy" -> spy(sender, args);
+                case "mail" -> mail.execute(mailSender(sender), args);
                 case "broadcast" -> send(sender, "global", "standalone-broadcast", words(args, 0), true);
                 case "clearchat" -> clearChat(sender, args);
                 case "group" -> group(sender, args);
@@ -273,6 +290,64 @@ public final class StandaloneChat<P> {
                 tell(viewer, "standalone-dm-spy", "<gray>[Spy] <sender> → <target>:</gray> <message>", values);
             }
         }
+    }
+
+    /** Mail for players who have joined this server: the same rules as {@code /msg}, without needing them online. */
+    private MailCommands.Sender mailSender(P player) {
+        UUID id = platform.id(player);
+        String name = platform.name(player);
+        return new MailCommands.Sender() {
+            @Override
+            public UUID id() {
+                return id;
+            }
+
+            @Override
+            public String name() {
+                return name;
+            }
+
+            @Override
+            public void send(String key, String fallback, Map<String, String> values) {
+                tell(player, key, fallback, values);
+            }
+
+            @Override
+            public boolean allowed(String permission) {
+                return platform.allowed(player, permission);
+            }
+
+            @Override
+            public CompletionStage<MailCommands.Recipient> find(String recipient) {
+                P online = platform.find(recipient);
+                return java.util.concurrent.CompletableFuture.completedFuture(online != null
+                        ? new MailCommands.Recipient(platform.id(online), platform.name(online))
+                        : known.apply(recipient));
+            }
+
+            @Override
+            public CompletionStage<Boolean> authorize(MailCommands.Recipient recipient, String text) {
+                if (!valid(player, text)) {
+                    return java.util.concurrent.CompletableFuture.completedFuture(false);
+                }
+                boolean accepted = done(state.settings(recipient.id(), "local")).directMessagesEnabled()
+                        && !done(state.isIgnoring(recipient.id(), id));
+                if (!accepted) {
+                    tell(player, "mail-refused", "<red><player> is not accepting mail from you.</red>",
+                            Map.of("player", recipient.name()));
+                }
+                return java.util.concurrent.CompletableFuture.completedFuture(accepted);
+            }
+
+            @Override
+            public void delivered(MailCommands.Recipient recipient) {
+                P online = platform.find(recipient.id());
+                if (online != null) {
+                    tell(online, "mail-received", "<yellow>You have new mail from <player>. Use /mail read to read it.</yellow>",
+                            Map.of("player", name));
+                }
+            }
+        };
     }
 
     private void ignore(P sender, String[] args) {

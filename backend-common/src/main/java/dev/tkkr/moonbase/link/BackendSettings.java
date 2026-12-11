@@ -1,5 +1,6 @@
 package dev.tkkr.moonbase.link;
 
+import dev.tkkr.moonbase.utility.Announcements;
 import dev.tkkr.moonbase.utility.UtilitySettings;
 
 import java.io.ByteArrayInputStream;
@@ -18,10 +19,11 @@ import java.util.TreeSet;
 
 /**
  * Settings a backend applies. {@code vanillaOverrides} names the vanilla commands, such as {@code gamemode}, that
- * Moonbase's own command replaces for players on this server.
+ * Moonbase's own command replaces for players on this server. Only a standalone backend sends
+ * {@code announcements}; Velocity sends a linked network's itself and leaves them disabled here.
  */
 public record BackendSettings(String prefix, boolean utilitiesEnabled, Map<String, String> messages,
-                              Set<String> vanillaOverrides, UtilitySettings utilities) {
+                              Set<String> vanillaOverrides, UtilitySettings utilities, Announcements announcements) {
     public static final int MAX_BYTES = 64 * 1024;
     public static final BackendSettings UNAVAILABLE = new BackendSettings("", false, Map.of());
 
@@ -29,6 +31,12 @@ public record BackendSettings(String prefix, boolean utilitiesEnabled, Map<Strin
         messages = Map.copyOf(messages);
         vanillaOverrides = Set.copyOf(vanillaOverrides);
         java.util.Objects.requireNonNull(utilities, "utilities");
+        java.util.Objects.requireNonNull(announcements, "announcements");
+    }
+
+    public BackendSettings(String prefix, boolean utilitiesEnabled, Map<String, String> messages,
+                           Set<String> vanillaOverrides, UtilitySettings utilities) {
+        this(prefix, utilitiesEnabled, messages, vanillaOverrides, utilities, Announcements.DISABLED);
     }
 
     public BackendSettings(String prefix, boolean utilitiesEnabled, Map<String, String> messages) {
@@ -52,6 +60,9 @@ public record BackendSettings(String prefix, boolean utilitiesEnabled, Map<Strin
         values.setProperty("utilities-enabled", String.valueOf(utilitiesEnabled));
         values.setProperty("vanilla-overrides", String.join(",", new TreeSet<>(vanillaOverrides)));
         utilities.write(values);
+        if (!announcements.equals(Announcements.DISABLED)) {
+            announcements.write(values);
+        }
         messages.forEach((key, value) -> values.setProperty("message." + key, value));
         var bytes = new ByteArrayOutputStream();
         try (var writer = new OutputStreamWriter(bytes, StandardCharsets.UTF_8)) {
@@ -85,7 +96,7 @@ public record BackendSettings(String prefix, boolean utilitiesEnabled, Map<Strin
         }
         try {
             return new BackendSettings(prefix, Boolean.parseBoolean(utilities), messages, overrides,
-                    UtilitySettings.read(values));
+                    UtilitySettings.read(values), Announcements.read(values));
         } catch (IllegalArgumentException malformed) {
             throw new IOException("Invalid backend configuration: " + malformed.getMessage(), malformed);
         }

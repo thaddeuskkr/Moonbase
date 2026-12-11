@@ -50,9 +50,15 @@ Fabric includes Vanilla Permissions. Install a compatible Fabric Permissions API
 - Chat supports local and global channels, DMs, replies, persistent groups, invites, ignores, broadcasts, mentions, item and coordinate links, and social spy. Run `/socialspy` or `/spy` to toggle social spy, or add `on` or `off` to set it explicitly. Permission nodes start with `moonbase.`. Use `/moonbase help` for the chat commands available to your account.
 - `/clearchat <channel>` clears chat on the current backend for a server-scoped channel or across the network for a global channel. Grant `moonbase.command.clearchat` to operators and `moonbase.bypass.chat_clear` to viewers who should keep their history. Set `chat.clear-lines` on Velocity to change how many blank lines it sends.
 - Network player teleports include `/tp`, `/tphere`, `/tpall`, `/tpo`, `/tpohere`, and `/tpoffline`. The proxy switches the moving player to the destination backend before teleporting. `/back` can return to the origin of an Moonbase cross-server teleport during the same proxy session. Offline teleports use positions saved on the player's last backend.
+- Accepted teleport requests, `/home`, and `/warp` check where the player will land. A destination inside blocks, in lava, fire, or a portal, outside the world border, or above a fall of more than three blocks is unsafe. The player then lands at the nearest safe spot within `teleport.safe-landing-radius` blocks and is told so, or the teleport is refused and nothing moves. A cross-server request is checked on the destination server before the player switches, and a player who arrives at an unsafe spot after the check returns to their original server. Creative and spectator players skip the check, and players who may fly start flying instead of falling. Staff commands such as `/tp` and `/tppos` go exactly where they are told.
+- Teleports between servers follow per-server rules and a compatibility check. Velocity refuses a teleport the player's client could not complete before the switch starts, and the player stays where they are with the reason in chat. See [Teleports between servers](#teleports-between-servers).
 - Requests include `/tpa`, `/tpahere`, `/tpaall`, `/tpaccept`, `/tpdeny`, and `/tpacancel`. Run `/tpauto` to toggle auto-accepting requests or `/tptoggle` to switch between allowing and blocking player-targeted teleports. Add `on` or `off` to set either preference explicitly. `/tpo` and `/tpohere` can override teleport opt-out. Both preferences persist across reconnects and restarts.
 - `/tppos` takes absolute or tilde coordinates, optional yaw and pitch, and an optional world. `/top`, `/bottom`, and `/jump` find a landing above a solid block. Backends also handle `/world`, `/bed`, `/spawn`, homes, and warps, including `/renamehome` and `/warpinfo`. Saved homes, warps, and spawn are scoped to each backend.
 - `/playtime` shows total connected time and the breakdown by backend. `/playtime [player] [server]` can filter the result. `/seen <player>` shows online status or the last backend and logout time. Velocity owns network totals and checkpoints them every 30 seconds. Proxies that share a MariaDB database share totals and last-seen records. A standalone server tracks its own sessions. Tracking starts when the new version is installed.
+- `/playtimetop [server] [page]`, or `/ptop`, ranks players by total playtime, or by playtime on one server. Each page lists `utilities.playtime-top-page-size` players and ends with your own rank. With MariaDB, the ranking covers every proxy's stored totals and this proxy's unsaved time.
+- `/mail send <player> <message>` leaves a letter for any player who has played before, online or not. `/mail` or `/mail read [page]` lists your letters, newest last, and marks them read. `/mail clear` deletes all of them, `/mail clear read` the ones you have read, and `/mail clear <number>` one. Players hear about unread mail when they join and about new mail while online. Mail follows the private-message rules: mutes, link permissions, `/ignore`, and `/dmtoggle` all apply. With MariaDB, proxies share mailboxes; otherwise mail is stored in `mail.properties` in Moonbase's data folder. Standalone servers keep their own mail.
+- `/suicide` kills the player, the same way `/kill` does.
+- Scheduled announcements send operator messages to everyone at a fixed interval. Velocity sends them across the network from the `announcements` section of `config.yml`, and standalone servers from `announcements.` settings in `config.properties`. See [Announcements](#announcements).
 - Additional utilities include `/list`, `/ping`, `/whois`, `/getpos`, `/compass`, `/depth`, `/serverinfo`, `/fly`, `/speed`, `/heal`, `/feed`, `/rest`, `/repair`, `/extinguish`, `/gamemode`, `/time`, `/weather`, `/item`, `/give`, `/itemdb`, `/itemname`, `/itemlore`, `/exp`, `/enchant`, `/more`, `/hat`, self-only `/clearinventory`, workstations, read-only local `/invsee`, and block-placement `/unlimited`.
 - Velocity handles `/vanish` across server switches and `/sudo` on the target's current backend. `/sudo` uses the target's backend permissions and honors `moonbase.sudo.exempt`. `moonbase.vanish.see` grants visibility.
 - Moonbase uses LibertyBans for custom chat delivery checks. Manage server discipline in LibertyBans.
@@ -75,6 +81,8 @@ The `utilities` section of Velocity's `config.yml` configures the utility comman
 | `teleport.cancel-on-move` | `true` | Cancel the warmup when the player walks away. Jumping in place and looking around are allowed |
 | `teleport.cooldown-seconds` | `0` | Wait between those teleports |
 | `teleport.back-on-death` | `true` | Let `/back` return to a death location for players with `moonbase.command.back.death` |
+| `teleport.safe-landing` | `true` | Check where accepted teleport requests, `/home`, and `/warp` land, and move players away from unsafe spots |
+| `teleport.safe-landing-radius` | `3` | How far, in blocks from 0 to 16, to look for a safe spot. `0` only accepts the destination itself |
 | `homes.default-limit` | `3` | Homes each player can set |
 | `homes.limits` | none | Named tiers, such as `vip: 5`. Grant `moonbase.homes.<tier>` for a tier's limit. Standalone servers write `homes.limit.vip=5` |
 | `homes.bed-or-spawn-fallback` | `true` | With no homes, `/home` goes to the player's bed, then spawn. Set `false` to report that they have no homes |
@@ -86,8 +94,72 @@ The `utilities` section of Velocity's `config.yml` configures the utility comman
 | `repair-enchanted` | `true` | Let `/repair` fix enchanted items |
 | `motd`, `rules` | a welcome line, none | MiniMessage lines for `/motd` and `/rules`. `<name>` is the player's name |
 | `motd-on-join` | `false` | Show the motd when a player joins the network or a standalone server |
+| `playtime-top-page-size` | `10` | Players on each `/playtimetop` page, from 1 to 50 |
+| `mail.max-messages` | `50` | Letters one mailbox holds, from 1 to 500 |
+| `mail.max-per-sender` | `10` | Letters one mailbox holds from a single sender |
+| `mail.expiry-days` | `30` | Delete letters this many days after they were sent. `0` keeps them until they are cleared |
+| `mail.send-cooldown-seconds` | `5` | Wait between letters from one player |
 
-A player gets the highest home limit they qualify for, and `moonbase.homes.unlimited` removes the limit. Staff who set another player's home with `/sethome <player>:<name>` are not limited. `moonbase.bypass.teleport_delay`, `moonbase.bypass.teleport_cooldown`, and `moonbase.bypass.item_blacklist` skip the warmup, the cooldown, and the item blacklist. The warmup and cooldown apply only when players move themselves, not when staff move them with `/tp`, `/spawn <player>`, or `/warp <warp> <player>`. The player's current server runs the warmup and keeps the cooldown, so it carries over a cross-server `/tpa` or `/back` but not a manual server switch.
+A player gets the highest home limit they qualify for, and `moonbase.homes.unlimited` removes the limit. Staff who set another player's home with `/sethome <player>:<name>` are not limited. `moonbase.bypass.teleport_delay`, `moonbase.bypass.teleport_cooldown`, `moonbase.bypass.item_blacklist`, and `moonbase.bypass.mail_cooldown` skip the warmup, the cooldown, the item blacklist, and the mail cooldown. The warmup and cooldown apply only when players move themselves, not when staff move them with `/tp`, `/spawn <player>`, or `/warp <warp> <player>`. The player's current server runs the warmup and keeps the cooldown, so it carries over a cross-server `/tpa` or `/back` but not a manual server switch.
+
+## Teleports between servers
+
+These rules cover every teleport that moves a player to another server: `/tpa`, `/tpahere`, `/tpaall`, `/tp`, `/tphere`, `/tpall`, `/tpo`, `/tpohere`, `/tpoffline`, and `/back` across servers. Teleports within one server are not affected. Configure them in `utilities.teleport.cross-server` in Velocity's `config.yml`. Standalone servers have no other servers to reach, so they have no such settings.
+
+| Setting | Default | Behavior |
+| --- | --- | --- |
+| `enabled` | `true` | Allow teleports between servers at all |
+| `no-outgoing` | none | Servers players cannot teleport out of |
+| `no-incoming` | none | Servers that refuse players teleporting in from another server |
+| `groups` | none | Named groups of servers, such as `survival: [survival, survival-nether]`. A grouped server only exchanges players with its own group, and servers in no group only with each other |
+| `check-compatibility` | `true` | Refuse teleports to servers the player's client may not be able to join |
+
+Players with `moonbase.bypass.cross_server` skip `enabled`, `no-outgoing`, `no-incoming`, and `groups` for teleports they start. For `/tpa`, that's the player who sent the request. Nobody skips the compatibility check.
+
+The compatibility check prevents a failed switch that would send the player to the title screen. Each linked backend reports, with its regular configuration requests, the modded blocks, items, entities, menus, particles, effects, data components, and command argument types a client needs, with the version of each mod that adds them. Velocity allows a teleport only when the destination needs nothing the origin server lacks, because a client on the origin already has that content. It then pings the destination as the player's game version and refuses the teleport if the server reports another version. Servers with ViaVersion that accept that version pass. Paper and Purpur report no modded content. A backend that has not sent a report, such as one that is still starting, runs an older Moonbase, or is not linked, is refused.
+
+Refusals happen before anything moves. A `/tpa` that could not complete is not sent at all, and an accepted request is checked again in case a player has changed servers. If the destination still rejects the player during the switch, Moonbase keeps them on, or returns them to, the server they came from and shows the destination's reason. A client that disconnects itself, rather than being kicked by the server, cannot be kept connected. The compatibility check exists to prevent that case. Messages use the `cross-server-*`, `teleport-connect-failed`, and `teleport-kicked` keys in the `backend` section of `messages.yml`.
+
+## Announcements
+
+Velocity's `announcements` section and the standalone `announcements.` settings work the same way. Linked servers leave announcements to Velocity.
+
+| Setting | Default | Behavior |
+| --- | --- | --- |
+| `enabled` | `false` | Send announcements |
+| `interval-seconds` | `300` | Time between announcements, from 10 to 86400 |
+| `order` | `sequential` | `sequential`, or `random`, which never repeats the last announcement while there are others |
+| `min-players` | `1` | Skip an announcement while fewer players are online |
+| `prefix` | `[Announcement]` in gold | Inserted where the format says `<prefix>` |
+| `format` | `<prefix><message>` | How each line is shown. It must contain `<message>` |
+| `messages` | none | The announcements |
+
+On Velocity, each entry of `messages` is either text or a mapping with `text` and any of `prefix`, `format`, and `servers`. A `prefix` or `format` there replaces the section's for that announcement, and `servers` sends it only to players on those servers. An announcement nobody would receive is skipped in favor of the next. A YAML block scalar (`|-`) gives an announcement several lines:
+
+```yaml
+announcements:
+  enabled: true
+  interval-seconds: 600
+  messages:
+    - '<gray>Read the rules with <white>/rules</white>.</gray>'
+    - text: |-
+        <gray>Vote for us to earn rewards!</gray>
+        <aqua>example.com/vote</aqua>
+      prefix: '<green>[Vote]</green> '
+    - text: '<gray>PvP is enabled in this world.</gray>'
+      servers: [survival]
+```
+
+Standalone servers number their announcements and send them in number order:
+
+```properties
+announcements.enabled=true
+announcements.message.1=<gray>Read the rules with <white>/rules</white>.</gray>
+announcements.message.2=<gray>Vote for us to earn rewards!</gray>\n<aqua>example.com/vote</aqua>
+announcements.message.2.prefix=<green>[Vote]</green>\u0020
+```
+
+The prefix, format, and announcement text are MiniMessage. `<player>`, `<server>`, and `<online>` insert the recipient's name, their server, and the number of players they can see online as plain text. Standalone servers leave `<server>` empty. `/moonbase reload` applies changes, and a shorter interval takes effect right away.
 
 ## Standalone servers
 

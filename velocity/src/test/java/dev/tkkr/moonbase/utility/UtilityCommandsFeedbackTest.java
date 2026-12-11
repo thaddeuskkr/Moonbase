@@ -32,6 +32,12 @@ class UtilityCommandsFeedbackTest {
             "moonbase.bypass.teleport_delay", "moonbase.bypass.teleport_cooldown", "moonbase.bypass.item_blacklist",
             "moonbase.homes.unlimited"));
     private final List<Runnable> scheduled = new ArrayList<>();
+    /** Destinations nobody can stand at, and ones a falling player would not survive. */
+    private final java.util.Set<UtilityCommands.Position> unsafe = new java.util.HashSet<>();
+    private final java.util.Set<UtilityCommands.Position> unsupported = new java.util.HashSet<>();
+    private final AtomicReference<UtilityCommands.Position> nearest = new AtomicReference<>();
+    private final List<UtilityCommands.Position> teleports = new ArrayList<>();
+    private final List<String> gameplay = new ArrayList<>();
     private final java.util.concurrent.atomic.AtomicLong now = new java.util.concurrent.atomic.AtomicLong(1_000_000);
     private final Clock clock = new Clock() {
         @Override public java.time.ZoneId getZone() { return java.time.ZoneOffset.UTC; }
@@ -244,6 +250,103 @@ class UtilityCommandsFeedbackTest {
     }
 
     @Test
+    void anUnsafeHomeLandsAtTheNearestSafeSpot() throws Exception {
+        var commands = commands();
+        commands.execute(alice, "sethome", new String[]{"base"});
+        output.clear();
+        unsafe.add(position.get());
+        denied.add("ability.fly");
+        nearest.set(new UtilityCommands.Position("world", 2, 66, 2, 0, 0));
+
+        commands.execute(alice, "home", new String[]{"base"});
+
+        assertEquals(List.of(nearest.get()), teleports);
+        assertEquals(List.of("Teleported you to home base at 2.0, 66.0, 2.0 in world.",
+                "Your destination was not safe, so you landed at the nearest safe spot instead."), output);
+    }
+
+    @Test
+    void anUnsafeHomeWithNowhereToLandIsRefused() throws Exception {
+        var commands = commands();
+        commands.execute(alice, "sethome", new String[]{"base"});
+        output.clear();
+        unsafe.add(position.get());
+
+        commands.execute(alice, "home", new String[]{"base"});
+
+        assertEquals(List.of(), teleports);
+        assertEquals(List.of("That destination is not safe, and there is no safe place to land near it."), output);
+    }
+
+    @Test
+    void aPlayerWhoMayFlyHoversOverALongFallInsteadOfMoving() throws Exception {
+        var commands = commands();
+        commands.execute(alice, "sethome", new String[]{"base"});
+        output.clear();
+        var home = position.get();
+        unsupported.add(home);
+
+        commands.execute(alice, "home", new String[]{"base"});
+
+        assertEquals(List.of(home), teleports);
+        assertEquals(List.of("hover"), gameplay);
+        assertEquals(List.of("Teleported you to home base at 1.0, 64.0, 2.0 in world."), output);
+    }
+
+    @Test
+    void safeLandingCanBeTurnedOff() throws Exception {
+        configure(utilities("teleport.safe-landing", "false"));
+        var commands = commands();
+        commands.execute(alice, "sethome", new String[]{"base"});
+        unsafe.add(position.get());
+
+        commands.execute(alice, "home", new String[]{"base"});
+
+        assertEquals(List.of(position.get()), teleports);
+    }
+
+    @Test
+    void anUnsafeTeleportRequestTellsBothPlayers() throws Exception {
+        var commands = commands();
+        unsafe.add(position.get());
+
+        commands.execute(alice, "tpa", new String[]{"Bob"});
+        commands.execute(bob, "tpaccept", new String[0]);
+
+        assertEquals(List.of(), teleports);
+        assertTrue(addressed.contains(
+                "Alice: That destination is not safe, and there is no safe place to land near it."), addressed::toString);
+        assertTrue(addressed.contains(
+                "Bob: Alice could not teleport to you because there is no safe place to land near you."),
+                addressed::toString);
+    }
+
+    @Test
+    void sendingAnotherPlayerToAnUnsafeWarpTellsTheSender() throws Exception {
+        var commands = commands();
+        commands.execute(alice, "setwarp", new String[]{"spot"});
+        output.clear();
+        unsafe.add(position.get());
+
+        commands.execute(alice, "warp", new String[]{"spot", "Bob"});
+
+        assertEquals(List.of(), teleports);
+        assertEquals(List.of("There is no safe place for Bob to land at that destination."), output);
+    }
+
+    @Test
+    void suicideKillsThePlayerUnlessTheyCannotDie() throws Exception {
+        var commands = commands();
+
+        commands.execute(alice, "suicide", new String[0]);
+        denied.add("gameplay.suicide");
+        commands.execute(alice, "suicide", new String[0]);
+
+        assertEquals(List.of("suicide", "suicide"), gameplay);
+        assertEquals(List.of("You took your own life.", "You cannot die right now."), output);
+    }
+
+    @Test
     void shortAliasesImplyTheirArgument() throws Exception {
         var commands = commands();
 
@@ -339,7 +442,16 @@ class UtilityCommandsFeedbackTest {
                     case "players" -> List.of(alice, bob);
                     case "canSee" -> true;
                     case "allowed" -> !denied.contains((String) args[1]);
-                    case "teleport", "operation", "gameplay", "ability" -> true;
+                    case "operation" -> true;
+                    case "teleport" -> teleports.add((UtilityCommands.Position) args[1]);
+                    case "gameplay" -> {
+                        gameplay.add((String) args[1]);
+                        yield !denied.contains("gameplay." + args[1]);
+                    }
+                    case "ability" -> !denied.contains("ability." + args[1]);
+                    case "safe" -> !unsafe.contains(args[1])
+                            && !((boolean) args[2] && unsupported.contains(args[1]));
+                    case "nearestSafe" -> nearest.get();
                     case "schedule" -> {
                         scheduled.add((Runnable) args[1]);
                         yield null;

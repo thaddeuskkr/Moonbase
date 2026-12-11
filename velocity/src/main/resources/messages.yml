@@ -211,6 +211,25 @@ backend:
   teleport-warmup-still: '<gray>Teleporting in <seconds> second(s). Don''t move.</gray>'
   teleport-warmup-cancelled: '<red>Teleport cancelled because you moved.</red>'
   teleport-cooldown: '<red>You must wait <seconds> more second(s) before teleporting again.</red>'
+  # Safe landing from utilities.teleport.safe-landing. -to-you goes to the player someone could not reach,
+  # and -other to whoever moved another player to a warp.
+  landing-unsafe: '<red>That destination is not safe, and there is no safe place to land near it.</red>'
+  landing-adjusted: '<yellow>Your destination was not safe, so you landed at the nearest safe spot instead.</yellow>'
+  landing-unsafe-to-you: '<red><player> could not teleport to you because there is no safe place to land near you.</red>'
+  landing-unsafe-other: '<red>There is no safe place for <player> to land at that destination.</red>'
+  # Teleports between servers refused by utilities.teleport.cross-server. Each accepts <player> (the player who
+  # would move), <origin>, <destination>, and, for -content, the <content> the destination needs.
+  cross-server-disabled: '<red>Teleports between servers are disabled.</red>'
+  cross-server-outgoing: '<red>Teleports out of <origin> are disabled.</red>'
+  cross-server-incoming: '<red><destination> does not accept teleports from other servers.</red>'
+  cross-server-group: '<red>Teleports from <origin> to <destination> are not allowed.</red>'
+  cross-server-version: '<red><destination> does not support <player>''s game version, so the teleport was cancelled.</red>'
+  cross-server-content: '<red><destination> needs mods that players coming from <origin> may not have (<content>), so the teleport was cancelled.</red>'
+  cross-server-unknown: '<red>Moonbase cannot confirm that players on <origin> can join <destination>, so the teleport was cancelled.</red>'
+  cross-server-unavailable: '<red><destination> cannot be reached right now.</red>'
+  # A switch that failed anyway. <reason> is the destination's own message.
+  teleport-connect-failed: '<red>Could not connect to <destination>: <reason></red>'
+  teleport-kicked: '<red>You could not join <destination>, so you stayed on <origin>: <reason></red>'
 
   # Activity
   activity-unknown: '<red>No activity has been recorded for that player yet.</red>'
@@ -224,6 +243,40 @@ backend:
   seen-online: '<gray>Player <player> is online on <server>.</gray>'
   whois-online: '<gray><player> is online on <server> · Total playtime <duration>.</gray>'
   whois-offline: '<gray><player> was last seen on <server> at <date> (UTC) · Total playtime <duration>.</gray>'
+  # /playtimetop. Entries accept <rank>, <player>, and <duration>; -self marks the reader's own entry.
+  playtime-top-usage: '<red>Usage: /playtimetop [server] [page]</red>'
+  playtime-top-empty: '<red>No playtime has been recorded yet.</red>'
+  playtime-top-page-missing: '<red>There is no page <page>. The leaderboard has <pages> page(s).</red>'
+  playtime-top-header: '<gold>Top playtime</gold> <gray>· page <page> of <pages></gray>'
+  playtime-top-header-server: '<gold>Top playtime on <server></gold> <gray>· page <page> of <pages></gray>'
+  playtime-top-entry: '<gray><rank>.</gray> <white><player></white> <gray>· <duration></gray>'
+  playtime-top-entry-self: '<gray><rank>.</gray> <green><player></green> <gray>· <duration></gray>'
+  playtime-top-self: '<gray>Your rank: <rank> of <count> with <duration>.</gray>'
+  playtime-top-next: '<gray>Use <command> for the next page.</gray>'
+
+  # Mail. Entries accept <number>, <sender>, <message>, <date> (UTC), and <age>.
+  mail-usage: '<red>Usage: /mail [read [page]], /mail send <player> <message>, or /mail clear [all|read|number]</red>'
+  mail-player-only: '<red>Only players can use mail.</red>'
+  mail-empty: '<gray>You have no mail.</gray>'
+  mail-page-missing: '<red>There is no page <page>. Your mail has <pages> page(s).</red>'
+  mail-header: '<gold>Mail</gold> <gray>· <unread> unread of <count> · page <page> of <pages></gray>'
+  mail-entry: '<gray><number>. <sender> · <age> ago:</gray> <message>'
+  mail-entry-unread: '<gray><number>.</gray> <yellow>New</yellow> <white><sender></white> <gray>· <age> ago:</gray> <message>'
+  mail-next: '<gray>Use <command> for the next page.</gray>'
+  mail-clear-hint: '<gray>Use /mail clear to delete all of your mail, /mail clear read for the messages you have read, or /mail clear <number> for one.</gray>'
+  mail-unknown-player: '<red>No player named <player> has played here before.</red>'
+  mail-self: '<red>You cannot send mail to yourself.</red>'
+  mail-cooldown: '<red>Wait <seconds> more second(s) before sending more mail.</red>'
+  mail-refused: '<red><player> is not accepting mail from you.</red>'
+  mail-sent: '<green>Mail sent to <player>.</green>'
+  mail-full: '<red><player>''s mailbox is full, so they cannot receive more mail yet.</red>'
+  mail-sender-limit: '<red><player> already has <limit> message(s) from you. Wait until they clear some.</red>'
+  mail-clear-missing: '<red>There is no mail message <number>.</red>'
+  mail-deleted: '<green>Deleted mail message <number>.</green>'
+  mail-cleared: '<green>Deleted <count> mail message(s).</green>'
+  mail-received: '<yellow>You have new mail from <player>. Use /mail read to read it.</yellow>'
+  mail-unread: '<yellow>You have <count> unread mail message(s). Use /mail read to read them.</yellow>'
+  mail-failed: '<red>Moonbase could not reach your mailbox. Please try again or contact an administrator.</red>'
 
   # Visibility and teleport preferences
   vanish-enabled: '<green>You are now invisible to other players.</green>'
@@ -437,6 +490,10 @@ backend:
   server-memory: '<gray>Java heap in use: <used> MiB, max: <max> MiB.</gray>'
   motd: '<gray>No message of the day has been configured.</gray>'
   rules: '<gray>No rules have been configured.</gray>'
+
+  # /suicide
+  suicide: '<gray>You took your own life.</gray>'
+  suicide-failed: '<red>You cannot die right now.</red>'
 
   # Sudo
   sudo-dispatched: '<green>Forcing <player> to run: /<command></green>'

@@ -38,6 +38,55 @@ public final class UtilityArguments {
         return null;
     }
 
+    /** Returns the safe destination with its feet in block ({@code x}, {@code y}, {@code z}), or null. */
+    @FunctionalInterface
+    public interface Spot {
+        UtilityCommands.Position at(int x, int y, int z);
+    }
+
+    /**
+     * Finds the safe spot nearest block ({@code x}, {@code y}, {@code z}): checks every column within {@code radius}
+     * blocks horizontally, nearest first, at heights within {@code height} blocks of {@code y} and between
+     * {@code minimum} and {@code maximum}, and returns the closest spot found, or null.
+     */
+    public static UtilityCommands.Position nearestSafe(int x, int y, int z, int radius, int height, int minimum,
+                                                      int maximum, Spot spot) {
+        int bottom = Math.max(minimum, y - height);
+        int top = Math.min(maximum, y + height);
+        if (bottom > top) {
+            return null;
+        }
+        var columns = new java.util.ArrayList<int[]>();
+        for (int dx = -radius; dx <= radius; dx++) {
+            for (int dz = -radius; dz <= radius; dz++) {
+                columns.add(new int[] {dx, dz, dx * dx + dz * dz});
+            }
+        }
+        columns.sort(java.util.Comparator.comparingInt(column -> column[2]));
+        UtilityCommands.Position best = null;
+        long bestDistance = Long.MAX_VALUE;
+        for (int[] column : columns) {
+            if (column[2] >= bestDistance) {
+                break;
+            }
+            int columnX = x + column[0];
+            int columnZ = z + column[1];
+            int[] found = new int[1];
+            var candidate = nearestLanding(y, bottom, top, candidateY -> {
+                found[0] = candidateY;
+                return spot.at(columnX, candidateY, columnZ);
+            });
+            if (candidate != null) {
+                long distance = column[2] + (long) (found[0] - y) * (found[0] - y);
+                if (distance < bestDistance) {
+                    best = candidate;
+                    bestDistance = distance;
+                }
+            }
+        }
+        return best;
+    }
+
     public static int itemCount(String[] args) {
         if (args.length == 1) {
             return 1;

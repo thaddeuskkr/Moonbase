@@ -103,7 +103,7 @@ public final class NetworkActivity implements AutoCloseable {
         } else if (slot.kind() == CommandSyntax.Kind.PLAYER || slot.kind() == CommandSyntax.Kind.TARGET) {
             values = proxy.getAllPlayers().stream().filter(other -> canSee.test(player, other)).map(Player::getUsername)
                     .sorted(String.CASE_INSENSITIVE_ORDER);
-        } else if (slot.name().equals("server")) {
+        } else if (slot.name().startsWith("server")) {
             values = proxy.getAllServers().stream().map(server -> server.getServerInfo().getName()).sorted();
         } else {
             values = slot.choices().stream();
@@ -156,11 +156,25 @@ public final class NetworkActivity implements AutoCloseable {
         } else if (command.equals("ping")) {
             player.sendMessage(responses.backend("ping", "<gray>Pong! Your latency is <ping> ms.</gray>",
                     ResponseService.text("ping", Long.toString(player.getPing()))));
+        } else if (command.equals("playtimetop")) {
+            ActivityCommands.Messages messages = messages(player);
+            ActivityCommands.TopQuery query = ActivityCommands.top(args, messages);
+            if (query == null) {
+                return;
+            }
+            int size = utilities.settings().playtimeTopPageSize();
+            activity.ranking(query.server(), query.offset(size), size, player.getUniqueId())
+                    .whenComplete((ranking, failure) -> {
+                        if (failure != null) {
+                            logger.warn("Could not read the Moonbase playtime leaderboard", failure);
+                            messages.send("storage-read-error", "<red>Moonbase could not read that information. Please "
+                                    + "try again or contact an administrator.</red>", Map.of());
+                        } else {
+                            ActivityCommands.respondTop(ranking, query, size, messages);
+                        }
+                    });
         } else {
-            ActivityCommands.Messages messages = (key, fallback, values) -> player.sendMessage(responses.backend(key,
-                    fallback, values.entrySet().stream()
-                            .map(entry -> ResponseService.text(entry.getKey(), entry.getValue()))
-                            .toArray(TagResolver[]::new)));
+            ActivityCommands.Messages messages = messages(player);
             if (!ActivityCommands.validate(command, args, messages)) {
                 return;
             }
@@ -180,6 +194,11 @@ public final class NetworkActivity implements AutoCloseable {
                                 access.hasPermission(player, "moonbase.command.playtime.others"), messages);
                     });
         }
+    }
+
+    private ActivityCommands.Messages messages(Player player) {
+        return (key, fallback, values) -> player.sendMessage(responses.backend(key, fallback, values.entrySet().stream()
+                .map(entry -> ResponseService.text(entry.getKey(), entry.getValue())).toArray(TagResolver[]::new)));
     }
 
     private void flush() {

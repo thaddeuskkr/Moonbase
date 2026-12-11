@@ -27,6 +27,8 @@ public final class BackendLink implements AutoCloseable {
     private final HttpClient client;
     private final ScheduledExecutorService executor;
     private volatile Snapshot snapshot;
+    /** The report sent with each configuration request, encoded, or empty until the server reports one. */
+    private volatile byte[] compatibility = new byte[0];
 
     public static BackendLink start(BackendSettings standalone, MoonbaseLog log) {
         return new BackendLink(System.getenv(), standalone, log);
@@ -122,6 +124,14 @@ public final class BackendLink implements AutoCloseable {
         return networked;
     }
 
+    /**
+     * Reports what a client needs to join this server. Velocity uses it to refuse teleports here that a player's
+     * client could not complete. A linked backend sends it with every configuration request from now on.
+     */
+    public void report(BackendCompatibility report) throws IOException {
+        compatibility = report.encode();
+    }
+
     public BackendSettings settings() {
         Snapshot current = snapshot;
         if (networked && System.nanoTime() - current.fetchedAtNanos() > TimeUnit.SECONDS.toNanos(60)) {
@@ -140,12 +150,13 @@ public final class BackendLink implements AutoCloseable {
     private BackendSettings fetch(URI endpoint, String backend, byte[] secret)
             throws IOException, InterruptedException {
         String nonce = UUID.randomUUID().toString();
+        byte[] report = compatibility;
         var request = HttpRequest.newBuilder(endpoint).timeout(REQUEST_TIMEOUT)
                 .header(LinkAuthentication.BACKEND, backend)
                 .header(LinkAuthentication.NONCE, nonce)
                 .header(LinkAuthentication.SIGNATURE,
-                        LinkAuthentication.sign(secret, "request", backend, nonce, new byte[0]))
-                .GET().build();
+                        LinkAuthentication.sign(secret, "request", backend, nonce, report))
+                .POST(HttpRequest.BodyPublishers.ofByteArray(report)).build();
         var pending = client.sendAsync(request, CONFIG_BODY);
         HttpResponse<byte[]> response;
         try {

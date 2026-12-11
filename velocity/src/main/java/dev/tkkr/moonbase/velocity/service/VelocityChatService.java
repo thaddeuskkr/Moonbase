@@ -108,6 +108,23 @@ public final class VelocityChatService {
                 })));
     }
 
+    /**
+     * Checks that {@code sender} may send {@code content} to {@code recipientId}, who may be offline, with the rules
+     * for private messages: message validity, rate limits, mutes, links, ignores, and the recipient's direct-message
+     * setting. Tells the sender why and completes false when they may not. Used for offline mail.
+     */
+    public CompletionStage<Boolean> authorizeDirect(Player sender, UUID recipientId, String recipientName,
+                                                    String content) {
+        ServerConnection origin = sender.getCurrentServer().orElse(null);
+        return router.routeDirect(context(sender, origin), recipientId, recipientName, content).thenApply(decision -> {
+            if (decision instanceof RouteDecision.Denied denied) {
+                sender.sendMessage(responses.denial(denied.reason()));
+                return false;
+            }
+            return true;
+        });
+    }
+
     public CompletionStage<Void> reply(Player sender, String content) {
         UUID recipientId = conversations.partner(sender.getUniqueId()).orElse(null);
         if (recipientId == null) {

@@ -15,19 +15,27 @@ public final class UtilityDefaults {
     private static final Set<String> PLAYER_COMMANDS = Set.of(
             "tpa", "tpahere", "tpaccept", "tpdeny", "tpacancel", "tpcancel", "tpauto", "tptoggle",
             "home", "sethome", "delhome", "renamehome", "homes", "warp", "warps", "spawn", "back", "bed",
-            "rules", "motd", "near", "playtime", "seen", "ping", "list", "getpos", "depth", "compass", "warpinfo", "itemdb");
+            "rules", "motd", "near", "playtime", "playtimetop", "seen", "ping", "list", "getpos", "depth", "compass",
+            "warpinfo", "itemdb", "suicide");
 
     /** Explanations written above a setting when it is first added to {@code config.properties}. */
-    private static final Map<String, String> COMMENTS = Map.of(
-            "disabled-commands", "# Comma-separated utility commands players cannot use, such as tpa,near. An alias disables its command.",
-            "teleport.delay-seconds", "# Warmup before /home, /warp, /spawn, /bed, /back, and accepted teleport requests move a player.\n"
-                    + "# moonbase.bypass.teleport_delay and moonbase.bypass.teleport_cooldown skip the warmup and cooldown.",
-            "homes.default-limit", "# Add homes.limit.<tier>=<count> and grant moonbase.homes.<tier> to raise a player's limit.\n"
-                    + "# moonbase.homes.unlimited removes it.",
-            "warps.per-warp-permissions", "# Require moonbase.warps.<name> to use each warp.",
-            "item-blacklist", "# Comma-separated item IDs that /item and /give refuse, such as bedrock,barrier.\n"
-                    + "# moonbase.bypass.item_blacklist ignores the list.",
-            "motd", "# MiniMessage lines for /motd and /rules. Separate lines with \\n. <name> is the player's name.");
+    private static final Map<String, String> COMMENTS = Map.ofEntries(
+            Map.entry("disabled-commands", "# Comma-separated utility commands players cannot use, such as tpa,near. An alias disables its command."),
+            Map.entry("teleport.delay-seconds", "# Warmup before /home, /warp, /spawn, /bed, /back, and accepted teleport requests move a player.\n"
+                    + "# moonbase.bypass.teleport_delay and moonbase.bypass.teleport_cooldown skip the warmup and cooldown."),
+            Map.entry("teleport.safe-landing", "# Check where accepted teleport requests, /home, and /warp land. An unsafe destination moves the\n"
+                    + "# player to the nearest safe spot within teleport.safe-landing-radius blocks, or is refused."),
+            Map.entry("homes.default-limit", "# Add homes.limit.<tier>=<count> and grant moonbase.homes.<tier> to raise a player's limit.\n"
+                    + "# moonbase.homes.unlimited removes it."),
+            Map.entry("warps.per-warp-permissions", "# Require moonbase.warps.<name> to use each warp."),
+            Map.entry("item-blacklist", "# Comma-separated item IDs that /item and /give refuse, such as bedrock,barrier.\n"
+                    + "# moonbase.bypass.item_blacklist ignores the list."),
+            Map.entry("motd", "# MiniMessage lines for /motd and /rules. Separate lines with \\n. <name> is the player's name."),
+            Map.entry("mail.max-messages", "# Offline mail. mail.expiry-days=0 keeps letters until they are cleared.\n"
+                    + "# moonbase.bypass.mail_cooldown skips mail.send-cooldown-seconds."),
+            Map.entry("announcements.enabled", "# Scheduled announcements. Add announcements.message.1=..., .2, and so on, sent in number order.\n"
+                    + "# Each may set announcements.message.<n>.prefix and .format. Separate lines with \\n.\n"
+                    + "# The format shows each line: <prefix> and <message>, plus <player>, <server>, and <online>."));
 
     private UtilityDefaults() {
     }
@@ -65,6 +73,7 @@ public final class UtilityDefaults {
         defaults.put("utilities-enabled", "true");
         defaults.put("vanilla-overrides", String.join(",", UtilityCommands.VANILLA_OVERRIDES));
         defaults.putAll(UtilitySettings.defaultProperties());
+        defaults.putAll(Announcements.defaultProperties());
         StringBuilder updated = new StringBuilder(current);
         defaults.forEach((key, value) -> {
             if (!parsed.containsKey(key)) {

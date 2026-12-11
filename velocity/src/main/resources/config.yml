@@ -32,6 +32,27 @@ utilities:
     cooldown-seconds: 0
     # Let /back return to where a player died. Players also need moonbase.command.back.death.
     back-on-death: true
+    # Check where accepted teleport requests, /home, and /warp land. When the destination is unsafe, such as
+    # inside a wall, over lava, or above a long fall, the player lands at the nearest safe spot within
+    # safe-landing-radius blocks instead, or the teleport is refused. Creative and spectator players skip the
+    # check, and players who may fly start flying instead of falling.
+    safe-landing: true
+    safe-landing-radius: 3
+    # Teleports between servers, such as a /tpa to a player on another server. Teleports within one server are not
+    # affected. Staff with moonbase.bypass.cross_server skip enabled, no-outgoing, no-incoming, and groups.
+    cross-server:
+      enabled: true
+      # Servers players cannot teleport out of, and servers that refuse players teleporting in from elsewhere.
+      no-outgoing: []
+      no-incoming: []
+      # Grouped servers only exchange players within their group, and other servers only with each other.
+      # For example:
+      #   survival: [survival, survival-nether]
+      #   creative: [creative, plots]
+      groups: {}
+      # Refuse teleports to a server running another game version, or with mods or modded content the player's
+      # client may be missing, instead of letting the switch fail and disconnect them. Nobody bypasses this.
+      check-compatibility: true
 
   homes:
     # Homes each player can set. Grant moonbase.homes.<tier> for a tier's limit below, or
@@ -66,6 +87,41 @@ utilities:
   rules: []
   # Show the motd when a player joins the network, or a standalone server.
   motd-on-join: false
+
+  # Players listed on each /playtimetop page.
+  playtime-top-page-size: 10
+
+  mail:
+    # Letters one mailbox holds, and how many of them can come from one sender.
+    max-messages: 50
+    max-per-sender: 10
+    # Delete letters this many days after they were sent. 0 keeps them until the recipient clears them.
+    expiry-days: 30
+    # Wait between letters from one player. Bypass: moonbase.bypass.mail_cooldown
+    send-cooldown-seconds: 5
+
+# Messages sent to everyone on a schedule. Each line goes through format, where <prefix> and <message> are the
+# prefix and the line. Both are MiniMessage. <player>, <server>, and <online> are the recipient's name, their
+# server, and the players they can see online, inserted as plain text.
+announcements:
+  enabled: false
+  interval-seconds: 300
+  # sequential or random. Random never sends the same announcement twice in a row.
+  order: sequential
+  # Skip an announcement while fewer players than this are online.
+  min-players: 1
+  prefix: '<dark_gray>[</dark_gray><gold>Announcement</gold><dark_gray>]</dark_gray> '
+  format: '<prefix><message>'
+  # Each entry is text, or a mapping with text and any of prefix, format, and servers. Separate lines
+  # with a YAML block scalar. For example:
+  #   - '<gray>Read the rules with <white>/rules</white>.</gray>'
+  #   - text: |-
+  #       <gray>Vote for us to earn rewards!</gray>
+  #       <aqua><click:open_url:'https://example.com/vote'>example.com/vote</click></aqua>
+  #     prefix: '<green>[Vote]</green> '
+  #   - text: '<gray>PvP is enabled in this world.</gray>'
+  #     servers: [survival]
+  messages: []
 
 chat:
   # Hide the client's unsecured chat warning on login and server switches. Requires PacketEvents on Velocity.

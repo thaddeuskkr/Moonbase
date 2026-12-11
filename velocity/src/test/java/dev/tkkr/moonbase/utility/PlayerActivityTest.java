@@ -102,6 +102,67 @@ class PlayerActivityTest {
         assertEquals(Map.of("player", "Alice", "server", "lobby", "duration", "1m 11s"), values.getLast());
     }
 
+    @Test
+    void leaderboardRanksByTotalOrServerAndShowsTheReadersOwnPlace() throws Exception {
+        var clock = new MutableClock();
+        var activity = new PlayerActivity(directory.resolve("activity.properties"), clock);
+        UUID alice = UUID.randomUUID();
+        UUID bob = UUID.randomUUID();
+        UUID carol = UUID.randomUUID();
+        Object aliceSession = new Object();
+        Object carolSession = new Object();
+        activity.connect(bob, "Bob", "survival", new Object());
+        activity.connect(carol, "Carol", "survival", carolSession);
+        clock.advance(20);
+        activity.connect(alice, "Alice", "lobby", aliceSession);
+        clock.advance(10);
+        activity.connect(alice, "Alice", "survival", aliceSession);
+        activity.disconnect(carol, carolSession);
+        clock.advance(60);
+
+        var total = activity.ranking(null, 0, 2, carol);
+        assertEquals(3, total.total());
+        assertEquals(java.util.List.of("Bob", "Alice"), total.entries().stream().map(PlayerActivity.Ranked::name).toList());
+        assertEquals(90_000, total.entries().getFirst().millis());
+        assertEquals(new PlayerActivity.Ranked(3, carol, "Carol", 30_000), total.self());
+
+        var survival = activity.ranking("SURVIVAL", 1, 5, alice);
+        assertEquals("survival", survival.server());
+        assertEquals(3, survival.total());
+        assertEquals(java.util.List.of(2, 3), survival.entries().stream().map(PlayerActivity.Ranked::rank).toList());
+        assertEquals(new PlayerActivity.Ranked(2, alice, "Alice", 60_000), survival.self());
+        assertNull(activity.ranking("creative", 0, 5, alice).self());
+
+        var keys = new ArrayList<String>();
+        var values = new ArrayList<Map<String, String>>();
+        ActivityCommands.Messages messages = (key, fallback, tags) -> {
+            keys.add(key);
+            values.add(tags);
+        };
+        var query = ActivityCommands.top(new String[]{"2"}, messages);
+        assertEquals(new ActivityCommands.TopQuery(null, 2), query);
+        ActivityCommands.respondTop(activity.ranking(null, query.offset(2), 2, alice), query, 2, messages);
+        assertEquals(java.util.List.of("playtime-top-header", "playtime-top-entry", "playtime-top-self"), keys);
+        assertEquals(Map.of("rank", "2", "player", "Alice", "duration", "1m 10s", "count", "3"), values.getLast());
+
+        keys.clear();
+        query = ActivityCommands.top(new String[]{"survival"}, messages);
+        ActivityCommands.respondTop(activity.ranking("survival", 0, 2, bob), query, 2, messages);
+        assertEquals(java.util.List.of("playtime-top-header-server", "playtime-top-entry-self", "playtime-top-entry",
+                "playtime-top-next"), keys);
+        assertEquals(Map.of("command", "/playtimetop survival 2"), values.getLast());
+
+        keys.clear();
+        ActivityCommands.respondTop(activity.ranking(null, 10, 2, bob), new ActivityCommands.TopQuery(null, 6), 2,
+                messages);
+        ActivityCommands.respondTop(activity.ranking("creative", 0, 2, bob),
+                new ActivityCommands.TopQuery("creative", 1), 2, messages);
+        assertNull(ActivityCommands.top(new String[]{"lobby", "0"}, messages));
+        assertNull(ActivityCommands.top(new String[]{"a", "b", "c"}, messages));
+        assertEquals(java.util.List.of("playtime-top-page-missing", "playtime-unknown-server", "playtime-top-usage",
+                "playtime-top-usage"), keys);
+    }
+
     private static final class MutableClock extends Clock {
         private Instant instant = Instant.parse("2026-12-10T00:00:00Z");
 

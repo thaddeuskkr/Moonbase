@@ -134,6 +134,7 @@ public final class CommandSyntax {
                     Slot.of("yaw|world", Kind.WORLD), Slot.of("pitch", Kind.VALUE), Slot.of("world", Kind.WORLD))),
             Map.entry("tpoffline", List.of(Slot.of("player", Kind.VALUE))),
             Map.entry("playtime", List.of(Slot.of("player", Kind.PLAYER), Slot.of("server", Kind.VALUE))),
+            Map.entry("playtimetop", List.of(Slot.of("server|page", Kind.VALUE), Slot.of("page", Kind.VALUE))),
             Map.entry("seen", List.of(Slot.of("player", Kind.PLAYER))),
             Map.entry("whois", List.of(Slot.of("player", Kind.PLAYER))),
             Map.entry("getpos", List.of(TARGET)),
@@ -152,13 +153,15 @@ public final class CommandSyntax {
             Map.entry("clearchat", List.of(Slot.of("channel", Kind.VALUE))),
             Map.entry("group", List.of(Slot.choice("action", "create", "list", "join", "invite", "accept", "leave", "chat"),
                     Slot.of("name|player", Kind.VALUE), Slot.of("password", Kind.VALUE))),
+            Map.entry("mail", List.of(Slot.choice("read|send|clear", "read", "send", "clear"),
+                    Slot.of("page|player|number", Kind.VALUE), Slot.of("message", Kind.TEXT))),
             Map.entry("moonbase", List.of(Slot.choice("command", "help", "reload"), Slot.of("args", Kind.TEXT))));
 
     /** Commands that take no arguments at all. Anything not listed here or in {@link #SLOTS} keeps a free-form tail. */
     private static final Set<String> NO_ARGUMENTS = Set.of("back", "bed", "top", "bottom", "jump", "list", "ping",
             "near", "motd", "rules", "repair", "more", "hat", "serverinfo", "vanish", "compass", "depth", "dmtoggle",
             "enderchest", "workbench", "anvil", "grindstone", "stonecutter", "cartographytable", "smithingtable", "loom",
-            "wastebin");
+            "wastebin", "suicide");
 
     private CommandSyntax() {
     }
@@ -195,6 +198,17 @@ public final class CommandSyntax {
                     return new Slot("speed", Kind.CHOICE, SPEEDS);
                 }
                 return index == (typedKind ? 2 : 1) ? TARGET : null;
+            }
+            case "mail" -> {
+                if (index == 0) {
+                    return SLOTS.get("mail").getFirst();
+                }
+                return switch (first) {
+                    case "send" -> index == 1 ? PLAYER : index == 2 ? SLOTS.get("mail").get(2) : null;
+                    case "read" -> index == 1 ? Slot.of("page", Kind.VALUE) : null;
+                    case "clear" -> index == 1 ? Slot.choice("all|read|number", "all", "read") : null;
+                    default -> null;
+                };
             }
             case "time" -> {
                 return index == 1 && first.equals("set") ? SLOTS.get("time").get(1) : index == 0 ? SLOTS.get("time").get(0) : null;
