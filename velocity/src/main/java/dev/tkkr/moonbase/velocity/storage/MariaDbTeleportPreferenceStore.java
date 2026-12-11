@@ -44,12 +44,8 @@ public final class MariaDbTeleportPreferenceStore implements TeleportPreferenceS
     private final Map<UUID, Preference> cache = new ConcurrentHashMap<>();
     private final Set<UUID> tracked = ConcurrentHashMap.newKeySet();
 
-    /**
-     * Opens the store and imports {@code legacy}, the preferences file of a proxy that used file storage, renaming it
-     * once its settings are saved. Settings already in the database take precedence.
-     */
-    public MariaDbTeleportPreferenceStore(DataSource dataSource, AppConfig.MariaDb config, Path legacy, Logger logger)
-            throws SQLException, IOException {
+    public MariaDbTeleportPreferenceStore(DataSource dataSource, AppConfig.MariaDb config, Logger logger)
+            throws SQLException {
         this.dataSource = dataSource;
         this.logger = logger;
         table = MariaDbSocialRepository.table(config.tablePrefix + "_teleport_preferences");
@@ -65,35 +61,10 @@ public final class MariaDbTeleportPreferenceStore implements TeleportPreferenceS
                     ) ENGINE=InnoDB
                     """.formatted(table));
         }
-        importLegacy(legacy);
         executor = new ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS,
                 new ArrayBlockingQueue<>(config.maxQueuedOperations),
                 Thread.ofPlatform().name("moonbase-teleport-preferences-", 0).factory(),
                 new ThreadPoolExecutor.AbortPolicy());
-    }
-
-    private void importLegacy(Path legacy) throws SQLException, IOException {
-        if (legacy == null || Files.notExists(legacy)) {
-            return;
-        }
-        Map<UUID, Preference> stored = new TeleportPreferences(legacy).all();
-        try (Connection connection = dataSource.getConnection();
-             PreparedStatement statement = connection.prepareStatement("""
-                     INSERT IGNORE INTO %s (player_id, auto_accept, teleport_enabled, updated_at)
-                     VALUES (?, ?, ?, ?)
-                     """.formatted(table))) {
-            for (var entry : stored.entrySet()) {
-                statement.setString(1, entry.getKey().toString());
-                statement.setBoolean(2, entry.getValue().autoAccept());
-                statement.setBoolean(3, entry.getValue().enabled());
-                statement.setLong(4, System.currentTimeMillis());
-                statement.addBatch();
-            }
-            statement.executeBatch();
-        }
-        Path imported = StorageFiles.retire(legacy);
-        logger.info("Imported {} teleport preferences from {} into MariaDB and renamed the file to {}",
-                stored.size(), legacy.getFileName(), imported.getFileName());
     }
 
     @Override

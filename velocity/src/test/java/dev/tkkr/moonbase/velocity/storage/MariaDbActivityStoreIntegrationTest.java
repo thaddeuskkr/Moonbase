@@ -82,8 +82,7 @@ class MariaDbActivityStoreIntegrationTest {
     }
 
     private MariaDbActivityStore store() throws Exception {
-        return new MariaDbActivityStore(repository.dataSource(), config, directory.resolve("missing"), clock,
-                NOPLogger.NOP_LOGGER);
+        return new MariaDbActivityStore(repository.dataSource(), config, clock, NOPLogger.NOP_LOGGER);
     }
 
     /** Waits for the store's queued saves, which run in order on its single worker. */
@@ -169,40 +168,12 @@ class MariaDbActivityStoreIntegrationTest {
     }
 
     @Test
-    void importsAndRetiresTheActivityFile() throws Exception {
-        UUID player = UUID.randomUUID();
-        Path file = directory.resolve("player-activity.properties");
-        var legacy = new PlayerActivity(file, clock);
-        Object session = new Object();
-        legacy.connect(player, "Alice", "lobby", session);
-        clock.advance(42);
-        legacy.disconnect(player, session);
-        legacy.close();
-
-        try (var store = new MariaDbActivityStore(repository.dataSource(), config, file, clock,
-                NOPLogger.NOP_LOGGER)) {
-            var imported = view(store, "Alice");
-            assertFalse(imported.online());
-            assertEquals(Map.of("lobby", 42_000L), imported.serverMillis());
-        }
-        assertFalse(Files.exists(file));
-        assertTrue(Files.exists(directory.resolve("player-activity.properties.imported")));
-        try (var reopened = store()) {
-            assertNull(view(reopened, "Bob"));
-        }
-    }
-
-    @Test
     void teleportPreferencesFollowThePlayerBetweenProxies() throws Exception {
         UUID player = UUID.randomUUID();
-        Path file = directory.resolve("teleport-preferences.properties");
-        new TeleportPreferences(file).update(player, true, true);
-        try (var one = new MariaDbTeleportPreferenceStore(repository.dataSource(), config, file,
-                NOPLogger.NOP_LOGGER);
-             var two = new MariaDbTeleportPreferenceStore(repository.dataSource(), config, null,
-                     NOPLogger.NOP_LOGGER)) {
-            assertFalse(Files.exists(file));
+        try (var one = new MariaDbTeleportPreferenceStore(repository.dataSource(), config, NOPLogger.NOP_LOGGER);
+             var two = new MariaDbTeleportPreferenceStore(repository.dataSource(), config, NOPLogger.NOP_LOGGER)) {
             one.load(player);
+            assertTrue(one.update(player, true, true).toCompletableFuture().join());
             assertFalse(one.update(player, false, false).toCompletableFuture().join());
             assertTrue(one.autoAccept(player));
             assertFalse(one.allowsTeleport(player));

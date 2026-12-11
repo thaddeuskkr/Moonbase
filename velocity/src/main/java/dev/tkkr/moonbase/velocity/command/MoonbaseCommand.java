@@ -151,7 +151,13 @@ public final class MoonbaseCommand implements SimpleCommand {
     private void showHelp(CommandSource source, String[] arguments) {
         if (arguments.length == 0) {
             showVersion(source);
-            for (HelpEntry entry : availableEntries(source)) {
+            List<HelpEntry> entries = availableEntries(source);
+            // Help itself is always listed, so only it means the source can use no Moonbase command.
+            if (entries.stream().allMatch(entry -> entry.name().equals(HELP_NAME))) {
+                source.sendMessage(responses.message(ResponseKey.ROOT_NO_AVAILABLE));
+                return;
+            }
+            for (HelpEntry entry : entries) {
                 source.sendMessage(responses.message(
                         ResponseKey.ROOT_HELP_ENTRY,
                         ResponseService.text("usage", entry.help().usage())));

@@ -8,10 +8,8 @@ public enum ResponseKey {
 
     ROOT_UNKNOWN("root.unknown"),
     ROOT_NO_AVAILABLE("root.no-available"),
-    ROOT_AVAILABLE("root.available"),
     ROOT_STATUS("root.status"),
     ROOT_STATUS_HELP("root.status-help"),
-    ROOT_HELP_HEADING("root.help-heading"),
     ROOT_HELP_ENTRY("root.help-entry"),
     ROOT_HELP_USAGE("root.help-usage"),
     ROOT_HELP_UNKNOWN("root.help-unknown"),

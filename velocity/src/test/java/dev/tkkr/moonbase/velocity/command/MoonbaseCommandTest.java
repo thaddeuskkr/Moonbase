@@ -125,6 +125,21 @@ class MoonbaseCommandTest {
                 plain(messages));
     }
 
+    @Test
+    void helpSaysSoWhenNoCommandIsPermitted() throws Exception {
+        ArrayList<Component> messages = new ArrayList<>();
+        MoonbaseCommand root = new MoonbaseCommand(List.of(
+                child("reload", "moonbase.command.reload", invocation -> {
+                }, "/moonbase reload", "Reload the configuration.")),
+                "0.8.1", responses());
+
+        root.execute(invocation(capturingSource(messages), "moonbase", "help"));
+
+        assertEquals(List.of(
+                "Moonbase » Running Moonbase v0.8.1 by thaddeuskkr",
+                "Moonbase » You do not have permission to use any Moonbase commands."), plain(messages));
+    }
+
     private ResponseService responses() throws Exception {
         AppConfig config = new ConfigLoader().load(directory);
         return new ResponseService(config.formats.responsePrefix, config.messages);

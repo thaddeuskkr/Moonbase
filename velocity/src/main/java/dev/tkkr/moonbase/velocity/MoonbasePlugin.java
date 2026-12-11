@@ -453,19 +453,19 @@ public final class MoonbasePlugin {
      * them, and in this proxy's data directory otherwise.
      */
     private ActivityStore createActivityStore(AppConfig config) throws Exception {
-        Path file = dataDirectory.resolve("player-activity.properties");
         if (repository instanceof MariaDbSocialRepository mariadb) {
-            return new MariaDbActivityStore(mariadb.dataSource(), config.mariadb, file, Clock.systemUTC(), logger);
+            return new MariaDbActivityStore(mariadb.dataSource(), config.mariadb, Clock.systemUTC(), logger);
         }
-        return new FileActivityStore(new PlayerActivity(file, Clock.systemUTC()));
+        return new FileActivityStore(new PlayerActivity(dataDirectory.resolve("player-activity.properties"),
+                Clock.systemUTC()));
     }
 
     private TeleportPreferenceStore createTeleportPreferences(AppConfig config) throws Exception {
-        Path file = dataDirectory.resolve("teleport-preferences.properties");
         if (repository instanceof MariaDbSocialRepository mariadb) {
-            return new MariaDbTeleportPreferenceStore(mariadb.dataSource(), config.mariadb, file, logger);
+            return new MariaDbTeleportPreferenceStore(mariadb.dataSource(), config.mariadb, logger);
         }
-        return new FileTeleportPreferenceStore(new TeleportPreferences(file));
+        return new FileTeleportPreferenceStore(new TeleportPreferences(
+                dataDirectory.resolve("teleport-preferences.properties")));
     }
 
     private MessageTransport createTransport(AppConfig config) {

@@ -25,10 +25,7 @@ public final class ConfigLoader {
         var messages = YamlDefaults.read(dataDirectory, "messages.yml");
         JsonNode root = mapper.readTree(settings.contents());
         AppConfig config = mapper.treeToValue(root, AppConfig.class);
-        Path originalSettings = dataDirectory.resolve("config.yml");
-        JsonNode previous = settings.changed() && Files.isRegularFile(originalSettings)
-                ? mapper.readTree(originalSettings.toFile()) : root;
-        migrateLifecycleNotifications(previous, config);
+        restoreBlankFormats(config);
         config.messages = loadMessages(mapper.readTree(messages.contents()));
         String mariaUrl = System.getenv("MOONBASE_MARIADB_URL");
         if (mariaUrl != null && !mariaUrl.isBlank()) {
@@ -52,19 +49,8 @@ public final class ConfigLoader {
         return config;
     }
 
-    private static void migrateLifecycleNotifications(JsonNode root, AppConfig config) {
-        if (!root.has("notifications") && config.notifications != null) {
-            JsonNode formats = root.path("formats");
-            config.notifications.localJoin = legacyNotificationEnabled(
-                    formats, "join", config.formats.join, true);
-            config.notifications.localLeave = legacyNotificationEnabled(
-                    formats, "leave", config.formats.leave, true);
-            config.notifications.globalJoin = legacyNotificationEnabled(
-                    formats, "global-join", config.formats.globalJoin, false);
-            config.notifications.globalLeave = legacyNotificationEnabled(
-                    formats, "global-leave", config.formats.globalLeave, false);
-        }
-
+    /** Notifications are turned off with their toggles, so a blank format falls back to the bundled one. */
+    private static void restoreBlankFormats(AppConfig config) {
         AppConfig.Formats defaults = new AppConfig.Formats();
         config.formats.join = nonBlankOrDefault(config.formats.join, defaults.join);
         config.formats.leave = nonBlankOrDefault(config.formats.leave, defaults.leave);
@@ -74,18 +60,6 @@ public final class ConfigLoader {
                 config.formats.globalLeave, defaults.globalLeave);
         config.formats.serverSwitch = nonBlankOrDefault(
                 config.formats.serverSwitch, defaults.serverSwitch);
-    }
-
-    private static boolean legacyNotificationEnabled(
-            JsonNode formats,
-            String key,
-            String value,
-            boolean defaultEnabled
-    ) {
-        if (!formats.isObject() || !formats.has(key)) {
-            return defaultEnabled;
-        }
-        return value != null && !value.isBlank();
     }
 
     private static String nonBlankOrDefault(String value, String defaultValue) {

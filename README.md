@@ -30,7 +30,7 @@ The configuration endpoint sends authenticated backend settings and templates. V
 
 `/moonbase reload` updates templates and supported settings. Updates insert missing YAML keys without replacing existing values or comments. Backends fetch the updated settings automatically. Chat and player notification formats support `<moonbase_prefix>` alongside LuckPerms' `<prefix>` and `<suffix>`. Set command feedback's `formats.response-prefix` to an empty string to omit it.
 
-For a single proxy, groups, invites, player channel preferences, ignores, playtime, last-seen records, and teleport preferences use local files by default. Set `mariadb.enabled` to keep all of them in MariaDB, which lets several proxies share them. On its first start with MariaDB, Velocity imports `player-activity.properties` and `teleport-preferences.properties` and renames each with an `.imported` suffix. If `mariadb.fallback-to-memory` takes effect, social data stays in memory while playtime and teleport preferences use the local files. RabbitMQ remains configurable for multi-proxy chat. Runtime files are separate from operator configuration.
+For a single proxy, groups, invites, player channel preferences, ignores, playtime, last-seen records, and teleport preferences use local files by default. Set `mariadb.enabled` to keep all of them in MariaDB, which lets several proxies share them. If `mariadb.fallback-to-memory` takes effect, social data stays in memory while playtime and teleport preferences use the local files. RabbitMQ remains configurable for multi-proxy chat. Runtime files are separate from operator configuration.
 
 ## Fabric settings
 

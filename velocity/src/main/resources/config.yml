@@ -117,8 +117,7 @@ external-placeholders:
 
 mariadb:
   # Stores social data, playtime, last-seen records, and teleport preferences. Proxies that share
-  # the database share these records. The first start imports player-activity.properties and
-  # teleport-preferences.properties and renames each with an .imported suffix.
+  # the database share these records.
   enabled: false
   fallback-to-memory: false
   # MOONBASE_MARIADB_URL, MOONBASE_MARIADB_USERNAME, and MOONBASE_MARIADB_PASSWORD

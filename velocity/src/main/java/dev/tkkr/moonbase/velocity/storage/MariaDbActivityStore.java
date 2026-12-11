@@ -103,19 +103,14 @@ public final class MariaDbActivityStore implements ActivityStore {
     private final Map<UUID, Row> departures = new HashMap<>();
     private boolean failing;
 
-    /**
-     * Opens the store and imports {@code legacy}, the activity file of a proxy that used file storage, renaming it
-     * once its records are saved.
-     */
-    public MariaDbActivityStore(DataSource dataSource, AppConfig.MariaDb config, Path legacy, Clock clock,
-                                Logger logger) throws SQLException, IOException {
+    public MariaDbActivityStore(DataSource dataSource, AppConfig.MariaDb config, Clock clock, Logger logger)
+            throws SQLException {
         this.dataSource = dataSource;
         this.clock = clock;
         this.logger = logger;
         activityTable = MariaDbSocialRepository.table(config.tablePrefix + "_player_activity");
         playtimeTable = MariaDbSocialRepository.table(config.tablePrefix + "_playtime");
         initializeSchema();
-        importLegacy(legacy);
         executor = new ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS,
                 new ArrayBlockingQueue<>(config.maxQueuedOperations),
                 Thread.ofPlatform().name("moonbase-activity-", 0).factory(), new ThreadPoolExecutor.AbortPolicy());
@@ -147,24 +142,6 @@ public final class MariaDbActivityStore implements ActivityStore {
                     ) ENGINE=InnoDB
                     """.formatted(playtimeTable));
         }
-    }
-
-    private void importLegacy(Path legacy) throws SQLException, IOException {
-        if (legacy == null || Files.notExists(legacy)) {
-            return;
-        }
-        List<PlayerActivity.View> views = new PlayerActivity(legacy, clock).all();
-        Map<UUID, Map<String, Long>> playtime = new HashMap<>();
-        List<Row> rows = new ArrayList<>();
-        for (PlayerActivity.View view : views) {
-            playtime.put(view.id(), view.serverMillis());
-            rows.add(new Row(view.id(), view.name(), view.server(), view.lastSeen().toEpochMilli(), false, false,
-                    UUID.randomUUID()));
-        }
-        write(new Batch(playtime, rows));
-        Path imported = StorageFiles.retire(legacy);
-        logger.info("Imported {} player activity records from {} into MariaDB and renamed the file to {}",
-                views.size(), legacy.getFileName(), imported.getFileName());
     }
 
     @Override
