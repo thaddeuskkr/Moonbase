@@ -86,7 +86,7 @@ class MoonbaseCommandTest {
         root.execute(invocation(capturingSource(messages, "moonbase.command.channel"), "moonbase"));
 
         assertEquals(List.of(
-                "Moonbase » Running Moonbase v0.8.1 by thaddeuskkr",
+                "Moonbase » Running Moonbase v0.8.1 by tkkr",
                 "Moonbase » Use /moonbase help to view available commands."), plain(messages));
     }
 
@@ -104,7 +104,7 @@ class MoonbaseCommandTest {
         root.execute(invocation(source, "moonbase", "help"));
 
         assertEquals(List.of(
-                "Moonbase » Running Moonbase v0.8.1 by thaddeuskkr",
+                "Moonbase » Running Moonbase v0.8.1 by tkkr",
                 "Moonbase » /moonbase channel [channel] [player]",
                 "Moonbase » /moonbase help [command]"), plain(messages));
 
@@ -136,7 +136,7 @@ class MoonbaseCommandTest {
         root.execute(invocation(capturingSource(messages), "moonbase", "help"));
 
         assertEquals(List.of(
-                "Moonbase » Running Moonbase v0.8.1 by thaddeuskkr",
+                "Moonbase » Running Moonbase v0.8.1 by tkkr",
                 "Moonbase » You do not have permission to use any Moonbase commands."), plain(messages));
     }
 

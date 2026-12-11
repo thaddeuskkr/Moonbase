@@ -13,7 +13,7 @@ me:
 root:
   unknown: '<red>Invalid command.</red>'
   no-available: '<red>You do not have permission to use any Moonbase commands.</red>'
-  status: '<gray>Running <color:#cba6f7>Moonbase v<version></color> by thaddeuskkr</gray>'
+  status: '<gray>Running <color:#cba6f7>Moonbase v<version></color> by tkkr</gray>'
   status-help: '<gray>Use <green>/moonbase help</green> to view available commands.</gray>'
   help-entry: '<green><usage></green>'
   help-usage: '<red>Usage: /moonbase help [command]</red>'
