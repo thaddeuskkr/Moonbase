@@ -252,7 +252,7 @@ public final class MoonbasePlugin {
             repository = createRepository(config);
             responses = new ResponseService(
                     config.formats.responsePrefix, config.messages);
-            access = new VelocityAccessController(config.libertyBans.failClosed);
+            access = new VelocityAccessController(proxy, config.libertyBans.failClosed);
             states = new PlayerStateService(repository, channels, config.defaultChannel,
                     config.rabbitmq.enabled && repository instanceof MariaDbSocialRepository);
             ChatRouter router = new ChatRouter(

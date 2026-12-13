@@ -1,6 +1,7 @@
 package dev.tkkr.moonbase.velocity.integration;
 
 import com.velocitypowered.api.proxy.Player;
+import com.velocitypowered.api.proxy.ProxyServer;
 import dev.tkkr.moonbase.velocity.Permissions;
 import dev.tkkr.moonbase.core.model.AccessDecision;
 import dev.tkkr.moonbase.core.model.DenialReason;
@@ -8,6 +9,7 @@ import dev.tkkr.moonbase.core.model.SenderContext;
 import dev.tkkr.moonbase.core.service.AccessController;
 import net.luckperms.api.LuckPerms;
 import net.luckperms.api.LuckPermsProvider;
+import net.luckperms.api.context.Context;
 import net.luckperms.api.context.MutableContextSet;
 import net.luckperms.api.model.user.User;
 import net.luckperms.api.query.QueryMode;
@@ -16,15 +18,21 @@ import space.arim.libertybans.api.LibertyBans;
 import space.arim.libertybans.api.NetworkAddress;
 import space.arim.omnibus.OmnibusProvider;
 
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 
 public final class VelocityAccessController implements AccessController {
+    private final ProxyServer proxy;
     private final LuckPerms luckPerms;
     private final LibertyBans libertyBans;
     private volatile boolean failClosed;
 
-    public VelocityAccessController(boolean failClosed) {
+    public VelocityAccessController(ProxyServer proxy, boolean failClosed) {
+        this.proxy = Objects.requireNonNull(proxy, "proxy");
         this.luckPerms = LuckPermsProvider.get();
         this.libertyBans = OmnibusProvider.getOmnibus().getRegistry()
                 .getProvider(LibertyBans.class)
@@ -47,7 +55,8 @@ public final class VelocityAccessController implements AccessController {
         if (user == null) {
             return CompletableFuture.completedFuture(AccessDecision.deny(DenialReason.NOT_READY));
         }
-        QueryOptions options = queryOptions(sender.serverId(), sender.backendContext());
+        QueryOptions options = queryOptions(proxy.getPlayer(sender.playerId()).orElse(null),
+                sender.serverId(), sender.backendContext());
         var permissionData = user.getCachedData().getPermissionData(options);
         boolean allowed = permission == null || permission.isBlank()
                 || permissionData.checkPermission(permission).asBoolean()
@@ -110,17 +119,30 @@ public final class VelocityAccessController implements AccessController {
         }
     }
 
-    private static QueryOptions queryOptions(Player player) {
+    private QueryOptions queryOptions(Player player) {
         String serverId = player.getCurrentServer()
                 .map(connection -> connection.getServerInfo().getName())
                 .orElse("unknown");
-        return queryOptions(serverId, java.util.Map.of());
+        return queryOptions(player, serverId, Map.of());
     }
 
-    private static QueryOptions queryOptions(String serverId, java.util.Map<String, String> backendContexts) {
+    /**
+     * Builds the contexts Moonbase checks permissions in. They start from the contexts LuckPerms calculates for the
+     * player, so contexts registered by other plugins apply to Moonbase's checks too, when the player is connected
+     * to this proxy. Moonbase keeps its own convention for {@code server}: the name of the backend the player is on,
+     * rather than the proxy's static LuckPerms server name, so existing {@code server=<backend>} rules keep matching.
+     * Only the context set is taken from LuckPerms; the query flags stay at their defaults.
+     */
+    private QueryOptions queryOptions(Player player, String serverId, Map<String, String> backendContexts) {
+        List<Map.Entry<String, String>> calculated = new ArrayList<>();
+        if (player != null) {
+            for (Context context : luckPerms.getContextManager().getContext(player)) {
+                calculated.add(Map.entry(context.getKey(), context.getValue()));
+            }
+        }
         MutableContextSet contexts = MutableContextSet.create();
-        contexts.add("server", serverId);
-        backendContexts.forEach(contexts::add);
+        PermissionContexts.merge(calculated, serverId, backendContexts)
+                .forEach(entry -> contexts.add(entry.getKey(), entry.getValue()));
         return QueryOptions.builder(QueryMode.CONTEXTUAL).context(contexts).build();
     }
 }
