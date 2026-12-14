@@ -240,11 +240,22 @@ jobs:
             echo "GitHub release $RELEASE_TAG already exists."
             exit 0
           fi
+          version="${RELEASE_TAG#v}"
+          mkdir -p build/unversioned
+          for jar in build/releases/Moonbase-*.jar; do
+            name="$(basename "$jar")"
+            suffix="-$version.jar"
+            if [[ "$name" != *"$suffix" ]]; then
+              echo "$name does not end in $suffix." >&2
+              exit 1
+            fi
+            cp "$jar" "build/unversioned/${name%"$suffix"}.jar"
+          done
           args=()
           if [[ "$RELEASE_TAG" == *-* ]]; then
             args+=(--prerelease)
           fi
-          gh release create "$RELEASE_TAG" build/releases/Moonbase-*.jar "${args[@]}" \
+          gh release create "$RELEASE_TAG" build/releases/Moonbase-*.jar build/unversioned/Moonbase-*.jar "${args[@]}" \
             --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" \
             --title "Moonbase $RELEASE_TAG" \

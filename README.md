@@ -12,6 +12,14 @@ Moonbase adds chat and server utilities to a Velocity network, or to a single se
 
 Each Fabric, Forge, and NeoForge jar also runs on its minor version's patch releases. For example, `Moonbase-Fabric-26.1` runs on 26.1, 26.1.1, and 26.1.2. Paper 26.1.1 (build 29) fails to create a world even without plugins, so use 26.1.2 or later. Forge 65.1.7 fails to start a dedicated server even without mods, so use 65.1.6 on 26.2. Upgrade Velocity and its backend jars together.
 
+### Latest release links
+
+Each GitHub release also carries every jar without the version in its name. These links always download the newest jar from the latest release:
+
+- `https://github.com/thaddeuskkr/Moonbase/releases/latest/download/Moonbase-Velocity.jar`
+- `https://github.com/thaddeuskkr/Moonbase/releases/latest/download/Moonbase-Paper.jar`
+- `https://github.com/thaddeuskkr/Moonbase/releases/latest/download/Moonbase-Fabric-26.4.jar`, and likewise `Moonbase-Forge-26.N.jar` and `Moonbase-NeoForge-26.N.jar` for each minor version
+
 ## Velocity network
 
 1. Put Moonbase, LuckPerms, and LibertyBans in Velocity's `plugins` directory. Put the matching Moonbase jar in each backend's `plugins` or `mods` directory.
