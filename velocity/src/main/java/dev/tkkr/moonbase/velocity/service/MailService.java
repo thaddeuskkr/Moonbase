@@ -5,6 +5,7 @@ import com.velocitypowered.api.event.Subscribe;
 import com.velocitypowered.api.event.player.ServerPostConnectEvent;
 import com.velocitypowered.api.proxy.Player;
 import com.velocitypowered.api.proxy.ProxyServer;
+import dev.tkkr.moonbase.utility.ClickArguments;
 import dev.tkkr.moonbase.utility.MailCommands;
 import dev.tkkr.moonbase.utility.MailStore;
 import dev.tkkr.moonbase.utility.UtilitySettings;
@@ -137,7 +138,8 @@ public final class MailService implements AutoCloseable {
             @Override
             public void delivered(MailCommands.Recipient recipient) {
                 proxy.getPlayer(recipient.id()).ifPresent(online -> online.sendMessage(responses.backend("mail-received",
-                        "<yellow>You have new mail from <player>. Use /mail read to read it.</yellow>",
+                        "<yellow>You have new mail from <player>. Use "
+                        + ClickArguments.run("/mail read", "green") + " to read it.</yellow>",
                         ResponseService.text("player", player.getUsername()))));
             }
         };

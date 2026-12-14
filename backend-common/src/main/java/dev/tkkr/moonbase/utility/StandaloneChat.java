@@ -141,7 +141,9 @@ public final class StandaloneChat<P> {
                                 "<green>Direct messages are now enabled. Other players can message you.</green>", Map.of());
                     } else {
                         tell(sender, "dmtoggle-disabled",
-                                "<yellow>Direct messages are now disabled. Use /dmtoggle to turn them back on.</yellow>", Map.of());
+                                "<yellow>Direct messages are now disabled. Use "
+                                + ClickArguments.run("/dmtoggle", "green") + " to turn them back on.</yellow>",
+                                Map.of());
                     }
                 }
                 case "socialspy" -> spy(sender, args);
@@ -343,7 +345,8 @@ public final class StandaloneChat<P> {
             public void delivered(MailCommands.Recipient recipient) {
                 P online = platform.find(recipient.id());
                 if (online != null) {
-                    tell(online, "mail-received", "<yellow>You have new mail from <player>. Use /mail read to read it.</yellow>",
+                    tell(online, "mail-received", "<yellow>You have new mail from <player>. Use "
+                            + ClickArguments.run("/mail read", "green") + " to read it.</yellow>",
                             Map.of("player", name));
                 }
             }
@@ -427,7 +430,8 @@ public final class StandaloneChat<P> {
                     return;
                 }
                 done(state.invite(group.id(), actor, platform.id(invited), clock.instant().plus(Duration.ofMinutes(5))));
-                tell(invited, "standalone-invite", "<yellow><sender> invited you to <group>. Use /group accept <group>.</yellow>",
+                tell(invited, "standalone-invite", "<yellow><sender> invited you to <group>. Use "
+                        + ClickArguments.run("/group accept <group>", "green") + ".</yellow>",
                         Map.of("sender", platform.name(sender), "group", group.name()));
                 groupNotice(sender, "Invitation sent to " + platform.name(invited) + ".");
             }
@@ -526,7 +530,9 @@ public final class StandaloneChat<P> {
 
 
     private void usage(P player, String command) {
-        tell(player, "standalone-usage", "<gray>Usage: <command></gray>", Map.of("command", command));
+        tell(player, "standalone-usage", "<gray>Usage: " + ClickArguments.suggest("<suggestion>", "<command>")
+                + "</gray>",
+                Map.of("command", command, "suggestion", ClickArguments.suggestion(command)));
     }
 
     private void unavailable(P player) {

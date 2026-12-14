@@ -25,6 +25,7 @@ class UtilityCommandsFeedbackTest {
     private final Player bob = new Player(UUID.randomUUID(), "Bob");
     private final List<String> output = new ArrayList<>();
     private final List<String> addressed = new ArrayList<>();
+    private final List<String> clicks = new ArrayList<>();
     private final AtomicReference<UtilityCommands.Position> position =
             new AtomicReference<>(new UtilityCommands.Position("world", 1, 64, 2, 0, 0));
     private final AtomicReference<BackendSettings> settings = new AtomicReference<>(new BackendSettings("", true, Map.of()));
@@ -247,6 +248,7 @@ class UtilityCommandsFeedbackTest {
                 "Bob: To deny this request, type /tpdeny.", "Bob: This request will timeout after 60 seconds.",
                 "Bob: Teleport request accepted.", "Alice: Bob accepted your teleport request.",
                 "Alice: Teleported you to Bob."), addressed);
+        assertEquals(List.of("Alice: /tpacancel Bob", "Bob: /tpaccept Alice", "Bob: /tpdeny Alice"), clicks);
     }
 
     @Test
@@ -466,7 +468,13 @@ class UtilityCommandsFeedbackTest {
                         default -> null;
                     };
                     case "message" -> {
-                        String text = ((String) args[2]).replaceAll("</?(green|yellow|red|gray)>", "");
+                        String text = ClickArguments.inline((String) args[2], (Map<String, String>) args[3]);
+                        var click = java.util.regex.Pattern.compile("<click:run_command:\"?([^\"<>]*)\"?>").matcher(text);
+                        while (click.find()) {
+                            clicks.add(((Player) args[0]).name() + ": " + click.group(1));
+                        }
+                        text = text.replaceAll("<(click|hover):(\"[^\"]*\"|[^<>\"])*>|</(click|hover)>", "")
+                                .replaceAll("</?(green|yellow|red|gray|white)>", "");
                         for (var value : ((Map<String, String>) args[3]).entrySet()) {
                             text = text.replace("<" + value.getKey() + ">", value.getValue());
                         }

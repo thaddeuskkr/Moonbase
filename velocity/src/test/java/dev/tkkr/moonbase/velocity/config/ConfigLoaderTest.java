@@ -74,7 +74,7 @@ class ConfigLoaderTest {
         assertEquals("<yellow><user> left <old_server> and joined <new_server>.</yellow>",
                 config.formats.serverSwitch);
         assertTrue(messages.contains("no-permission:"));
-        assertTrue(messages.contains("Usage: /me <action>"));
+        assertTrue(messages.contains("/me <action></hover></click> (maximum <max_length> characters)"));
         assertTrue(messages.contains("invite-received:"));
         assertTrue(messages.contains("invite-members:"));
         assertTrue(messages.contains("coordinate-failed:"));
@@ -293,7 +293,8 @@ class ConfigLoaderTest {
                 upgraded.coordinates.placeholders);
         assertEquals("<color:#8caaee>[<x>, <y>, <z>]</color>",
                 upgraded.coordinates.format);
-        assertEquals("<red>Usage: /me <action> (maximum <max_length> characters)</red>",
+        assertEquals("<red>Usage: <click:suggest_command:\"/me \"><hover:show_text:\"Click to fill in /me\">"
+                        + "/me <action></hover></click> (maximum <max_length> characters)</red>",
                 upgraded.messages.template(ResponseKey.ME_USAGE));
         assertEquals("<red>Your coordinates could not be shared. Please try again.</red>",
                 upgraded.messages.template(ResponseKey.FEEDBACK_COORDINATE_FAILED));
@@ -329,6 +330,23 @@ class ConfigLoaderTest {
         new ConfigLoader().load(directory);
         assertEquals(updatedConfig, Files.readString(configPath));
         assertEquals(updatedMessages, Files.readString(messagesPath));
+    }
+
+    @Test
+    void unchangedEarlierMessageDefaultsAreUpgradedAndCustomValuesKept() throws Exception {
+        new ConfigLoader().load(directory);
+        Path messagesPath = directory.resolve("messages.yml");
+        String current = Files.readString(messagesPath);
+        Files.writeString(messagesPath, current
+                .replaceFirst("(?m)^  request-accept-hint: .*$", "  request-accept-hint: '<gray>To teleport, type /tpaccept.</gray>'")
+                .replaceFirst("(?m)^  request-deny-hint: .*$", "  request-deny-hint: '<gray>Custom deny.</gray>'"));
+
+        AppConfig config = new ConfigLoader().load(directory);
+
+        assertTrue(config.messages.templates().get("backend.request-accept-hint")
+                .contains("<click:run_command:\"/tpaccept <player>\">"));
+        assertEquals("<gray>Custom deny.</gray>", config.messages.templates().get("backend.request-deny-hint"));
+        assertTrue(Files.readString(messagesPath).contains("<gray>Custom deny.</gray>"));
     }
 
     @Test

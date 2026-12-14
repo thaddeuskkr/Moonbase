@@ -26,8 +26,9 @@ public final class MailCommands {
     public static final int PAGE_SIZE = 8;
     private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", Locale.ROOT)
             .withZone(ZoneOffset.UTC);
-    private static final String USAGE = "<red>Usage: /mail [read [page]], /mail send <player> <message>, or "
-            + "/mail clear [all|read|number]</red>";
+    private static final String USAGE = "<red>Usage: " + ClickArguments.suggest("/mail read ", "/mail [read [page]]")
+            + ", " + ClickArguments.suggest("/mail send ", "/mail send <player> <message>") + ", or "
+            + ClickArguments.suggest("/mail clear ", "/mail clear [all|read|number]") + "</red>";
 
     /** A player who has joined before and can receive mail. */
     public record Recipient(UUID id, String name) {
@@ -94,8 +95,9 @@ public final class MailCommands {
     public CompletionStage<Void> joined(UUID player, Sender messages) {
         return store.unread(player, limits.get()).thenAccept(count -> {
             if (count > 0) {
-                messages.send("mail-unread", "<yellow>You have <count> unread mail message(s). Use /mail read to "
-                        + "read them.</yellow>", Map.of("count", Integer.toString(count)));
+                messages.send("mail-unread", "<yellow>You have <count> unread mail message(s). Use "
+                        + ClickArguments.run("/mail read", "green") + " to read them.</yellow>",
+                        Map.of("count", Integer.toString(count)));
             }
         }).exceptionally(failure -> {
             logger.accept("Could not check Moonbase mail for " + player + ": " + failure);
@@ -147,11 +149,17 @@ public final class MailCommands {
                 }
             }
             if (page < pages) {
-                sender.send("mail-next", "<gray>Use <command> for the next page.</gray>",
+                sender.send("mail-next", "<gray>Use " + ClickArguments.run("<command>", "green")
+                        + " for the next page.</gray>",
                         Map.of("command", "/mail read " + (page + 1)));
             } else {
-                sender.send("mail-clear-hint", "<gray>Use /mail clear to delete all of your mail, /mail clear read for "
-                        + "the messages you have read, or /mail clear <number> for one.</gray>", Map.of());
+                sender.send("mail-clear-hint", "<gray>Use "
+                        + ClickArguments.suggest("/mail clear", "/mail clear", "green")
+                        + " to delete all of your mail, "
+                        + ClickArguments.suggest("/mail clear read", "/mail clear read", "green")
+                        + " for the messages you have read, or "
+                        + ClickArguments.suggest("/mail clear ", "/mail clear <number>", "green") + " for one.</gray>",
+                        Map.of());
             }
             return opened.isEmpty() ? done() : store.markRead(sender.id(), opened);
         });

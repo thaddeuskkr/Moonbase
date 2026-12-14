@@ -66,7 +66,7 @@ Fabric, Forge, and NeoForge build one target per minor version (26.1 through 26.
 - Keep adapter sources and optional version-specific source sets in the shared platform directory. Resolve them from the repository root in the shared build script. Target directories hold build outputs and Gradle state.
 - Keep the shadow jar for Velocity and the runtime jar for each backend. The root `releaseArtifacts` task stages the current version under `build/releases`. Upgrade linked artifacts together when a change affects the wire protocol.
 - Maintain the per-version adapters. Paper and Purpur share an artifact. Check Forge and NeoForge on their own runtimes. Forge currently uses Proxy Compatible Forge for Velocity forwarding. Moonbase provides modern forwarding on Fabric and NeoForge.
-- Preserve license notices when reusing upstream code and include the applicable notice in the shipped jars.
+- Preserve license notices when reusing upstream code and include the applicable notice in the shipped jars. The root build copies the MIT notices into the jars from the README's `### Third-party MIT notices` block, so keep that heading and its `text` fence.
 
 ## Verification and GitHub Actions
 
@@ -74,6 +74,49 @@ Fabric, Forge, and NeoForge build one target per minor version (26.1 through 26.
 - Put shared backend logic tests where their source is compiled into the test classpath, typically in `velocity/src/test`. Exercise native hooks in the platform suites or a dedicated-server smoke test. Optional MariaDB tests skip when their test database details are absent.
 - `.github/workflows/ci.yml` runs on main pushes, pull requests, and manual dispatch. The planning job emits the platform matrix. Build jobs independently run checks and stage one jar each. The assembly job verifies the set and attaches an `Moonbase` artifact to the run. Release jobs use that artifact after the checks pass.
 - For integration changes, check standalone operation and a linked Velocity network when relevant. For a new backend version, check startup, forwarding, signed-input behavior, and a representative cross-backend operation. State which runtime and authentication mode you verified.
+
+## Implementation notes
+
+- Proxy teleports to another server switch the moving player to the destination backend first, then teleport on arrival. Cross-server `/back` lasts for the proxy session. Offline teleports use positions saved on the player's last backend.
+- Velocity checkpoints network playtime every 30 seconds. Tracking starts when a version with activity tracking is installed; earlier time is not backfilled.
+- The cross-server compatibility check:
+  - Each linked backend reports what a client needs to join it, with its regular configuration requests. That covers modded blocks, items, entities, menus, particles, effects, data components, and command argument types, each with the version of the mod that adds it.
+  - Velocity allows a teleport only when the destination needs nothing the origin lacks.
+  - It then pings the destination as the player's protocol version and refuses if the reported version differs. Servers with ViaVersion that accept the version pass.
+  - Paper and Purpur report no modded content. A backend without a report (starting, older Moonbase, or unlinked) is refused.
+  - A client that disconnects itself during a switch cannot be kept connected, which is the case the check exists to prevent.
+- Reply templates support click tags. Complete commands use `run_command`; commands that need arguments use `suggest_command` with the words before the first argument (`ClickArguments.suggestion`). Destructive complete commands such as `/mail clear` suggest rather than run.
+  - `ClickArguments.inline` fills placeholders inside quoted click arguments before MiniMessage or `UtilityMessageRenderer` parses the template, because MiniMessage does not resolve placeholders there.
+  - Java fallbacks build the same tags with `ClickArguments.run` and `ClickArguments.suggest`.
+- `YamlDefaults.SUPERSEDED` lists earlier bundled `messages.yml` defaults. On load, a value still equal to an earlier default is replaced with the current one; operator-edited values are kept. Add the old value there whenever you change a bundled template.
+
+## Verification record
+
+Update this record when you verify a runtime. Keep known-broken upstream builds in the README's compatibility notes too.
+
+Local smoke tests used simulated clients through Velocity:
+- They verified chat, TPA, `/playtime`, and `/seen` on Paper/Purpur, Fabric, Forge, and NeoForge.
+- The Paper–Fabric 26.3 run also covered signed-command cancellation, social spy, vanish, teleport opt-out, cross-server `/back`, and offline teleport into an empty backend.
+- The Fabric 26.4 run used a single backend through Velocity.
+- The Forge test used Forge 66.1.11 with Proxy Compatible Forge 1.3.1. The NeoForge test used Moonbase's built-in forwarding.
+- Standalone Paper and Fabric 26.3 runs covered playtime, logout lookup, local teleport commands, saved homes, and item and world utilities.
+
+Standalone offline-mode dedicated servers tested the per-minor jars on each loader's release builds:
+- A test client joined each server and ran 20 utility commands, and a test-only mod force-applied every Moonbase mixin.
+- Fabric, Forge, and NeoForge passed on 26.1, 26.1.1, 26.1.2, 26.2, 26.3, and 26.4. The Paper jar passed on 26.1.2, 26.2, 26.3, and 26.4.
+- The 26.4 runs also loaded a data-pack function that uses `/tp`, `/teleport`, and `/list`.
+- Forge 26.4 used 67.0.0, and NeoForge 26.4 used 26.4.0.4-beta and 26.4.0.9-beta.
+- The Forge 26.2 run used 65.1.6, because Forge 65.1.7 fails to start a dedicated server even without mods. Paper 26.1.1 (build 29) fails to create a world even without plugins.
+- A longer Fabric 26.4 run compared an op and a non-op player, the console, data-pack functions, `/reload`, and server-side suggestions against the same server without Moonbase. Vanilla results and function loading matched. A Prism Launcher 26.4 client joined and received the command tree for both permission levels.
+
+Real Prism Launcher clients authenticated through Velocity with profile-key enforcement enabled:
+- They verified signed-command cancellation on Paper 26.3, and signed-command rewriting on Paper 26.3, Fabric 26.3, and Fabric 26.4.
+- The Paper–Fabric 26.3 network also verified cross-server TPA, `/back`, activity tracking, and vanish in the client tab list.
+- Paper's read-only `/invsee` and Fabric's unlimited-block placement were checked in-game.
+- A controlled test reproduced global chat loss during the Velocity configuration phase. With Moonbase's per-connection buffer, the same message arrived once after the phase completed.
+- With TAB 6.2.1 on the proxy, a remote vanished player stayed out of the observer's global tab list across a backend switch and reappeared on unvanish.
+
+Clickable command replies (`ClickArguments`) passed unit tests and the full build but have not been checked in a real client.
 
 ## Publishing
 

@@ -2,6 +2,7 @@ package dev.tkkr.moonbase.paper;
 
 import dev.tkkr.moonbase.link.BackendLink;
 import dev.tkkr.moonbase.link.BackendActions;
+import dev.tkkr.moonbase.utility.ClickArguments;
 import dev.tkkr.moonbase.utility.UtilityCommands;
 import dev.tkkr.moonbase.utility.CommandSyntax;
 import dev.tkkr.moonbase.utility.CommandTree;
@@ -878,6 +879,6 @@ final class PaperUtilities implements UtilityCommands.Platform<Player>, Listener
     public void message(Player player, String prefix, String template, Map<String, String> values) {
         TagResolver replacements = TagResolver.resolver(values.entrySet().stream()
                 .map(value -> Placeholder.unparsed(value.getKey(), value.getValue())).toList());
-        player.sendMessage(MINI.deserialize(prefix).append(MINI.deserialize(template, replacements)));
+        player.sendMessage(MINI.deserialize(prefix).append(MINI.deserialize(ClickArguments.inline(template, values), replacements)));
     }
 }

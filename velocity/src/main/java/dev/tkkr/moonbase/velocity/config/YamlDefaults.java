@@ -21,6 +21,123 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 record YamlDefaults(Path path, String contents, boolean changed) {
+    /**
+     * Earlier bundled values, by file and dotted key. A value still equal to its earlier default was never
+     * customised, so it is replaced with the current default.
+     */
+    private static final Map<String, Map<String, String>> SUPERSEDED = Map.of("messages.yml", Map.ofEntries(
+            Map.entry("root.status-help",
+                    "<gray>Use <green>/moonbase help</green> to view available commands.</gray>"),
+            Map.entry("dm-toggle.disabled",
+                    "<green>Direct messages are now disabled. Use /dmtoggle to turn them back on.</green>"),
+            Map.entry("group.status-none",
+                    "<gray>You are not in a group. Use /group list to browse public groups.</gray>"),
+            Map.entry("backend.standalone-invite",
+                    "<yellow><sender> invited you to <group>. Use /group accept <group>.</yellow>"),
+            Map.entry("backend.dmtoggle-disabled",
+                    "<yellow>Direct messages are now disabled. Use /dmtoggle to turn them back on.</yellow>"),
+            Map.entry("backend.playtime-top-next",
+                    "<gray>Use <command> for the next page.</gray>"),
+            Map.entry("backend.mail-next",
+                    "<gray>Use <command> for the next page.</gray>"),
+            Map.entry("backend.mail-received",
+                    "<yellow>You have new mail from <player>. Use /mail read to read it.</yellow>"),
+            Map.entry("backend.mail-unread",
+                    "<yellow>You have <count> unread mail message(s). Use /mail read to read them.</yellow>"),
+            Map.entry("backend.request-cancel-hint",
+                    "<gray>To cancel this request, type /tpacancel.</gray>"),
+            Map.entry("backend.request-accept-hint",
+                    "<gray>To teleport, type /tpaccept.</gray>"),
+            Map.entry("backend.request-deny-hint",
+                    "<gray>To deny this request, type /tpdeny.</gray>"),
+            Map.entry("backend.home-none",
+                    "<red>You have not set a home. Use /sethome to set one.</red>"),
+            Map.entry("me.usage",
+                    "<red>Usage: /me <action> (maximum <max_length> characters)</red>"),
+            Map.entry("root.help-entry",
+                    "<green><usage></green>"),
+            Map.entry("root.help-usage",
+                    "<red>Usage: /moonbase help [command]</red>"),
+            Map.entry("root.help-detail-usage",
+                    "<gray>Usage: <green><usage></green></gray>"),
+            Map.entry("channel.usage",
+                    "<red>Usage: /channel <channel> [player]</red>"),
+            Map.entry("direct.usage",
+                    "<red>Usage: /msg <player> <message></red>"),
+            Map.entry("reply.usage",
+                    "<red>Usage: /reply <message></red>"),
+            Map.entry("ignore.usage",
+                    "<red>Usage: /ignore <player></red>"),
+            Map.entry("group.create-usage",
+                    "<red>Usage: /group create <name> [password]</red>"),
+            Map.entry("group.list-empty",
+                    "<gray>There are no public groups to join right now. Start one with /group create.</gray>"),
+            Map.entry("group.join-usage",
+                    "<red>Usage: /group join <name> [password]</red>"),
+            Map.entry("group.invite-usage",
+                    "<red>Usage: /group invite <player></red>"),
+            Map.entry("group.accept-usage",
+                    "<red>Usage: /group accept <name></red>"),
+            Map.entry("group.chat-usage",
+                    "<red>Usage: /group chat <message></red>"),
+            Map.entry("group.not-member",
+                    "<red>You are not in a group. Join one with /group join or start one with /group create.</red>"),
+            Map.entry("group.root-usage",
+                    "<red>Usage: /group <create|list|join|invite|accept|leave|chat></red>"),
+            Map.entry("group.failure.not-member",
+                    "<red>You are not in a group. Join one with /group join or start one with /group create.</red>"),
+            Map.entry("broadcast.usage",
+                    "<red>Usage: /broadcast <message> (maximum <max_length> characters)</red>"),
+            Map.entry("clear-chat.usage",
+                    "<red>Usage: /clearchat <channel></red>"),
+            Map.entry("clear-chat.unknown",
+                    "<red>That channel does not exist. Use /clearchat followed by a channel name.</red>"),
+            Map.entry("social-spy.usage",
+                    "<red>Usage: /socialspy [on|off]</red>"),
+            Map.entry("backend.standalone-usage",
+                    "<gray>Usage: <command></gray>"),
+            Map.entry("backend.activity-usage",
+                    "<red>Usage: /seen <player> or /playtime [player] [server]</red>"),
+            Map.entry("backend.playtime-top-usage",
+                    "<red>Usage: /playtimetop [server] [page]</red>"),
+            Map.entry("backend.mail-usage",
+                    "<red>Usage: /mail [read [page]], /mail send <player> <message>, or /mail clear "
+                    + "[all|read|number]</red>"),
+            Map.entry("backend.mail-clear-hint",
+                    "<gray>Use /mail clear to delete all of your mail, /mail clear read for the messages you have "
+                    + "read, or /mail clear <number> for one.</gray>"),
+            Map.entry("backend.coordinate-usage",
+                    "<red>Usage: /tppos [x y z] [yaw pitch] [world]</red>"),
+            Map.entry("backend.spawn-usage",
+                    "<red>Usage: /spawn [player]</red>"),
+            Map.entry("backend.home-limit",
+                    "<red>You can only set <limit> home(s). Remove one with /delhome or replace an existing "
+                    + "one.</red>"),
+            Map.entry("backend.renamehome-usage",
+                    "<red>Usage: /renamehome [old name] [new name]</red>"),
+            Map.entry("backend.speed-usage",
+                    "<red>Usage: /speed [walk|fly] [0–10] [player]</red>"),
+            Map.entry("backend.flight-speed-usage",
+                    "<red>Usage: /flyspeed <0–10> [player]</red>"),
+            Map.entry("backend.exp-usage",
+                    "<red>Usage: /exp [show|reset|set|give] [player] [levels]</red>"),
+            Map.entry("backend.give-usage",
+                    "<red>Usage: /give [player|*] [item] [amount]</red>"),
+            Map.entry("backend.itemlore-failed",
+                    "<red>Hold an item and use /itemlore add, /itemlore set with a line number, or /itemlore clear. "
+                    + "Items can have up to 32 lore lines.</red>"),
+            Map.entry("backend.unlimited-usage",
+                    "<red>Hold a placeable block or use /unlimited <item|list|clear>.</red>"),
+            Map.entry("backend.time-failed",
+                    "<red>Use /time set with day, noon, night, midnight, or a tick count. Worlds without a "
+                    + "day-night cycle cannot change time.</red>"),
+            Map.entry("backend.weather-failed",
+                    "<red>Use /weather with clear, rain, or thunder, optionally followed by a duration from 1 to "
+                    + "1000000 seconds.</red>"),
+            Map.entry("backend.sudo-usage",
+                    "<red>Usage: /sudo <player> <command></red>"),
+            Map.entry("reload.usage",
+                    "<red>Usage: /moonbase reload</red>")));
 
     static YamlDefaults read(Path directory, String file) throws IOException {
         Path path = directory.resolve(file);
@@ -49,12 +166,39 @@ record YamlDefaults(Path path, String contents, boolean changed) {
         if (!(current instanceof MappingNode currentMapping) || !(bundled instanceof MappingNode defaultsMapping)) {
             throw new IOException(file + " must contain a mapping");
         }
-        if (!addMissing(currentMapping, defaultsMapping)) {
+        boolean upgraded = upgrade(currentMapping, defaultsMapping, "", SUPERSEDED.getOrDefault(file, Map.of()));
+        if (!addMissing(currentMapping, defaultsMapping) && !upgraded) {
             return new YamlDefaults(path, text, false);
         }
         StringWriter updated = new StringWriter();
         yaml.serialize(currentMapping, updated);
         return new YamlDefaults(path, updated.toString(), true);
+    }
+
+    private static boolean upgrade(MappingNode current, MappingNode defaults, String prefix,
+                                   Map<String, String> superseded) throws IOException {
+        if (superseded.isEmpty()) {
+            return false;
+        }
+        Map<String, Node> bundled = new LinkedHashMap<>();
+        for (NodeTuple tuple : defaults.getValue()) {
+            bundled.put(key(tuple), tuple.getValueNode());
+        }
+        boolean changed = false;
+        var tuples = current.getValue();
+        for (int index = 0; index < tuples.size(); index++) {
+            NodeTuple tuple = tuples.get(index);
+            String path = prefix + key(tuple);
+            Node replacement = bundled.get(key(tuple));
+            if (tuple.getValueNode() instanceof MappingNode nested && replacement instanceof MappingNode additions) {
+                changed |= upgrade(nested, additions, path + ".", superseded);
+            } else if (tuple.getValueNode() instanceof ScalarNode scalar && replacement instanceof ScalarNode
+                    && scalar.getValue().equals(superseded.get(path))) {
+                tuples.set(index, new NodeTuple(tuple.getKeyNode(), replacement));
+                changed = true;
+            }
+        }
+        return changed;
     }
 
     private static boolean addMissing(MappingNode current, MappingNode defaults) throws IOException {

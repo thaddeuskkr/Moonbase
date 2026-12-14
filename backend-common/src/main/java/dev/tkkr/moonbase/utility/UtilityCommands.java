@@ -548,7 +548,8 @@ public final class UtilityCommands<P> {
         }
         String item = platform.eligibleUnlimitedItem(player, argument);
         if (item == null) {
-            respond(player, "unlimited-usage", "<red>Hold a placeable block or use /unlimited <item|list|clear>.</red>");
+            respond(player, "unlimited-usage", "<red>Hold a placeable block or use "
+                    + ClickArguments.suggest("/unlimited ", "/unlimited <item|list|clear>") + ".</red>");
             return;
         }
         boolean next = items.add(item);
@@ -588,14 +589,20 @@ public final class UtilityCommands<P> {
         if (confirm) {
             respond(player, "request-sent", "<green>Request sent to <player>.</green>",
                     Map.of("player", platform.name(recipient)));
-            respond(player, "request-cancel-hint", "<gray>To cancel this request, type /tpacancel.</gray>");
+            respond(player, "request-cancel-hint", "<gray>To cancel this request, type "
+                    + ClickArguments.run("/tpacancel <player>", "/tpacancel", "green") + ".</gray>",
+                    Map.of("player", platform.name(recipient)));
         }
         respond(recipient, here ? "request-received-here" : "request-received",
                 here ? "<yellow><player> has requested that you teleport to them.</yellow>"
                         : "<yellow><player> has requested to teleport to you.</yellow>",
                 Map.of("player", platform.name(player)));
-        respond(recipient, "request-accept-hint", "<gray>To teleport, type /tpaccept.</gray>");
-        respond(recipient, "request-deny-hint", "<gray>To deny this request, type /tpdeny.</gray>");
+        respond(recipient, "request-accept-hint", "<gray>To teleport, type "
+                + ClickArguments.run("/tpaccept <player>", "/tpaccept", "green") + ".</gray>",
+                Map.of("player", platform.name(player)));
+        respond(recipient, "request-deny-hint", "<gray>To deny this request, type "
+                + ClickArguments.run("/tpdeny <player>", "/tpdeny", "green") + ".</gray>",
+                Map.of("player", platform.name(player)));
         respond(recipient, "request-timeout", "<gray>This request will timeout after <seconds> seconds.</gray>",
                 Map.of("seconds", Integer.toString(timeout)));
     }
@@ -789,7 +796,8 @@ public final class UtilityCommands<P> {
             List<String> saved = locations.list(namespace);
             if (command.equals("home") && saved.isEmpty()) {
                 if (!utilities().homes().bedOrSpawnFallback()) {
-                    respond(player, "home-none", "<red>You have not set a home. Use /sethome to set one.</red>");
+                    respond(player, "home-none", "<red>You have not set a home. Use "
+                            + ClickArguments.run("/sethome", "white") + " to set one.</red>");
                 } else if (platform.bed(player) == null) {
                     travel(player, () -> spawnPosition(player), SPAWN_MISSING, TELEPORTED_SPAWN);
                 } else {
@@ -824,7 +832,9 @@ public final class UtilityCommands<P> {
                 int limit = utilities().homes().limit(permission -> platform.allowed(player, permission));
                 if (locations.list(namespace).size() >= limit) {
                     respond(player, "home-limit",
-                            "<red>You can only set <limit> home(s). Remove one with /delhome or replace an existing one.</red>",
+                            "<red>You can only set <limit> home(s). Remove one with "
+                            + ClickArguments.suggest("/delhome ", "/delhome", "white")
+                            + " or replace an existing one.</red>",
                             Map.of("limit", Integer.toString(limit)));
                     return;
                 }
@@ -840,7 +850,8 @@ public final class UtilityCommands<P> {
             }
         } else if (command.equals("renamehome")) {
             if (args.length != 2 || !NAME.matcher(args[1]).matches()) {
-                respond(player, "renamehome-usage", "<red>Usage: /renamehome [old name] [new name]</red>");
+                respond(player, "renamehome-usage", "<red>Usage: "
+                        + ClickArguments.suggest("/renamehome ", "/renamehome [old name] [new name]") + "</red>");
             } else if (locations.rename(key, namespace + args[1].toLowerCase(Locale.ROOT))) {
                 respond(player, "home-renamed", "<green>Home <home> has been renamed to <name>.</green>",
                         Map.of("home", name, "name", args[1]));
@@ -907,7 +918,8 @@ public final class UtilityCommands<P> {
                 return;
             }
         } else if (args.length != 0) {
-            respond(player, "spawn-usage", "<red>Usage: /spawn [player]</red>");
+            respond(player, "spawn-usage", "<red>Usage: " + ClickArguments.suggest("/spawn ", "/spawn [player]")
+                    + "</red>");
             return;
         }
         if (same(subject, player)) {
@@ -1236,9 +1248,11 @@ public final class UtilityCommands<P> {
         } catch (NumberFormatException ignored) {
         }
         if (command.equals("flyspeed")) {
-            outcomes.always(player, "flight-speed-usage", "<red>Usage: /flyspeed <0–10> [player]</red>", Map.of());
+            outcomes.always(player, "flight-speed-usage", "<red>Usage: "
+                    + ClickArguments.suggest("/flyspeed ", "/flyspeed <0–10> [player]") + "</red>", Map.of());
         } else {
-            outcomes.always(player, "speed-usage", "<red>Usage: /speed [walk|fly] [0–10] [player]</red>", Map.of());
+            outcomes.always(player, "speed-usage", "<red>Usage: "
+                    + ClickArguments.suggest("/speed ", "/speed [walk|fly] [0–10] [player]") + "</red>", Map.of());
         }
     }
 
@@ -1433,7 +1447,8 @@ public final class UtilityCommands<P> {
             } catch (IllegalArgumentException ignored) {
             }
         }
-        respond(player, "coordinate-usage", "<red>Usage: /tppos [x y z] [yaw pitch] [world]</red>");
+        respond(player, "coordinate-usage", "<red>Usage: "
+                + ClickArguments.suggest("/tppos ", "/tppos [x y z] [yaw pitch] [world]") + "</red>");
         return false;
     }
 
@@ -1546,7 +1561,8 @@ public final class UtilityCommands<P> {
 
     private void give(P player, String[] args) {
         if (args.length < 2) {
-            respond(player, "give-usage", "<red>Usage: /give [player|*] [item] [amount]</red>");
+            respond(player, "give-usage", "<red>Usage: "
+                    + ClickArguments.suggest("/give ", "/give [player|*] [item] [amount]") + "</red>");
             return;
         }
         List<P> recipients = targets(player, "give", args[0], false);
@@ -1631,8 +1647,9 @@ public final class UtilityCommands<P> {
                     default -> "<green>The time was set to <new> ticks in <world>.</green>";
                 };
                 failure = command.equals("time")
-                        ? "<red>Use /time set with day, noon, night, midnight, or a tick count. "
-                        + "Worlds without a day-night cycle cannot change time.</red>"
+                        ? "<red>Use " + ClickArguments.suggest("/time set ", "/time set", "white")
+                                + " with day, noon, night, midnight, or a tick count. Worlds without a day-night "
+                                + "cycle cannot change time.</red>"
                         : "<red>This world does not have a day-night cycle.</red>";
             }
             case "weather" -> {
@@ -1640,8 +1657,9 @@ public final class UtilityCommands<P> {
                 values.put("new", weather == null ? "" : weather.thunder() ? "thunder" : weather.rain() ? "rain" : "clear");
                 values.put("duration", weather == null ? "" : Integer.toString(weather.ticks() / 20));
                 success = "<green>You set the weather to <new> in <world> for <duration> seconds.</green>";
-                failure = "<red>Use /weather with clear, rain, or thunder, optionally followed by a duration "
-                        + "from 1 to 1000000 seconds.</red>";
+                failure = "<red>Use " + ClickArguments.suggest("/weather ", "/weather", "white")
+                        + " with clear, rain, or thunder, optionally followed by a duration from 1 to 1000000 "
+                        + "seconds.</red>";
             }
             case "itemname" -> {
                 String previous = platform.current(player, "itemname");
@@ -1657,8 +1675,12 @@ public final class UtilityCommands<P> {
             }
             case "itemlore" -> {
                 String action = args.length == 0 ? "" : args[0].toLowerCase(Locale.ROOT);
-                failure = "<red>Hold an item and use /itemlore add, /itemlore set with a line number, or /itemlore clear. "
-                        + "Items can have up to 32 lore lines.</red>";
+                failure = "<red>Hold an item and use "
+                        + ClickArguments.suggest("/itemlore add ", "/itemlore add", "white") + ", "
+                        + ClickArguments.suggest("/itemlore set ", "/itemlore set", "white")
+                        + " with a line number, or "
+                        + ClickArguments.suggest("/itemlore clear", "/itemlore clear", "white")
+                        + ". Items can have up to 32 lore lines.</red>";
                 switch (action) {
                     case "add" -> {
                         key = "itemlore-added";
@@ -1723,7 +1745,8 @@ public final class UtilityCommands<P> {
         boolean amountRequired = Set.of("give", "set").contains(action);
         if (!Set.of("show", "reset", "set", "give").contains(action)
                 || args.length > (amountRequired ? 3 : 2) || (amountRequired && args.length < 2)) {
-            respond(player, "exp-usage", "<red>Usage: /exp [show|reset|set|give] [player] [levels]</red>");
+            respond(player, "exp-usage", "<red>Usage: "
+                    + ClickArguments.suggest("/exp ", "/exp [show|reset|set|give] [player] [levels]") + "</red>");
             return;
         }
         boolean hasTarget = args.length == (amountRequired ? 3 : 2);
@@ -1862,7 +1885,8 @@ public final class UtilityCommands<P> {
 
     private void sudo(P sender, String[] args) {
         if (args.length < 2) {
-            respond(sender, "sudo-usage", "<red>Usage: /sudo <player> <command></red>");
+            respond(sender, "sudo-usage", "<red>Usage: " + ClickArguments.suggest("/sudo ", "/sudo <player> <command>")
+                    + "</red>");
             return;
         }
         P target = target(sender, args[0]);

@@ -2,6 +2,7 @@ package dev.tkkr.moonbase.velocity.command;
 
 import com.velocitypowered.api.command.CommandSource;
 import com.velocitypowered.api.command.SimpleCommand;
+import dev.tkkr.moonbase.utility.ClickArguments;
 import dev.tkkr.moonbase.velocity.config.ResponseKey;
 import dev.tkkr.moonbase.velocity.service.ResponseService;
 
@@ -160,7 +161,8 @@ public final class MoonbaseCommand implements SimpleCommand {
             for (HelpEntry entry : entries) {
                 source.sendMessage(responses.message(
                         ResponseKey.ROOT_HELP_ENTRY,
-                        ResponseService.text("usage", entry.help().usage())));
+                        ResponseService.text("usage", entry.help().usage()),
+                        ResponseService.text("suggestion", ClickArguments.suggestion(entry.help().usage()))));
             }
             return;
         }
@@ -182,7 +184,8 @@ public final class MoonbaseCommand implements SimpleCommand {
                 ResponseService.text("description", entry.help().description())));
         source.sendMessage(responses.message(
                 ResponseKey.ROOT_HELP_DETAIL_USAGE,
-                ResponseService.text("usage", entry.help().usage())));
+                ResponseService.text("usage", entry.help().usage()),
+                ResponseService.text("suggestion", ClickArguments.suggestion(entry.help().usage()))));
         if (!entry.help().aliases().isEmpty()) {
             source.sendMessage(responses.message(
                     ResponseKey.ROOT_HELP_DETAIL_ALIASES,

@@ -31,7 +31,8 @@ public final class ActivityCommands {
     public static boolean validate(String command, String[] args, Messages messages) {
         boolean summary = command.equals("seen") || command.equals("whois");
         if ((summary && args.length != 1) || args.length > 2) {
-            messages.send("activity-usage", "<red>Usage: /seen <player> or /playtime [player] [server]</red>");
+            messages.send("activity-usage", "<red>Usage: " + ClickArguments.suggest("/seen ", "/seen <player>") + " or "
+                    + ClickArguments.suggest("/playtime ", "/playtime [player] [server]") + "</red>");
             return false;
         }
         return true;
@@ -125,7 +126,8 @@ public final class ActivityCommands {
             number = 0;
         }
         if (number < 1 || (server != null && (server.isEmpty() || server.length() > 128))) {
-            messages.send("playtime-top-usage", "<red>Usage: /playtimetop [server] [page]</red>");
+            messages.send("playtime-top-usage", "<red>Usage: "
+                    + ClickArguments.suggest("/playtimetop ", "/playtimetop [server] [page]") + "</red>");
             return null;
         }
         return new TopQuery(server, number);
@@ -173,7 +175,8 @@ public final class ActivityCommands {
         }
         if (query.page() < pages) {
             String next = "/playtimetop " + (ranking.server() == null ? "" : ranking.server() + " ") + (query.page() + 1);
-            messages.send("playtime-top-next", "<gray>Use <command> for the next page.</gray>", Map.of("command", next));
+            messages.send("playtime-top-next", "<gray>Use " + ClickArguments.run("<command>", "green")
+                    + " for the next page.</gray>", Map.of("command", next));
         }
     }
 

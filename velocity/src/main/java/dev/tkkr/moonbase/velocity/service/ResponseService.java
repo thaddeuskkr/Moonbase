@@ -1,18 +1,38 @@
 package dev.tkkr.moonbase.velocity.service;
 
 import dev.tkkr.moonbase.core.model.DenialReason;
+import dev.tkkr.moonbase.utility.ClickArguments;
 import dev.tkkr.moonbase.velocity.config.ResponseKey;
 import dev.tkkr.moonbase.velocity.config.ResponseMessages;
 import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.minimessage.Context;
 import net.kyori.adventure.text.minimessage.MiniMessage;
+import net.kyori.adventure.text.minimessage.ParsingException;
+import net.kyori.adventure.text.minimessage.tag.Tag;
+import net.kyori.adventure.text.minimessage.tag.resolver.ArgumentQueue;
 import net.kyori.adventure.text.minimessage.tag.resolver.Placeholder;
 import net.kyori.adventure.text.minimessage.tag.resolver.TagResolver;
 
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Objects;
 
 /** Renders administrator-controlled feedback while keeping dynamic values literal. */
 public final class ResponseService {
     private record State(Component prefix, ResponseMessages messages) {
+    }
+
+    /** A literal placeholder whose value can also fill a quoted {@code <click>} argument. */
+    private record Text(String name, String value, TagResolver delegate) implements TagResolver {
+        @Override
+        public Tag resolve(String name, ArgumentQueue arguments, Context context) throws ParsingException {
+            return delegate.resolve(name, arguments, context);
+        }
+
+        @Override
+        public boolean has(String name) {
+            return delegate.has(name);
+        }
     }
 
     private final MiniMessage miniMessage = MiniMessage.miniMessage();
@@ -36,7 +56,7 @@ public final class ResponseService {
     public Component backend(String key, String fallback, TagResolver... placeholders) {
         State current = state;
         String template = current.messages().templates().getOrDefault("backend." + key, fallback);
-        return current.prefix().append(miniMessage.deserialize(template, placeholders));
+        return current.prefix().append(deserialize(template, placeholders));
     }
 
     public Component content(ResponseKey key, TagResolver... placeholders) {
@@ -63,7 +83,8 @@ public final class ResponseService {
     }
 
     public static TagResolver text(String name, Object value) {
-        return Placeholder.unparsed(name, String.valueOf(value));
+        String text = String.valueOf(value);
+        return new Text(name, text, Placeholder.unparsed(name, text));
     }
 
     public static TagResolver component(String name, Component value) {
@@ -71,6 +92,16 @@ public final class ResponseService {
     }
 
     private Component render(State current, ResponseKey key, TagResolver... placeholders) {
-        return miniMessage.deserialize(current.messages().template(key), placeholders);
+        return deserialize(current.messages().template(key), placeholders);
+    }
+
+    private Component deserialize(String template, TagResolver... placeholders) {
+        Map<String, String> values = new HashMap<>();
+        for (TagResolver placeholder : placeholders) {
+            if (placeholder instanceof Text text) {
+                values.put(text.name(), text.value());
+            }
+        }
+        return miniMessage.deserialize(ClickArguments.inline(template, values), placeholders);
     }
 }

@@ -19,6 +19,7 @@ import dev.tkkr.moonbase.link.BackendActions.Type;
 import dev.tkkr.moonbase.link.MoonbaseLog;
 import dev.tkkr.moonbase.link.BackendActions;
 import dev.tkkr.moonbase.link.LinkAuthentication;
+import dev.tkkr.moonbase.utility.ClickArguments;
 import dev.tkkr.moonbase.utility.CommandSyntax;
 import dev.tkkr.moonbase.utility.DirectTeleports;
 import dev.tkkr.moonbase.utility.PlayerActivity;
@@ -323,14 +324,20 @@ public final class NetworkUtilities implements AutoCloseable {
         if (confirm) {
             tell(player, "request-sent", "<green>Request sent to <player>.</green>",
                     ResponseService.text("player", target.getUsername()));
-            tell(player, "request-cancel-hint", "<gray>To cancel this request, type /tpacancel.</gray>");
+            tell(player, "request-cancel-hint", "<gray>To cancel this request, type "
+                    + ClickArguments.run("/tpacancel <player>", "/tpacancel", "green") + ".</gray>",
+                    ResponseService.text("player", target.getUsername()));
         }
         tell(target, here ? "request-received-here" : "request-received",
                 here ? "<yellow><player> has requested that you teleport to them.</yellow>"
                         : "<yellow><player> has requested to teleport to you.</yellow>",
                 ResponseService.text("player", player.getUsername()));
-        tell(target, "request-accept-hint", "<gray>To teleport, type /tpaccept.</gray>");
-        tell(target, "request-deny-hint", "<gray>To deny this request, type /tpdeny.</gray>");
+        tell(target, "request-accept-hint", "<gray>To teleport, type "
+                + ClickArguments.run("/tpaccept <player>", "/tpaccept", "green") + ".</gray>",
+                ResponseService.text("player", player.getUsername()));
+        tell(target, "request-deny-hint", "<gray>To deny this request, type "
+                + ClickArguments.run("/tpdeny <player>", "/tpdeny", "green") + ".</gray>",
+                ResponseService.text("player", player.getUsername()));
         tell(target, "request-timeout", "<gray>This request will timeout after <seconds> seconds.</gray>",
                 ResponseService.text("seconds", Integer.toString(timeout)));
     }
@@ -630,7 +637,8 @@ public final class NetworkUtilities implements AutoCloseable {
                 return;
             }
             if (args.length > 6 || Arrays.stream(args).anyMatch(argument -> argument.length() > 128)) {
-                tell(player, "coordinate-usage", "<red>Usage: /tppos [x y z] [yaw pitch] [world]</red>");
+                tell(player, "coordinate-usage", "<red>Usage: "
+                        + ClickArguments.suggest("/tppos ", "/tppos [x y z] [yaw pitch] [world]") + "</red>");
                 return;
             }
             exclusive(player, () -> send(player, new Action(Type.TELEPORT_COORDINATES, String.join(" ", args))))
@@ -773,7 +781,8 @@ public final class NetworkUtilities implements AutoCloseable {
     private void sudo(Player player, String[] args) {
         Player target = args.length > 1 ? target(player, args[0]) : null;
         if (target == null) {
-            tell(player, "sudo-usage", "<red>Usage: /sudo <player> <command></red>");
+            tell(player, "sudo-usage", "<red>Usage: " + ClickArguments.suggest("/sudo ", "/sudo <player> <command>")
+                    + "</red>");
             return;
         }
         String command = String.join(" ", Arrays.copyOfRange(args, 1, args.length));
