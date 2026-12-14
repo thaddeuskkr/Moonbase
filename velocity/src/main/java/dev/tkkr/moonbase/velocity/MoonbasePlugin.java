@@ -46,6 +46,7 @@ import dev.tkkr.moonbase.velocity.storage.TeleportPreferenceStore;
 import dev.tkkr.moonbase.velocity.link.NetworkActivity;
 import dev.tkkr.moonbase.velocity.link.NetworkUtilities;
 import dev.tkkr.moonbase.velocity.listener.PlayerLifecycleListener;
+import dev.tkkr.moonbase.velocity.listener.CommandRestrictionListener;
 import dev.tkkr.moonbase.velocity.listener.VanillaCommandBypassListener;
 import dev.tkkr.moonbase.velocity.service.VelocityChatService;
 import dev.tkkr.moonbase.velocity.service.CoordinateService;
@@ -205,6 +206,7 @@ public final class MoonbasePlugin {
     private ExternalPlaceholderService placeholders;
     private ChannelRegistry channels;
     private VelocityAccessController access;
+    private CommandRestrictionListener commandRestrictions;
     private PlayerStateService states;
     private VelocityDeliveryService delivery;
     private ScheduledTask globalChatFlush;
@@ -328,6 +330,9 @@ public final class MoonbasePlugin {
             registerRuntimeListener(lifecycle);
             registerRuntimeListener(new VanillaCommandBypassListener(
                     proxy, chat, states, responses));
+            commandRestrictions = new CommandRestrictionListener(CommandRestrictionListener.owners(proxy),
+                    access::hasPermission, config.commandRestrictions.settings());
+            registerRuntimeListener(commandRestrictions);
             proxy.getAllPlayers().forEach(lifecycle::loadExisting);
 
             if (proxy.getPluginManager().isLoaded("packetevents")) {
@@ -418,6 +423,9 @@ public final class MoonbasePlugin {
             channels = replacementChannels;
             responses.reconfigure(config.formats.responsePrefix, config.messages);
             networkActivity.reconfigure(config.utilities);
+            if (commandRestrictions != null) {
+                commandRestrictions.reconfigure(config.commandRestrictions.settings());
+            }
             mail.reconfigure(config.utilities.settings().mail());
             announcements.reconfigure(config.announcements.settings());
             if (configAuthority != null) {
@@ -535,6 +543,7 @@ public final class MoonbasePlugin {
             networkActivity.close();
             networkActivity = null;
         }
+        commandRestrictions = null;
         if (activityStore != null) {
             try {
                 activityStore.close();

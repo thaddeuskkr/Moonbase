@@ -2,6 +2,6 @@
   "required": true,
   "minVersion": "0.8",
   "package": "dev.tkkr.moonbase.minecraft.mixin",
-  "mixins": ["SignedCommandMixin", "StandaloneChatMixin", "VanishTrackerMixin", "VanishTabListMixin", "UnlimitedBlocksMixin", "UtilityTeleportMixin"],
+  "mixins": ["SignedCommandMixin", "CommandTreeMixin", "StandaloneChatMixin", "VanishTrackerMixin", "VanishTabListMixin", "UnlimitedBlocksMixin", "UtilityTeleportMixin"],
   "injectors": { "defaultRequire": 1 }
 }

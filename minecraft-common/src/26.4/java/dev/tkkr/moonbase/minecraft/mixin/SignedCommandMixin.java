@@ -1,5 +1,6 @@
 package dev.tkkr.moonbase.minecraft.mixin;
 
+import dev.tkkr.moonbase.minecraft.MinecraftUtilities;
 import dev.tkkr.moonbase.minecraft.SignedInput;
 import net.minecraft.network.chat.LastSeenMessages;
 import net.minecraft.network.protocol.game.ServerboundChatCommandSignedPacket;
@@ -11,7 +12,10 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-/** Applies the proxy decision after vanilla has processed the original command signature. */
+/**
+ * Applies the proxy decision after vanilla has processed the original command signature, and refuses commands that
+ * {@code command-restrictions} disables.
+ */
 @Mixin(ServerGamePacketListenerImpl.class)
 abstract class SignedCommandMixin {
     @Shadow public ServerPlayer player;
@@ -20,14 +24,14 @@ abstract class SignedCommandMixin {
             "Lnet/minecraft/commands/Commands;performCommand(Lnet/minecraft/commands/CommandSourceStack;Lnet/minecraft/commands/ParseBox$Result;Ljava/lang/String;)V"),
             cancellable = true)
     private void moonbase$signed(ServerboundChatCommandSignedPacket packet, LastSeenMessages lastSeen, CallbackInfo callback) {
-        if (SignedInput.apply(player, packet.command())) {
+        if (SignedInput.apply(player, packet.command()) || MinecraftUtilities.refuseCommand(player, packet.command())) {
             callback.cancel();
         }
     }
 
     @Inject(method = "performUnsignedChatCommand", at = @At("HEAD"), cancellable = true)
     private void moonbase$unsigned(String command, CallbackInfo callback) {
-        if (SignedInput.apply(player, command)) {
+        if (SignedInput.apply(player, command) || MinecraftUtilities.refuseCommand(player, command)) {
             callback.cancel();
         }
     }

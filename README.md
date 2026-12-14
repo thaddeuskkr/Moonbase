@@ -94,6 +94,23 @@ Many commands take a target after their own arguments, such as `/heal Steve`, `/
 
 Moonbase replaces `gamemode`, `give`, `time`, `weather`, `clear`, `xp`, `enchant`, `tp`, `teleport`, and `list` for players. Each server still has vanilla's version at `/minecraft:<command>`. The console, command blocks, data packs, and players without the Moonbase permission get vanilla's version too. Choose which commands to replace with `utilities.vanilla-overrides` in Velocity's `config.yml`, or per server with `utilities.server-vanilla-overrides`, such as `creative: [gamemode]` or `minigames: []`. On a standalone server, use a comma-separated `vanilla-overrides` in `config.properties`. `/moonbase:<command>` always runs Moonbase's version.
 
+### Disabling and hiding any command
+
+The `command-restrictions` section of Velocity's `config.yml` applies to every command, whether it comes from a plugin, a mod, vanilla, or Moonbase. `utilities.disabled-commands` only switches off Moonbase's own commands.
+
+| Setting | Behavior | Allow it for a player with |
+| --- | --- | --- |
+| `disabled` | Commands players cannot use or see, such as `[help, "?", "//br"]` | `moonbase.allow.command.<name>`, such as `moonbase.allow.command.help` or `moonbase.allow.command./br` |
+| `disabled-plugins` | Every command of a plugin or mod, such as `[worldedit]` | `moonbase.allow.plugin.<id>`, such as `moonbase.allow.plugin.worldedit` |
+| `hidden` | Commands left out of the command list and suggestions. Players can still run them | `moonbase.bypass.hidden_commands` shows them |
+
+- Write commands as players type them; the slash is optional, so WorldEdit's `//br` is `"//br"` and `/br` is `br`. `help` also covers `minecraft:help` and `bukkit:help`, while `minecraft:help` covers only itself.
+- A disabled command gets vanilla's unknown-command reply and disappears from tab completion. When a command is both disabled and in a disabled plugin, the player needs both permissions.
+- `disabled-plugins` takes the mod ID on Fabric, Forge, and NeoForge, the plugin name on Paper, the plugin ID for commands Velocity registers, and `minecraft` for vanilla. A command's namespace, such as `worldedit` in `/worldedit://br`, also counts.
+- Each server applies the rules to its own commands, and Velocity to the commands it registers. Permissions are checked where the command runs: operators on a server hold the allow permissions unless a permissions plugin denies them, and Velocity's own commands check LuckPerms on Velocity. So `disabled-plugins: [worldedit]` stops every non-op player from using WorldEdit without any permission setup.
+- Servers without Moonbase are not covered. The console, command blocks, and data-pack functions are never restricted.
+- Standalone servers use `command-restrictions.disabled`, `command-restrictions.disabled-plugins`, and `command-restrictions.hidden` in `config.properties`, each a comma-separated list.
+
 ### Messages
 
 Command replies come from the `backend` section of Velocity's `messages.yml`, which has success and failure keys for each command. A reply to a player someone else targeted uses the `-received` key, such as `gamemode-complete-received`. Templates use MiniMessage. Placeholders include `<coords>` and `<world>` in teleport arrivals, `<new>` in setting changes, and `<old>` in `itemname-cleared`.
@@ -106,7 +123,7 @@ The `utilities` section of Velocity's `config.yml` sets these for the whole netw
 
 | Setting | Default | Behavior |
 | --- | --- | --- |
-| `disabled-commands` | none | Utility commands players cannot use or see. Naming a command also disables its aliases and its `/moonbase:` name |
+| `disabled-commands` | none | Moonbase utility commands players cannot use or see. Naming a command also disables its aliases and its `/moonbase:` name. To disable any other command, see [Disabling and hiding any command](#disabling-and-hiding-any-command) |
 | `teleport.request-timeout-seconds` | `60` | How long a teleport request waits for an answer |
 | `teleport.delay-seconds` | `0` | Warmup before `/home`, `/warp`, `/spawn`, `/bed`, `/back`, and accepted teleport requests move a player |
 | `teleport.cancel-on-move` | `true` | Cancel the warmup when the player walks away. Jumping in place and looking around are allowed |

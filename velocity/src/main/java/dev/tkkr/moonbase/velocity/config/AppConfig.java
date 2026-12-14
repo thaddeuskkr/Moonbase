@@ -23,6 +23,7 @@ public final class AppConfig {
     public String defaultChannel = "local";
     public BackendLink backendLink = new BackendLink();
     public Utilities utilities = new Utilities();
+    public CommandRestrictions commandRestrictions = new CommandRestrictions();
     public Announcements announcements = new Announcements();
     public Chat chat = new Chat();
     public Notifications notifications = new Notifications();
@@ -37,6 +38,29 @@ public final class AppConfig {
     public List<Channel> channels = new ArrayList<>();
     @JsonIgnore
     public ResponseMessages messages;
+
+    /** Rules for commands from any plugin, mod, or vanilla. Each linked backend and Velocity apply them to their own. */
+    public static final class CommandRestrictions {
+        public List<String> disabled = new ArrayList<>();
+        public List<String> disabledPlugins = new ArrayList<>();
+        public List<String> hidden = new ArrayList<>();
+        @JsonIgnore
+        private dev.tkkr.moonbase.utility.CommandRestrictions validated =
+                dev.tkkr.moonbase.utility.CommandRestrictions.NONE;
+
+        /** The checked rules; {@link #validate()} builds them. */
+        public dev.tkkr.moonbase.utility.CommandRestrictions settings() {
+            return validated;
+        }
+
+        void validate() {
+            if (disabled == null || disabledPlugins == null || hidden == null) {
+                throw new IllegalArgumentException("command-restrictions lists cannot be empty; use []");
+            }
+            validated = new dev.tkkr.moonbase.utility.CommandRestrictions(new java.util.HashSet<>(disabled),
+                    new java.util.HashSet<>(disabledPlugins), new java.util.HashSet<>(hidden));
+        }
+    }
 
     /**
      * Scheduled announcements. Each entry of {@code messages} is either the text or a mapping with {@code text} and
@@ -253,6 +277,10 @@ public final class AppConfig {
             throw new IllegalArgumentException("utilities cannot be empty");
         }
         utilities.validate();
+        if (commandRestrictions == null) {
+            throw new IllegalArgumentException("command-restrictions cannot be empty");
+        }
+        commandRestrictions.validate();
         if (announcements == null) {
             throw new IllegalArgumentException("announcements cannot be empty");
         }

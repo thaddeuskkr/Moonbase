@@ -22,7 +22,8 @@ public final class MoonbaseFabricMod implements DedicatedServerModInitializer {
         VelocityForwarding.register();
         ServerLifecycleEvents.SERVER_STARTING.register(server -> MinecraftUtilities.start(server, LOGGER, "fabric",
                 id -> net.fabricmc.loader.api.FabricLoader.getInstance().getModContainer(id)
-                        .map(mod -> mod.getMetadata().getVersion().getFriendlyString()).orElse(null)));
+                        .map(mod -> mod.getMetadata().getVersion().getFriendlyString()).orElse(null),
+                FabricModOwners::of));
         ServerLifecycleEvents.SERVER_STOPPED.register(server -> MinecraftUtilities.stop());
         CommandRegistrationCallback.EVENT.register((dispatcher, registries, environment) -> MinecraftUtilities.register(dispatcher, FabricCommandChecks::wrap, FabricCommandChecks.arguments()));
         ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> {

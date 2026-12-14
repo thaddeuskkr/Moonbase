@@ -100,6 +100,25 @@ utilities:
     # Wait between letters from one player. Bypass: moonbase.bypass.mail_cooldown
     send-cooldown-seconds: 5
 
+# Commands from any plugin, mod, or vanilla, unlike utilities.disabled-commands, which only switches off Moonbase's.
+# Each linked server applies these to its own commands, and Velocity to the commands it registers. Servers without
+# Moonbase are not covered. The console, command blocks, and datapack functions are not affected.
+command-restrictions:
+  # Commands players cannot use or see, written as players type them with or without the slash, for example
+  # [help, "?", "//br"]. help also covers minecraft:help, while minecraft:help covers only itself.
+  # Grant moonbase.allow.command.<name>, such as moonbase.allow.command.help or moonbase.allow.command./br, to allow one.
+  disabled: []
+  # Plugins or mods whose every command players cannot use or see, for example [worldedit]. Use the mod ID on Fabric,
+  # Forge, and NeoForge, the plugin name on Paper, the plugin ID on Velocity, and minecraft for vanilla. A command's
+  # namespace, such as worldedit in /worldedit://br, also names its owner.
+  # Grant moonbase.allow.plugin.<id>, such as moonbase.allow.plugin.worldedit, to allow one.
+  disabled-plugins: []
+  # Commands left out of players' command lists and suggestions. Players can still run them.
+  # Players with moonbase.bypass.hidden_commands still see them.
+  hidden: []
+  # Permissions are checked where the command runs. On backends, operators hold the allow and bypass permissions unless
+  # a permissions plugin denies them. Velocity's own commands only check LuckPerms on Velocity.
+
 # Messages sent to everyone on a schedule. Each line goes through format, where <prefix> and <message> are the
 # prefix and the line. Both are MiniMessage. <player>, <server>, and <online> are the recipient's name, their
 # server, and the players they can see online, inserted as plain text.

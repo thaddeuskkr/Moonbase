@@ -33,7 +33,8 @@ public final class MoonbaseNeoForgeMod {
     private void start(ServerStartingEvent event) {
         MinecraftUtilities.start(event.getServer(), LOGGER, "neoforge",
                 id -> net.neoforged.fml.ModList.get().getModContainerById(id)
-                        .map(mod -> mod.getModInfo().getVersion().toString()).orElse(null));
+                        .map(mod -> mod.getModInfo().getVersion().toString()).orElse(null),
+                MoonbaseNeoForgeMod::modsOf);
     }
 
     private void stop(ServerStoppingEvent event) {
@@ -63,4 +64,14 @@ public final class MoonbaseNeoForgeMod {
         }
     }
 
+
+    /** The mods in the jar that contains a class. A lambda's class belongs to the class that defines the lambda. */
+    private static java.util.Collection<String> modsOf(Class<?> type) {
+        Class<?> host = type.isHidden() ? type.getNestHost() : type;
+        String resource = host.getName().replace('.', '/') + ".class";
+        return net.neoforged.fml.ModList.get().getModFiles().stream()
+                .filter(file -> file.getFile().getContents().containsFile(resource))
+                .flatMap(file -> file.getMods().stream())
+                .map(net.neoforged.neoforgespi.language.IModInfo::getModId).toList();
+    }
 }

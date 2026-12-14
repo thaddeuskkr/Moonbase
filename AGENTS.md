@@ -88,6 +88,10 @@ Fabric, Forge, and NeoForge build one target per minor version (26.1 through 26.
 - Reply templates support click tags. Complete commands use `run_command`; commands that need arguments use `suggest_command` with the words before the first argument (`ClickArguments.suggestion`). Destructive complete commands such as `/mail clear` suggest rather than run.
   - `ClickArguments.inline` fills placeholders inside quoted click arguments before MiniMessage or `UtilityMessageRenderer` parses the template, because MiniMessage does not resolve placeholders there.
   - Java fallbacks build the same tags with `ClickArguments.run` and `ClickArguments.suggest`.
+- `command-restrictions` (`CommandRestrictions`) disables or hides any command and travels in `BackendSettings`. It is separate from `utilities.disabled-commands`, which only covers Moonbase's commands.
+  - Each platform enforces it on its own commands, because only the platform knows a command's owner. Paper uses the registering plugin and command namespaces. Mod loaders use `CommandOwners`, which walks the full dispatcher captured by `CommandTreeMixin` to a command's class. Fabric matches that class's jar to a mod, Forge its module name, and NeoForge the mod file that contains it.
+  - Backends refuse commands in `SignedCommandMixin` or `PlayerCommandPreprocessEvent` and filter the command packet in `CommandTreeMixin` or `PlayerCommandSendEvent`. The refusal repeats vanilla's two unknown-command lines.
+  - `CommandRestrictionListener` covers commands Velocity registers. It decides `tp`, `teleport`, and `list` after Moonbase chooses whether to forward them, leaving forwarded ones to the backend, and treats the intercepted `minecraft:me` and `minecraft:msg` family as owned by `minecraft`.
 - `YamlDefaults.SUPERSEDED` lists earlier bundled `messages.yml` defaults. On load, a value still equal to an earlier default is replaced with the current one; operator-edited values are kept. Add the old value there whenever you change a bundled template.
 
 ## Verification record
@@ -115,6 +119,11 @@ Real Prism Launcher clients authenticated through Velocity with profile-key enfo
 - Paper's read-only `/invsee` and Fabric's unlimited-block placement were checked in-game.
 - A controlled test reproduced global chat loss during the Velocity configuration phase. With Moonbase's per-connection buffer, the same message arrived once after the phase completed.
 - With TAB 6.2.1 on the proxy, a remote vanished player stayed out of the observer's global tab list across a backend switch and reappeared on unvanish.
+
+Command restrictions were checked with an offline-mode test client:
+- Standalone Fabric 26.4 and Paper 26.4, as a non-op and an op, covered disabled commands, disabled plugins, hidden commands, and namespaced names. Paper also covered `//` command names, using `commands.yml` aliases.
+- Velocity 4.3.1 with a linked Fabric 26.3 backend covered Velocity's own commands, LuckPerms allow permissions on the proxy, and vanilla `/tp` forwarded for an op while Moonbase's commands were disabled.
+- WorldEdit itself was not installed. Forge and NeoForge owner lookup compiles but has not run on a server.
 
 Clickable command replies (`ClickArguments`) passed unit tests and the full build but have not been checked in a real client.
 

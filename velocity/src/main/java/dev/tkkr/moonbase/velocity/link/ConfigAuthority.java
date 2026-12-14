@@ -66,7 +66,8 @@ public final class ConfigAuthority implements AutoCloseable {
             }
         });
         return new BackendSettings(config.formats.responsePrefix, config.utilities.enabled, backendMessages,
-                config.utilities.vanillaOverrides(server), config.utilities.settings()).encode();
+                config.utilities.vanillaOverrides(server), config.utilities.settings(),
+                dev.tkkr.moonbase.utility.Announcements.DISABLED, config.commandRestrictions.settings()).encode();
     }
 
     public void update(AppConfig replacement) {

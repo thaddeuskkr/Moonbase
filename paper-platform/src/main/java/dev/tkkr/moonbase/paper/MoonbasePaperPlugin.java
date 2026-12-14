@@ -8,6 +8,10 @@ import dev.tkkr.moonbase.link.LinkAuthentication;
 import dev.tkkr.moonbase.utility.UtilityDefaults;
 import dev.tkkr.moonbase.link.SignedCommands;
 import org.bukkit.event.player.PlayerCommandPreprocessEvent;
+import org.bukkit.event.player.PlayerCommandSendEvent;
+import dev.tkkr.moonbase.utility.CommandRestrictions;
+import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.format.NamedTextColor;
 
 import io.papermc.paper.event.player.AsyncChatEvent;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
@@ -189,6 +193,77 @@ public final class MoonbasePaperPlugin extends JavaPlugin implements Listener, P
         if (link.networked()) {
             event.quitMessage(null);
         }
+    }
+
+    /** Refuses disabled commands, whether this server is standalone or linked, after any proxy decision applies. */
+    @EventHandler(priority = EventPriority.LOW, ignoreCancelled = true)
+    public void refuseDisabledCommand(PlayerCommandPreprocessEvent event) {
+        CommandRestrictions restrictions = link.settings().commands();
+        if (!restrictions.active() || !event.getMessage().startsWith("/")) {
+            return;
+        }
+        String command = event.getMessage().substring(1).stripLeading();
+        int end = command.indexOf(' ');
+        String root = (end < 0 ? command : command.substring(0, end)).toLowerCase(java.util.Locale.ROOT);
+        Player player = event.getPlayer();
+        if (restrictions.blocks(root, owners(restrictions).apply(root), player::hasPermission)) {
+            event.setCancelled(true);
+            player.sendMessage(unknownCommand(event.getMessage().substring(1)));
+        }
+    }
+
+    /** Leaves disabled and hidden commands out of the command list a player receives. */
+    @EventHandler(priority = EventPriority.HIGHEST)
+    public void hideCommands(PlayerCommandSendEvent event) {
+        CommandRestrictions restrictions = link.settings().commands();
+        if (!restrictions.active()) {
+            return;
+        }
+        Player player = event.getPlayer();
+        var owners = owners(restrictions);
+        event.getCommands().removeIf(name -> restrictions.hides(name, owners.apply(name), player::hasPermission));
+    }
+
+    /** The two lines vanilla sends for a command it does not know, so a disabled command looks the same. */
+    private static Component unknownCommand(String command) {
+        String typed = command.strip();
+        return Component.translatable("command.unknown.command", NamedTextColor.RED)
+                .appendNewline()
+                .append(Component.text().color(NamedTextColor.GRAY)
+                        .clickEvent(net.kyori.adventure.text.event.ClickEvent.suggestCommand("/" + typed))
+                        .append(Component.text(typed, NamedTextColor.RED,
+                                net.kyori.adventure.text.format.TextDecoration.UNDERLINED))
+                        .append(Component.translatable("command.context.here", NamedTextColor.RED,
+                                net.kyori.adventure.text.format.TextDecoration.ITALIC)));
+    }
+
+    /**
+     * Returns the plugins that own a command: the plugin that registered it and every namespace it is registered
+     * under, such as {@code worldedit} for WorldEdit's {@code /br}, which is also {@code worldedit:/br}.
+     */
+    private java.util.function.Function<String, java.util.Set<String>> owners(CommandRestrictions restrictions) {
+        if (!restrictions.needsOwners()) {
+            return name -> java.util.Set.of();
+        }
+        var known = getServer().getCommandMap().getKnownCommands();
+        var namespaces = new java.util.IdentityHashMap<org.bukkit.command.Command, java.util.Set<String>>();
+        known.forEach((label, command) -> {
+            int colon = label.indexOf(':');
+            if (colon > 0 && command != null) {
+                namespaces.computeIfAbsent(command, ignored -> new java.util.HashSet<>()).add(label.substring(0, colon));
+            }
+        });
+        return name -> {
+            var command = known.get(name.toLowerCase(java.util.Locale.ROOT));
+            if (command == null) {
+                return java.util.Set.of();
+            }
+            var owners = new java.util.HashSet<>(namespaces.getOrDefault(command, java.util.Set.of()));
+            if (command instanceof org.bukkit.command.PluginIdentifiableCommand plugin) {
+                owners.add(plugin.getPlugin().getName());
+            }
+            return owners;
+        };
     }
 
     @EventHandler(priority = EventPriority.LOWEST, ignoreCancelled = true)

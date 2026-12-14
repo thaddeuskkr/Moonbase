@@ -10,6 +10,7 @@ import dev.tkkr.moonbase.utility.CommandTree;
 import dev.tkkr.moonbase.utility.StandaloneChat;
 import dev.tkkr.moonbase.utility.ChatCommandNames;
 import dev.tkkr.moonbase.utility.UtilityCommands.Position;
+import dev.tkkr.moonbase.utility.CommandRestrictions;
 import dev.tkkr.moonbase.utility.UtilityDefaults;
 import dev.tkkr.moonbase.utility.UtilityArguments;
 import net.luckperms.api.LuckPermsProvider;
@@ -31,6 +32,7 @@ import net.minecraft.world.item.enchantment.EnchantmentHelper;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.phys.HitResult;
+import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
@@ -66,6 +68,7 @@ import java.util.UUID;
 
 public final class MinecraftUtilities implements UtilityCommands.Platform<ServerPlayer>, AutoCloseable {
     private static MinecraftUtilities runtime;
+    private java.util.function.Function<Class<?>, java.util.Collection<String>> modsOf;
     private final MinecraftServer server;
     private final BackendLink link;
     private final UtilityCommands<ServerPlayer> commands;
@@ -99,9 +102,11 @@ public final class MinecraftUtilities implements UtilityCommands.Platform<Server
     /**
      * Starts Moonbase on a mod-loader server. {@code platform} names the loader, and {@code modVersion} returns the
      * version of the loaded mod with an ID, or null when none is loaded, for the compatibility report.
+     * {@code modsOf} returns the IDs of the mods that a class belongs to, for {@code command-restrictions}.
      */
     public static void start(MinecraftServer server, org.slf4j.Logger logger, String platform,
-                             java.util.function.Function<String, String> modVersion) {
+                             java.util.function.Function<String, String> modVersion,
+                             java.util.function.Function<Class<?>, java.util.Collection<String>> modsOf) {
         Path directory = Path.of("config", "moonbase");
         BackendLink link = null;
         try {
@@ -110,6 +115,7 @@ public final class MinecraftUtilities implements UtilityCommands.Platform<Server
                 link.report(MinecraftCompatibility.report(server, platform, modVersion));
             }
             runtime = new MinecraftUtilities(server, directory, link, logger::warn);
+            runtime.modsOf = modsOf;
         } catch (IOException | RuntimeException error) {
             if (link != null) {
                 link.close();
@@ -292,6 +298,55 @@ public final class MinecraftUtilities implements UtilityCommands.Platform<Server
             }
         });
         return true;
+    }
+
+    /** Records the server's complete command tree once every mod has registered its commands. */
+    public static void commandTree(com.mojang.brigadier.CommandDispatcher<CommandSourceStack> dispatcher) {
+        CommandOwners.tree(dispatcher);
+    }
+
+    /** Refuses {@code command}, as a player typed it without the slash, when {@code command-restrictions} disables it. */
+    public static boolean refuseCommand(ServerPlayer player, String command) {
+        MinecraftUtilities game = runtime;
+        if (game == null) {
+            return false;
+        }
+        CommandRestrictions restrictions = game.link.settings().commands();
+        if (!restrictions.active()) {
+            return false;
+        }
+        String stripped = command.stripLeading();
+        int end = stripped.indexOf(' ');
+        String root = (end < 0 ? stripped : stripped.substring(0, end)).toLowerCase(java.util.Locale.ROOT);
+        if (!restrictions.blocks(root, game.owners(restrictions, root), permission -> game.allowed(player, permission))) {
+            return false;
+        }
+        // The two lines vanilla sends for a command it does not know, so a disabled command looks the same.
+        String typed = command.strip();
+        player.sendSystemMessage(Component.translatable("command.unknown.command").withStyle(ChatFormatting.RED));
+        player.sendSystemMessage(Component.empty().withStyle(ChatFormatting.GRAY)
+                .withStyle(style -> style.withClickEvent(new net.minecraft.network.chat.ClickEvent.SuggestCommand("/" + typed)))
+                .append(Component.literal(typed).withStyle(ChatFormatting.RED, ChatFormatting.UNDERLINE))
+                .append(Component.translatable("command.context.here").withStyle(ChatFormatting.RED, ChatFormatting.ITALIC)));
+        return true;
+    }
+
+    /** Removes disabled and hidden commands from the command list sent to {@code player}. */
+    public static void hideCommands(ServerPlayer player, com.mojang.brigadier.tree.RootCommandNode<?> root) {
+        MinecraftUtilities game = runtime;
+        if (game == null) {
+            return;
+        }
+        CommandRestrictions restrictions = game.link.settings().commands();
+        if (!restrictions.active()) {
+            return;
+        }
+        root.getChildren().removeIf(node -> restrictions.hides(node.getName(), game.owners(restrictions, node.getName()),
+                permission -> game.allowed(player, permission)));
+    }
+
+    private java.util.Set<String> owners(CommandRestrictions restrictions, String name) {
+        return restrictions.needsOwners() && modsOf != null ? CommandOwners.of(name, modsOf) : java.util.Set.of();
     }
 
     public static String action(ServerPlayer player, BackendActions.Type type, String value) {

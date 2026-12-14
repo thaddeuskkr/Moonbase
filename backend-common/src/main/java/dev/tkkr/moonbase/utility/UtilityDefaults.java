@@ -21,6 +21,14 @@ public final class UtilityDefaults {
     /** Explanations written above a setting when it is first added to {@code config.properties}. */
     private static final Map<String, String> COMMENTS = Map.ofEntries(
             Map.entry("disabled-commands", "# Comma-separated utility commands players cannot use, such as tpa,near. An alias disables its command."),
+            Map.entry("command-restrictions.disabled", "# Commands from any plugin, mod, or vanilla that players cannot use or see, such as help,minecraft:seed.\n"
+                    + "# Write them as players type them, with or without the slash, so WorldEdit's brush is //br. help also covers\n"
+                    + "# minecraft:help. Grant moonbase.allow.command.<name>, such as moonbase.allow.command.help, to allow one.\n"
+                    + "# Operators are allowed unless a permissions plugin denies it. The console and command blocks are not affected."),
+            Map.entry("command-restrictions.disabled-plugins", "# Plugins or mods, such as worldedit, whose commands players cannot use or see.\n"
+                    + "# Grant moonbase.allow.plugin.<id>, such as moonbase.allow.plugin.worldedit, to allow one. Operators are allowed."),
+            Map.entry("command-restrictions.hidden", "# Commands left out of players' command lists and suggestions. Players can still run them.\n"
+                    + "# Operators and players with moonbase.bypass.hidden_commands still see them."),
             Map.entry("teleport.delay-seconds", "# Warmup before /home, /warp, /spawn, /bed, /back, and accepted teleport requests move a player.\n"
                     + "# moonbase.bypass.teleport_delay and moonbase.bypass.teleport_cooldown skip the warmup and cooldown."),
             Map.entry("teleport.safe-landing", "# Check where accepted teleport requests, /home, and /warp land. An unsafe destination moves the\n"
@@ -73,6 +81,7 @@ public final class UtilityDefaults {
         defaults.put("utilities-enabled", "true");
         defaults.put("vanilla-overrides", String.join(",", UtilityCommands.VANILLA_OVERRIDES));
         defaults.putAll(UtilitySettings.defaultProperties());
+        defaults.putAll(CommandRestrictions.defaultProperties());
         defaults.putAll(Announcements.defaultProperties());
         StringBuilder updated = new StringBuilder(current);
         defaults.forEach((key, value) -> {

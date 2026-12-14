@@ -28,7 +28,8 @@ public final class MoonbaseForgeMod {
         }
         ServerStartingEvent.BUS.addListener(event -> MinecraftUtilities.start(event.getServer(), LOGGER, "forge",
                 id -> net.minecraftforge.fml.ModList.getModContainerById(id)
-                        .map(mod -> mod.getModInfo().getVersion().toString()).orElse(null)));
+                        .map(mod -> mod.getModInfo().getVersion().toString()).orElse(null),
+                MoonbaseForgeMod::modsOf));
         ServerStoppingEvent.BUS.addListener(event -> MinecraftUtilities.stop());
         RegisterCommandsEvent.BUS.addListener(event -> MinecraftUtilities.register(event.getDispatcher()));
         PlayerEvent.PlayerLoggedInEvent.BUS.addListener(event -> {
@@ -45,5 +46,16 @@ public final class MoonbaseForgeMod {
         ServerChatEvent.BUS.addListener(Priority.HIGHEST, (java.util.function.Predicate<ServerChatEvent>) event -> BackendLink.configured());
         ForgePlaceholderBridge.register();
         LOGGER.info("Moonbase Forge bridge enabled");
+    }
+
+    /** The mods in the jar a class was loaded from, matched by the jar's module name. */
+    private static java.util.Collection<String> modsOf(Class<?> type) {
+        String module = type.getModule().getName();
+        if (module == null) {
+            return java.util.List.of();
+        }
+        return net.minecraftforge.fml.ModList.getMods().stream()
+                .filter(mod -> module.equals(mod.getOwningFile().moduleName()))
+                .map(net.minecraftforge.forgespi.language.IModInfo::getModId).toList();
     }
 }
