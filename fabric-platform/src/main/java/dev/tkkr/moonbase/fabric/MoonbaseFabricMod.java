@@ -39,8 +39,11 @@ public final class MoonbaseFabricMod implements DedicatedServerModInitializer {
         FabricItemLinkBridge.register();
         FabricCoordinateBridge.register();
         ServerMessageEvents.ALLOW_GAME_MESSAGE.register((server, message, overlay) -> {
-            if (!BackendLink.configured() || overlay || !(message.getContents() instanceof TranslatableContents translated)) {
+            if (overlay || !(message.getContents() instanceof TranslatableContents translated)) {
                 return true;
+            }
+            if (!BackendLink.configured()) {
+                return !MinecraftVanish.suppressed(message);
             }
             String key = translated.getKey();
             return !key.equals("multiplayer.player.joined")

@@ -56,13 +56,18 @@ import java.util.Set;
 import java.util.UUID;
 
 final class PaperUtilities implements UtilityCommands.Platform<Player>, Listener {
-    private static final String VANISH_SEE = "moonbase.vanish.see";
+    private static final String VANISH_SEE = UtilityCommands.VANISH_SEE;
     private static final MiniMessage MINI = MiniMessage.miniMessage();
     private final MoonbasePaperPlugin plugin;
     private final UtilityCommands<Player> commands;
     private final BackendLink link;
     private final StandaloneChat<Player> chat;
     private final Set<UUID> vanished = new HashSet<>();
+    /**
+     * Players on a linked server who arrived before the proxy said whether they are vanished. Other players cannot
+     * see them until it does, so a vanished player never shows up for a moment.
+     */
+    private final Set<UUID> pending = new HashSet<>();
 
     PaperUtilities(MoonbasePaperPlugin plugin, BackendLink link) throws IOException {
         this.plugin = plugin;
@@ -92,7 +97,7 @@ final class PaperUtilities implements UtilityCommands.Platform<Player>, Listener
                 registerPermission("moonbase.channel." + channel + ".receive", PermissionDefault.TRUE);
             }
         }
-        for (String permission : new String[]{VANISH_SEE, "moonbase.sudo.exempt", "moonbase.socialspy.default"}) {
+        for (String permission : new String[]{VANISH_SEE, UtilityCommands.VANISH_JOIN, "moonbase.sudo.exempt", "moonbase.socialspy.default"}) {
             registerPermission(permission, PermissionDefault.FALSE);
         }
         plugin.getLifecycleManager().registerEventHandler(LifecycleEvents.COMMANDS, event -> {
@@ -793,10 +798,24 @@ final class PaperUtilities implements UtilityCommands.Platform<Player>, Listener
     public boolean vanish(Player player) {
         boolean hidden = !vanished.contains(id(player));
         setVanished(player, hidden);
+        Component message = Component.translatable(hidden ? "multiplayer.player.left" : "multiplayer.player.joined",
+                net.kyori.adventure.text.format.NamedTextColor.YELLOW, player.displayName());
+        Bukkit.getConsoleSender().sendMessage(message);
+        for (Player viewer : Bukkit.getOnlinePlayers()) {
+            if (!viewer.equals(player)) {
+                viewer.sendMessage(message);
+            }
+        }
         return hidden;
     }
 
+    @Override
+    public boolean vanished(Player player) {
+        return vanished.contains(id(player));
+    }
+
     private void setVanished(Player player, boolean hidden) {
+        pending.remove(id(player));
         if (hidden) {
             vanished.add(id(player));
             player.setMetadata("vanished", new FixedMetadataValue(plugin, true));
@@ -815,6 +834,45 @@ final class PaperUtilities implements UtilityCommands.Platform<Player>, Listener
                 || viewer.hasPermission(VANISH_SEE));
     }
 
+    /**
+     * Hides an arriving player before other plugins handle the join. On a linked server, everyone arrives hidden until
+     * the proxy says whether they are vanished, and is shown after five seconds if it does not. On a standalone
+     * server, a player with the join-vanished permission is vanished.
+     */
+    @EventHandler(priority = EventPriority.LOWEST)
+    public void joinVanished(PlayerJoinEvent event) {
+        Player player = event.getPlayer();
+        UUID id = id(player);
+        if (link.networked() && link.settings().utilitiesEnabled()) {
+            pending.add(id);
+            for (Player viewer : Bukkit.getOnlinePlayers()) {
+                applyVisibility(viewer, player);
+            }
+            Bukkit.getScheduler().runTaskLater(plugin, () -> {
+                if (player.isOnline() && pending.contains(id)) {
+                    setVanished(player, vanished.contains(id));
+                }
+            }, 100);
+        } else if (commands.joinsVanished() && player.hasPermission(UtilityCommands.VANISH_JOIN)) {
+            setVanished(player, true);
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST)
+    public void hideVanishedJoin(PlayerJoinEvent event) {
+        if (vanished.contains(id(event.getPlayer()))) {
+            event.joinMessage(null);
+            commands.joinedVanished(event.getPlayer());
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST)
+    public void hideVanishedQuit(PlayerQuitEvent event) {
+        if (vanished.contains(id(event.getPlayer()))) {
+            event.quitMessage(null);
+        }
+    }
+
     @EventHandler
     public void join(PlayerJoinEvent event) {
         Player player = event.getPlayer();
@@ -822,7 +880,7 @@ final class PaperUtilities implements UtilityCommands.Platform<Player>, Listener
         if (chat != null) {
             chat.joined(player);
         }
-        for (UUID hidden : vanished) {
+        for (UUID hidden : java.util.stream.Stream.concat(vanished.stream(), pending.stream()).toList()) {
             Player target = find(hidden);
             if (target != null) {
                 applyVisibility(player, target);
@@ -834,7 +892,7 @@ final class PaperUtilities implements UtilityCommands.Platform<Player>, Listener
         if (viewer.equals(target)) {
             return;
         }
-        if (vanished.contains(id(target)) && !viewer.hasPermission(VANISH_SEE)) {
+        if (pending.contains(id(target)) || vanished.contains(id(target)) && !viewer.hasPermission(VANISH_SEE)) {
             viewer.hidePlayer(plugin, target);
         } else {
             viewer.showPlayer(plugin, target);
@@ -843,12 +901,18 @@ final class PaperUtilities implements UtilityCommands.Platform<Player>, Listener
 
     @EventHandler
     public void quit(PlayerQuitEvent event) {
-        event.getPlayer().removeMetadata("vanished", plugin);
-        vanished.remove(id(event.getPlayer()));
         commands.disconnected(event.getPlayer());
         if (chat != null) {
             chat.disconnected(event.getPlayer());
         }
+    }
+
+    /** Forgets vanish after every plugin has handled the quit, so they all see the player as vanished. */
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void forgetVanish(PlayerQuitEvent event) {
+        event.getPlayer().removeMetadata("vanished", plugin);
+        vanished.remove(id(event.getPlayer()));
+        pending.remove(id(event.getPlayer()));
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)

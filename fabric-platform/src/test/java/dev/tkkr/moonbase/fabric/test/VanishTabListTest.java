@@ -2,6 +2,7 @@ package dev.tkkr.moonbase.fabric.test;
 
 import dev.tkkr.moonbase.minecraft.MinecraftVanish;
 import net.minecraft.SharedConstants;
+import net.minecraft.network.chat.Component;
 import net.minecraft.server.Bootstrap;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
@@ -14,6 +15,8 @@ import java.util.List;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -48,5 +51,77 @@ class VanishTabListTest {
             MinecraftVanish.disconnected(hidden);
         }
         assertEquals(roster, MinecraftVanish.visiblePlayers(viewer, roster));
+    }
+
+    @Test
+    void vanillaJoinAndLeaveMessagesForVanishedPlayersAreSuppressed() {
+        UUID id = UUID.randomUUID();
+        var hidden = mock(ServerPlayer.class);
+        when(hidden.getUUID()).thenReturn(id);
+        var level = mock(ServerLevel.class);
+        var server = mock(MinecraftServer.class);
+        var playerList = mock(PlayerList.class);
+        when(hidden.level()).thenReturn(level);
+        when(level.getServer()).thenReturn(server);
+        when(server.getPlayerList()).thenReturn(playerList);
+        when(playerList.getPlayers()).thenReturn(List.of(hidden));
+        Component name = Component.literal("Hidden").withStyle(style -> style.withInsertion(id.toString()));
+        Component other = Component.literal("Visible").withStyle(style -> style.withInsertion(UUID.randomUUID().toString()));
+
+        assertFalse(MinecraftVanish.suppressed(Component.translatable("multiplayer.player.joined", name)));
+        try {
+            MinecraftVanish.setVanished(hidden, true);
+            assertTrue(MinecraftVanish.suppressed(Component.translatable("multiplayer.player.joined", name)));
+            assertTrue(MinecraftVanish.suppressed(Component.translatable("multiplayer.player.joined.renamed", name, "Old")));
+            assertFalse(MinecraftVanish.suppressed(Component.translatable("multiplayer.player.joined", other)));
+            assertFalse(MinecraftVanish.suppressed(Component.translatable("death.attack.generic", name)));
+        } finally {
+            MinecraftVanish.disconnected(hidden);
+        }
+        // Vanilla may announce the leave after the loader reports the disconnect; that one notice is still hidden.
+        assertTrue(MinecraftVanish.suppressed(Component.translatable("multiplayer.player.left", name)));
+        assertFalse(MinecraftVanish.suppressed(Component.translatable("multiplayer.player.left", name)));
+    }
+
+    @Test
+    void arrivingPlayerStaysHiddenUntilTheProxyAnswers() {
+        var viewer = mock(ServerPlayer.class);
+        var arriving = mock(ServerPlayer.class);
+        when(viewer.getUUID()).thenReturn(UUID.randomUUID());
+        when(arriving.getUUID()).thenReturn(UUID.randomUUID());
+        var level = mock(ServerLevel.class);
+        var server = mock(MinecraftServer.class);
+        var playerList = mock(PlayerList.class);
+        when(arriving.level()).thenReturn(level);
+        when(level.getServer()).thenReturn(server);
+        when(server.getPlayerList()).thenReturn(playerList);
+        when(playerList.getPlayers()).thenReturn(List.of(arriving));
+        var roster = List.of(viewer, arriving);
+
+        try {
+            MinecraftVanish.hold(arriving);
+            assertEquals(List.of(viewer), MinecraftVanish.visiblePlayers(viewer, roster));
+            assertTrue(MinecraftVanish.canSee(arriving, arriving));
+            assertFalse(MinecraftVanish.hidden(arriving));
+
+            MinecraftVanish.setVanished(arriving, false);
+            assertEquals(roster, MinecraftVanish.visiblePlayers(viewer, roster));
+
+            MinecraftVanish.hold(arriving);
+            MinecraftVanish.setVanished(arriving, true);
+            assertTrue(MinecraftVanish.hidden(arriving));
+            assertEquals(List.of(viewer), MinecraftVanish.visiblePlayers(viewer, roster));
+        } finally {
+            MinecraftVanish.disconnected(arriving);
+        }
+        assertEquals(roster, MinecraftVanish.visiblePlayers(viewer, roster));
+    }
+
+    @Test
+    void vanishMixinsApplyToVanilla() throws ClassNotFoundException {
+        assertTrue(dev.tkkr.moonbase.minecraft.mixin.ChunkMapAccessor.class
+                .isAssignableFrom(net.minecraft.server.level.ChunkMap.class));
+        assertTrue(dev.tkkr.moonbase.minecraft.VanishTracker.class
+                .isAssignableFrom(Class.forName("net.minecraft.server.level.ChunkMap$TrackedEntity")));
     }
 }

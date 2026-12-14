@@ -328,6 +328,9 @@ public final class MoonbasePlugin {
                     this, proxy, logger, states, conversations, spies, chat,
                     networkMessages, responses, player -> networkUtilities != null && networkUtilities.hidden(player));
             registerRuntimeListener(lifecycle);
+            if (networkUtilities != null) {
+                networkUtilities.onVisibilityChange(lifecycle::visibilityChanged);
+            }
             registerRuntimeListener(new VanillaCommandBypassListener(
                     proxy, chat, states, responses));
             commandRestrictions = new CommandRestrictionListener(CommandRestrictionListener.owners(proxy),

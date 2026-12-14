@@ -105,7 +105,11 @@ public final class NetworkUtilities implements AutoCloseable {
     private final Map<Player, CrossServerBack> previousServer = new ConcurrentHashMap<>();
     private final Map<Player, Switch> switching = new ConcurrentHashMap<>();
     private final CrossServerCheck crossServer;
+    /** Each linked server's latest compatibility report, or null when it has not reported. */
+    private final java.util.function.Function<String, dev.tkkr.moonbase.link.BackendCompatibility> reports;
     private final Set<UUID> hidden = ConcurrentHashMap.newKeySet();
+    /** Told when a player vanishes ({@code true}) or reappears, to announce a leave or a join. */
+    private volatile java.util.function.BiConsumer<Player, Boolean> visibilityChanged = (player, vanished) -> { };
     private volatile AppConfig.Utilities settings;
     private final MoonbaseLog log;
     private final Object plugin;
@@ -118,6 +122,7 @@ public final class NetworkUtilities implements AutoCloseable {
                             java.util.function.Function<String, dev.tkkr.moonbase.link.BackendCompatibility> reports) {
         this.log = log;
         crossServer = new CrossServerCheck(() -> this.settings.crossServer(), reports, this::ping, Clock.systemUTC());
+        this.reports = reports;
         this.plugin = plugin;
         this.proxy = proxy;
         this.activity = activity;
@@ -183,7 +188,12 @@ public final class NetworkUtilities implements AutoCloseable {
     }
 
     public boolean canSee(Player viewer, Player target) {
-        return viewer == target || !hidden(target) || access.hasPermission(viewer, "moonbase.vanish.see");
+        return viewer == target || !hidden(target) || access.hasPermission(viewer, UtilityCommands.VANISH_SEE);
+    }
+
+    /** Sets what announces a player's leave when they vanish and their join when they reappear. */
+    public void onVisibilityChange(java.util.function.BiConsumer<Player, Boolean> listener) {
+        visibilityChanged = listener;
     }
 
     private boolean allowed(Player player, String name) {
@@ -259,7 +269,14 @@ public final class NetworkUtilities implements AutoCloseable {
         String first = args.length == 0 ? "" : args[0];
         String command = UtilityCommands.canonical(name);
         switch (command) {
-            case "vanish" -> setVanish(player);
+            case "vanish" -> {
+                Boolean requested = UtilityCommands.toggleArgument(args);
+                if (args.length > 0 && requested == null) {
+                    tell(player, "vanish-usage", UtilityCommands.VANISH_USAGE);
+                } else {
+                    setVanish(player, requested);
+                }
+            }
             case "tpa", "tpahere" -> request(player, first, command.equals("tpahere"), true);
             case "tpaccept", "tpdeny" -> answer(player, first, command.equals("tpaccept"));
             case "tpacancel" -> cancel(player, first);
@@ -811,9 +828,15 @@ public final class NetworkUtilities implements AutoCloseable {
         });
     }
 
-    private void setVanish(Player player) {
+    /** Toggles vanish, or sets it when {@code requested} is not null. Asking for the current state changes nothing. */
+    private void setVanish(Player player, Boolean requested) {
         UUID id = player.getUniqueId();
         if (!changingVisibility.add(id)) {
+            return;
+        }
+        if (requested != null && requested == hidden.contains(id)) {
+            changingVisibility.remove(id);
+            toggled(player, "vanish", requested);
             return;
         }
         boolean next = hidden.add(id);
@@ -835,6 +858,7 @@ public final class NetworkUtilities implements AutoCloseable {
             } else {
                 activity.hidden(id, next);
                 toggled(player, "vanish", next);
+                visibilityChanged.accept(player, next);
             }
         });
     }
@@ -890,8 +914,16 @@ public final class NetworkUtilities implements AutoCloseable {
     public void switched(ServerPostConnectEvent event) {
         Player player = event.getPlayer();
         release(player);
-        if (hidden(player)) {
-            send(player, new Action(Type.VANISH, "true"));
+        // A linked backend keeps every arriving player hidden until it learns whether they are vanished. A server
+        // without a report may not run Moonbase, and would never answer.
+        boolean vanished = hidden(player);
+        boolean linked = settings.enabled && player.getCurrentServer()
+                .map(connection -> reports.apply(connection.getServerInfo().getName()) != null).orElse(false);
+        if (vanished || linked) {
+            send(player, new Action(Type.VANISH, Boolean.toString(vanished)));
+        }
+        if (vanished && event.getPreviousServer() == null) {
+            tell(player, "vanish-joined", UtilityCommands.toggleFallback("vanish-joined"));
         }
         var utilities = settings.settings();
         if (event.getPreviousServer() == null && settings.enabled && utilities.motdOnJoin() && !utilities.disabled("motd")) {
@@ -903,7 +935,21 @@ public final class NetworkUtilities implements AutoCloseable {
 
     @Subscribe
     public void loggedIn(PostLoginEvent event) {
-        preferences.load(event.getPlayer().getUniqueId());
+        Player player = event.getPlayer();
+        preferences.load(player.getUniqueId());
+        // Vanish before the first server connection, so the network never announces the join.
+        if (settings.enabled && !settings.settings().disabled("vanish")
+                && access.hasPermission(player, UtilityCommands.VANISH_JOIN)) {
+            hidden.add(player.getUniqueId());
+        }
+    }
+
+    /** Records a vanished player's activity session as hidden, once {@link NetworkActivity} has started it. */
+    @Subscribe(priority = -1)
+    public void recordHidden(ServerPostConnectEvent event) {
+        if (hidden(event.getPlayer())) {
+            activity.hidden(event.getPlayer().getUniqueId(), true);
+        }
     }
 
     @Subscribe(priority = Short.MIN_VALUE)

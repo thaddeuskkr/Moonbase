@@ -190,7 +190,7 @@ public final class NetworkActivity implements AutoCloseable {
                                 args, id -> proxy.getPlayer(id).map(target -> canSee.test(player, target))
                                         // Connected to another proxy, which reports whether the player is vanished.
                                         .orElseGet(() -> !lookup.hidden()
-                                                || access.hasPermission(player, "moonbase.vanish.see")),
+                                                || access.hasPermission(player, UtilityCommands.VANISH_SEE)),
                                 access.hasPermission(player, "moonbase.command.playtime.others"), messages);
                     });
         }

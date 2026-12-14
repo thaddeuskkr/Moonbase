@@ -418,6 +418,25 @@ class VelocityDeliveryServiceTest {
         assertEquals("Global: Bob left lobby", plain(remoteReceived.get()));
         assertEquals("Global: Bob left lobby", plain(bypassReceived.get()));
 
+        // A player who vanishes is announced as leaving but stays online and does not see their own notice.
+        localReceived.set(null);
+        remoteReceived.set(null);
+        joiningPlayerReceived.set(null);
+        delivery.deliver(new ApprovedMessage(
+                UUID.randomUUID(), Instant.now(), RouteKind.CHANNEL,
+                "leave", "leave", "presence", ChannelScope.SERVER,
+                senderId, "Alice", "lobby", "", "", "fallback",
+                Set.of(), null, Set.of()).asLeaveMessage());
+        delivery.deliver(new ApprovedMessage(
+                UUID.randomUUID(), Instant.now(), RouteKind.BROADCAST,
+                "global_leave", "global_leave", "presence", ChannelScope.GLOBAL,
+                senderId, "Alice", "lobby", "", "", "fallback",
+                Set.of(), null, Set.of()).asGlobalLeaveMessage());
+
+        assertEquals("Alice left lobby", plain(localReceived.get()));
+        assertEquals("Global: Alice left lobby", plain(remoteReceived.get()));
+        assertNull(joiningPlayerReceived.get());
+
         notifications.localLeave = false;
         localReceived.set(null);
         remoteReceived.set(null);

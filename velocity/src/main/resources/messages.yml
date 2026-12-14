@@ -281,7 +281,10 @@ backend:
   # Visibility and teleport preferences
   vanish-enabled: '<green>You are now invisible to other players.</green>'
   vanish-disabled: '<yellow>You are no longer invisible to other players.</yellow>'
+  # Sent to a player who joins vanished with moonbase.vanish.join.
+  vanish-joined: '<green>You joined vanished. Other players were not told you joined.</green>'
   vanish-error: '<red>The backend could not update visibility.</red>'
+  vanish-usage: '<red>Usage: <click:suggest_command:"/vanish "><hover:show_text:"Click to fill in /vanish">/vanish [on|off]</hover></click></red>'
   tpauto-enabled: '<green>You are now automatically approving teleport requests.</green>'
   tpauto-disabled: '<yellow>You are no longer automatically approving teleport requests.</yellow>'
   tpauto-enabled-other: '<green><player> is now automatically approving teleport requests.</green>'

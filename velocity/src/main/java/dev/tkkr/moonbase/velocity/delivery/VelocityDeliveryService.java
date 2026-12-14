@@ -237,7 +237,9 @@ public final class VelocityDeliveryService {
     }
 
     private boolean shouldReceive(Player player, ApprovedMessage message) {
+        // A player never sees their own presence notices, including the leave announced when they vanish.
         if ((message.hasJoinMarker() || message.hasGlobalJoinMarker()
+                || message.hasLeaveMarker() || message.hasGlobalLeaveMarker()
                 || message.hasServerSwitchMarker())
                 && player.getUniqueId().equals(message.senderId())) {
             return false;

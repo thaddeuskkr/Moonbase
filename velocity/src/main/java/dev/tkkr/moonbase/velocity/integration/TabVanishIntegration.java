@@ -32,7 +32,7 @@ public final class TabVanishIntegration extends VanishIntegration {
             return true;
         }
         return proxy.getPlayer(viewer.getUniqueId())
-                .map(player -> player.hasPermission("tab.seevanished") || player.hasPermission("moonbase.vanish.see"))
+                .map(player -> player.hasPermission("tab.seevanished") || player.hasPermission(dev.tkkr.moonbase.utility.UtilityCommands.VANISH_SEE))
                 .orElse(false);
     }
 }

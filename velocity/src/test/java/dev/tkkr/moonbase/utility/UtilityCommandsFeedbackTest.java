@@ -39,6 +39,8 @@ class UtilityCommandsFeedbackTest {
     private final AtomicReference<UtilityCommands.Position> nearest = new AtomicReference<>();
     private final List<UtilityCommands.Position> teleports = new ArrayList<>();
     private final List<String> gameplay = new ArrayList<>();
+    private final java.util.Set<Player> vanished = new java.util.HashSet<>();
+    private int vanishChanges;
     private final java.util.concurrent.atomic.AtomicLong now = new java.util.concurrent.atomic.AtomicLong(1_000_000);
     private final Clock clock = new Clock() {
         @Override public java.time.ZoneId getZone() { return java.time.ZoneOffset.UTC; }
@@ -429,6 +431,29 @@ class UtilityCommandsFeedbackTest {
                 "Bob: You were extinguished.", "Alice: You extinguished Bob."), addressed);
     }
 
+    @Test
+    void vanishAcceptsOnAndOffAndLeavesAMatchingStateAlone() throws Exception {
+        var commands = commands();
+        commands.execute(alice, "vanish", new String[]{"on"});
+        commands.execute(alice, "v", new String[]{"ON"});
+        assertEquals(1, vanishChanges);
+        assertTrue(vanished.contains(alice));
+        commands.execute(alice, "vanish", new String[]{"off"});
+        commands.execute(alice, "vanish", new String[]{"off"});
+        assertEquals(2, vanishChanges);
+        commands.execute(alice, "vanish", new String[0]);
+        commands.execute(alice, "vanish", new String[]{"maybe"});
+        commands.execute(alice, "vanish", new String[]{"on", "now"});
+        assertEquals(3, vanishChanges);
+        assertTrue(vanished.contains(alice));
+        assertEquals(List.of("You are now invisible to other players.", "You are now invisible to other players.",
+                "You are no longer invisible to other players.", "You are no longer invisible to other players.",
+                "You are now invisible to other players.", "Usage: /vanish [on|off]", "Usage: /vanish [on|off]"),
+                output);
+        assertEquals(java.util.Collections.nCopies(2, "on|off"), List.of(
+                CommandSyntax.slot("vanish", List.of()).name(), CommandSyntax.slots("v").getFirst().name()));
+    }
+
     private UtilityCommands<Player> commands() throws Exception {
         return new UtilityCommands<>(platform(), settings::get, directory, false, clock, ignored -> {});
     }
@@ -451,6 +476,11 @@ class UtilityCommandsFeedbackTest {
                         yield !denied.contains("gameplay." + args[1]);
                     }
                     case "ability" -> !denied.contains("ability." + args[1]);
+                    case "vanished" -> vanished.contains((Player) args[0]);
+                    case "vanish" -> {
+                        vanishChanges++;
+                        yield vanished.add((Player) args[0]) || !vanished.remove((Player) args[0]);
+                    }
                     case "safe" -> !unsafe.contains(args[1])
                             && !((boolean) args[2] && unsupported.contains(args[1]));
                     case "nearestSafe" -> nearest.get();

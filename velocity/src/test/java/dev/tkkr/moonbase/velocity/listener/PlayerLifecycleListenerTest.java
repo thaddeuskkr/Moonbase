@@ -160,6 +160,52 @@ class PlayerLifecycleListenerTest {
         assertTrue(fixture.transport.published.stream().anyMatch(ApprovedMessage::hasLeaveMarker));
     }
 
+    @Test
+    void vanishAnnouncesLeaveAndUnvanishAnnouncesJoinOnTheCurrentServer() {
+        Player player = playerOnServer(UUID.randomUUID(), "Moderator", "alpha");
+        LifecycleFixture fixture = lifecycleFixture(proxyWithPlayer(() -> player));
+        fixture.listener.onServerPostConnect(new ServerPostConnectEvent(player, null));
+        fixture.transport.published.clear();
+
+        fixture.listener.visibilityChanged(player, true);
+
+        assertEquals(2, fixture.transport.published.size());
+        assertTrue(fixture.transport.published.stream().anyMatch(ApprovedMessage::hasGlobalLeaveMarker));
+        assertTrue(fixture.transport.published.stream().allMatch(message -> message.hasLeaveMarker()
+                ? message.senderServerId().equals("alpha") : message.hasGlobalLeaveMarker()));
+        fixture.transport.published.clear();
+
+        fixture.listener.visibilityChanged(player, false);
+
+        assertEquals(2, fixture.transport.published.size());
+        assertTrue(fixture.transport.published.stream().anyMatch(ApprovedMessage::hasGlobalJoinMarker));
+        assertTrue(fixture.transport.published.stream().anyMatch(message -> message.hasJoinMarker()
+                && message.senderServerId().equals("alpha")));
+    }
+
+    @Test
+    void playerWhoJoinsVanishedIsNotAnnouncedAndDoesNotLeaveVisibly() {
+        Player player = playerOnServer(UUID.randomUUID(), "Moderator", "alpha");
+        AtomicReference<Player> currentPlayer = new AtomicReference<>(player);
+        LifecycleFixture fixture = lifecycleFixture(proxyWithPlayer(currentPlayer::get), ignored -> true);
+
+        fixture.listener.onServerPostConnect(new ServerPostConnectEvent(player, null));
+        currentPlayer.set(null);
+        fixture.listener.onDisconnect(new DisconnectEvent(player, DisconnectEvent.LoginStatus.SUCCESSFUL_LOGIN));
+
+        assertTrue(fixture.transport.published.isEmpty());
+    }
+
+    @Test
+    void visibilityChangeIsIgnoredBeforeThePlayerReachesAServer() {
+        Player player = playerOnServer(UUID.randomUUID(), "Moderator", "alpha");
+        LifecycleFixture fixture = lifecycleFixture(proxyWithPlayer(() -> player));
+
+        fixture.listener.visibilityChanged(player, true);
+
+        assertTrue(fixture.transport.published.isEmpty());
+    }
+
     private static Player playerOnServer(String serverName) {
         return playerOnServer(UUID.randomUUID(), "Switcher", serverName);
     }
@@ -201,6 +247,11 @@ class PlayerLifecycleListenerTest {
     }
 
     private static LifecycleFixture lifecycleFixture(ProxyServer proxy) {
+        return lifecycleFixture(proxy, ignored -> false);
+    }
+
+    private static LifecycleFixture lifecycleFixture(ProxyServer proxy,
+                                                     java.util.function.Predicate<Player> hidden) {
         ChannelRegistry channels = new ChannelRegistry(List.of(new ChannelDefinition(
                 "global", "Global", ChannelScope.GLOBAL,
                 "send", "receive", "bypass", List.of(), "<message>")));
@@ -222,7 +273,7 @@ class PlayerLifecycleListenerTest {
                 8, Duration.ofSeconds(30));
         NetworkMessageService messages = new NetworkMessageService(transport, null, null, null, null);
         PlayerLifecycleListener listener = new PlayerLifecycleListener(
-                null, proxy, null, states, conversations, spies, chat, messages, null);
+                null, proxy, null, states, conversations, spies, chat, messages, null, hidden);
         return new LifecycleFixture(listener, states, conversations, spies, transport);
     }
 

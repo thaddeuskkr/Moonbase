@@ -149,6 +149,7 @@ public final class CommandSyntax {
             Map.entry("groupchat", List.of(Slot.of("message", Kind.TEXT))),
             Map.entry("ignore", List.of(PLAYER)),
             Map.entry("socialspy", List.of(new Slot("on|off", Kind.CHOICE, TOGGLE))),
+            Map.entry("vanish", List.of(new Slot("on|off", Kind.CHOICE, TOGGLE))),
             Map.entry("channel", List.of(Slot.of("channel", Kind.VALUE), TARGET)),
             Map.entry("clearchat", List.of(Slot.of("channel", Kind.VALUE))),
             Map.entry("group", List.of(Slot.choice("action", "create", "list", "join", "invite", "accept", "leave", "chat"),
@@ -159,7 +160,7 @@ public final class CommandSyntax {
 
     /** Commands that take no arguments at all. Anything not listed here or in {@link #SLOTS} keeps a free-form tail. */
     private static final Set<String> NO_ARGUMENTS = Set.of("back", "bed", "top", "bottom", "jump", "list", "ping",
-            "near", "motd", "rules", "repair", "more", "hat", "serverinfo", "vanish", "compass", "depth", "dmtoggle",
+            "near", "motd", "rules", "repair", "more", "hat", "serverinfo", "compass", "depth", "dmtoggle",
             "enderchest", "workbench", "anvil", "grindstone", "stonecutter", "cartographytable", "smithingtable", "loom",
             "wastebin", "suicide");
 

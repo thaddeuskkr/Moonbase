@@ -137,6 +137,25 @@ public final class PlayerLifecycleListener {
         });
     }
 
+    /**
+     * Announces a player who vanishes as leaving, and one who reappears as joining, on the server they are on. The
+     * real join and leave of a vanished player are not announced.
+     */
+    public void visibilityChanged(Player player, boolean vanished) {
+        ConnectedPlayer connected = connectedPlayers.get(player.getUniqueId());
+        if (connected == null || connected.player() != player) {
+            return;
+        }
+        var announcement = vanished
+                ? networkMessages.playerLeft(player, connected.serverId())
+                : networkMessages.playerJoined(player, connected.serverId());
+        announcement.exceptionally(error -> {
+            logger.warn("Could not publish the {} message for {}: {}", vanished ? "vanish leave" : "unvanish join",
+                    player.getUsername(), unwrap(error).toString());
+            return null;
+        });
+    }
+
     private boolean trackInitialConnection(Player player, String serverId) {
         UUID playerId = player.getUniqueId();
         ConnectedPlayer current = new ConnectedPlayer(player, serverId);

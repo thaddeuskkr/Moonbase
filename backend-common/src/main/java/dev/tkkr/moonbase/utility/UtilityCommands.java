@@ -21,6 +21,13 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 public final class UtilityCommands<P> {
+    /** Lets a player see vanished players. */
+    public static final String VANISH_SEE = "moonbase.vanish.see";
+    /** Makes a player join vanished, without a join message. */
+    public static final String VANISH_JOIN = "moonbase.vanish.join";
+    /** The standalone fallback for {@code vanish-usage}, shared with the proxy. */
+    public static final String VANISH_USAGE = "<red>Usage: " + ClickArguments.suggest("/vanish ", "/vanish [on|off]")
+            + "</red>";
     public static final Set<String> PROXY_COMMANDS = Set.of(
             "tpa", "tpahere", "tpaall", "tpaccept", "tpyes", "tpdeny", "tpno", "tpacancel", "tpcancel",
             "tpauto", "tptoggle", "tp", "teleport", "tele", "tp2p", "call", "tpask", "tpo", "tphere", "s", "tpohere",
@@ -143,7 +150,13 @@ public final class UtilityCommands<P> {
         boolean command(P player, String command);
         void inventory(P viewer, P target);
         String eligibleUnlimitedItem(P player, String name);
+        /**
+         * Toggles whether the player is vanished and returns the new state. Other players see the vanilla leave
+         * message when the player vanishes and the join message when they reappear.
+         */
         boolean vanish(P player);
+        /** Reports whether the player is currently vanished. */
+        boolean vanished(P player);
         boolean canSee(P viewer, P target);
         void message(P player, String prefix, String template, Map<String, String> values);
         /** Runs {@code task} on the game thread after at least {@code millis} milliseconds. */
@@ -176,6 +189,7 @@ public final class UtilityCommands<P> {
     private static final Map<String, String> TOGGLES = Map.ofEntries(
             Map.entry("vanish-enabled", "<green>You are now invisible to other players.</green>"),
             Map.entry("vanish-disabled", "<yellow>You are no longer invisible to other players.</yellow>"),
+            Map.entry("vanish-joined", "<green>You joined vanished. Other players were not told you joined.</green>"),
             Map.entry("tpauto-enabled", "<green>You are now automatically approving teleport requests.</green>"),
             Map.entry("tpauto-disabled", "<yellow>You are no longer automatically approving teleport requests.</yellow>"),
             Map.entry("tpauto-enabled-other", "<green><player> is now automatically approving teleport requests.</green>"),
@@ -359,7 +373,7 @@ public final class UtilityCommands<P> {
                         platform.inventory(player, target);
                     }
                 }
-                case "vanish" -> toggled(player, "vanish", platform.vanish(player));
+                case "vanish" -> vanish(player, args);
                 case "unlimited" -> unlimited(player, first);
                 default -> throw new IllegalArgumentException("Unknown utility " + command);
             }
@@ -477,6 +491,19 @@ public final class UtilityCommands<P> {
         if (!networked && settings.get().utilitiesEnabled() && utilities().motdOnJoin() && !utilities().disabled("motd")) {
             utilities().motd().forEach(line -> platform.message(player, "", line, Map.of("name", platform.name(player))));
         }
+    }
+
+    /**
+     * Reports whether players with {@link #VANISH_JOIN} join this server vanished. Only a standalone server decides
+     * this; on a linked network the proxy vanishes them.
+     */
+    public boolean joinsVanished() {
+        return !networked && settings.get().utilitiesEnabled() && !utilities().disabled("vanish");
+    }
+
+    /** Tells a player who joined vanished that nobody was told. */
+    public void joinedVanished(P player) {
+        respond(player, "vanish-joined", TOGGLES.get("vanish-joined"));
     }
 
     /** Records where the player died for {@code /back}, when the server and the player allow it. */
@@ -745,6 +772,28 @@ public final class UtilityCommands<P> {
             String key = command + (next ? "-enabled" : "-disabled") + "-other";
             respond(player, key, TOGGLES.get(key), Map.of("player", platform.name(target)));
         }
+    }
+
+    /** Toggles vanish, or sets it with {@code on} or {@code off}. Asking for the current state changes nothing. */
+    private void vanish(P player, String[] args) {
+        Boolean requested = toggleArgument(args);
+        if (args.length > 0 && requested == null) {
+            respond(player, "vanish-usage", VANISH_USAGE);
+            return;
+        }
+        boolean current = platform.vanished(player);
+        toggled(player, "vanish", requested == null || requested != current ? platform.vanish(player) : current);
+    }
+
+    /**
+     * Reads an optional {@code on} or {@code off} as the only argument. Returns null for no argument and for anything
+     * else, which callers tell apart by the argument count.
+     */
+    public static Boolean toggleArgument(String[] args) {
+        if (args.length != 1) {
+            return null;
+        }
+        return args[0].equalsIgnoreCase("on") ? Boolean.TRUE : args[0].equalsIgnoreCase("off") ? Boolean.FALSE : null;
     }
 
     private void toggled(P player, String name, boolean enabled) {

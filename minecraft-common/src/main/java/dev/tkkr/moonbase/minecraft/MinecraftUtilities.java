@@ -131,9 +131,29 @@ public final class MinecraftUtilities implements UtilityCommands.Platform<Server
         }
     }
 
+    /** Reports whether players with the join-vanished permission join this server vanished. */
+    static boolean joinsVanished() {
+        return runtime != null && runtime.commands.joinsVanished();
+    }
+
+    /** Reports whether arriving players stay hidden until the proxy says whether they are vanished. */
+    static boolean holdsArrivals() {
+        return runtime != null && runtime.link.networked() && runtime.link.settings().utilitiesEnabled();
+    }
+
+    /** Runs {@code task} on the server thread after {@code millis} milliseconds, while Moonbase is running. */
+    static void later(long millis, Runnable task) {
+        if (runtime != null) {
+            runtime.schedule(millis, task);
+        }
+    }
+
     public static void joined(ServerPlayer player) {
         if (runtime != null) {
             runtime.commands.connected(player);
+            if (runtime.commands.joinsVanished() && MinecraftVanish.hidden(player)) {
+                runtime.commands.joinedVanished(player);
+            }
             if (runtime.chat != null) {
                 runtime.chat.joined(player);
             }
@@ -887,6 +907,11 @@ public final class MinecraftUtilities implements UtilityCommands.Platform<Server
     @Override
     public boolean vanish(ServerPlayer player) {
         return MinecraftVanish.toggle(player);
+    }
+
+    @Override
+    public boolean vanished(ServerPlayer player) {
+        return MinecraftVanish.hidden(player);
     }
 
     @Override
