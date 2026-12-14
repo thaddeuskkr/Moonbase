@@ -21,6 +21,8 @@ public final class MinecraftVanish {
     private static final String JOINED = "multiplayer.player.joined";
     private static final String JOINED_RENAMED = "multiplayer.player.joined.renamed";
     private static final String LEFT = "multiplayer.player.left";
+    /** Prefix of vanilla's task, goal, and challenge advancement announcements. */
+    private static final String ADVANCEMENT = "chat.type.advancement.";
     private static final Set<UUID> HIDDEN = new HashSet<>();
     /**
      * Vanished players who disconnected before vanilla announced it. Some loaders report the disconnect first, so the
@@ -132,14 +134,11 @@ public final class MinecraftVanish {
      * player's display name carries their UUID as its insertion text.
      */
     public static boolean suppressed(Component message) {
-        if (!(message.getContents() instanceof TranslatableContents text) || text.getArgs().length == 0
-                || !(text.getArgs()[0] instanceof Component name) || name.getStyle().getInsertion() == null) {
+        if (!(message.getContents() instanceof TranslatableContents text)) {
             return false;
         }
-        UUID id;
-        try {
-            id = UUID.fromString(name.getStyle().getInsertion());
-        } catch (IllegalArgumentException notPlayer) {
+        UUID id = subject(text);
+        if (id == null) {
             return false;
         }
         return switch (text.getKey()) {
@@ -147,6 +146,43 @@ public final class MinecraftVanish {
             case LEFT -> HIDDEN.contains(id) || LEAVING.remove(id);
             default -> false;
         };
+    }
+
+    /**
+     * Takes over a vanilla advancement announcement about a vanished player, showing it only to the console and to
+     * players who can see them. Returns whether vanilla's broadcast should be cancelled.
+     */
+    public static boolean hideAdvancement(MinecraftServer server, Component message) {
+        if (HIDDEN.isEmpty() || !(message.getContents() instanceof TranslatableContents text)
+                || !text.getKey().startsWith(ADVANCEMENT)) {
+            return false;
+        }
+        UUID id = subject(text);
+        if (id == null || !HIDDEN.contains(id)) {
+            return false;
+        }
+        ServerPlayer player = server.getPlayerList().getPlayer(id);
+        server.sendSystemMessage(message);
+        for (ServerPlayer viewer : server.getPlayerList().getPlayers()) {
+            if (player == null ? MinecraftUtilities.checkPermission(viewer, UtilityCommands.VANISH_SEE, false)
+                    : canSee(viewer, player)) {
+                viewer.sendSystemMessage(message);
+            }
+        }
+        return true;
+    }
+
+    /** The UUID of the player a vanilla message is about, read from the insertion text of its first argument. */
+    private static UUID subject(TranslatableContents text) {
+        if (text.getArgs().length == 0 || !(text.getArgs()[0] instanceof Component name)
+                || name.getStyle().getInsertion() == null) {
+            return null;
+        }
+        try {
+            return UUID.fromString(name.getStyle().getInsertion());
+        } catch (IllegalArgumentException notPlayer) {
+            return null;
+        }
     }
 
     public static Collection<ServerPlayer> visiblePlayers(ServerPlayer viewer, Collection<ServerPlayer> players) {

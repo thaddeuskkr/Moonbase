@@ -39,6 +39,7 @@ import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.inventory.InventoryDragEvent;
+import org.bukkit.event.player.PlayerAdvancementDoneEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.event.player.PlayerTeleportEvent;
@@ -870,6 +871,23 @@ final class PaperUtilities implements UtilityCommands.Platform<Player>, Listener
     public void hideVanishedQuit(PlayerQuitEvent event) {
         if (vanished.contains(id(event.getPlayer()))) {
             event.quitMessage(null);
+        }
+    }
+
+    /** Shows a vanished player's advancement announcement only to the console and players who can see them. */
+    @EventHandler(priority = EventPriority.HIGHEST)
+    public void hideVanishedAdvancement(PlayerAdvancementDoneEvent event) {
+        Player player = event.getPlayer();
+        Component message = event.message();
+        if (message == null || !vanished.contains(id(player))) {
+            return;
+        }
+        event.message(null);
+        Bukkit.getConsoleSender().sendMessage(message);
+        for (Player viewer : Bukkit.getOnlinePlayers()) {
+            if (canSee(viewer, player)) {
+                viewer.sendMessage(message);
+            }
         }
     }
 

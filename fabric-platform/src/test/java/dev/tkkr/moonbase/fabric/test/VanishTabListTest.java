@@ -18,6 +18,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class VanishTabListTest {
@@ -81,6 +83,39 @@ class VanishTabListTest {
         // Vanilla may announce the leave after the loader reports the disconnect; that one notice is still hidden.
         assertTrue(MinecraftVanish.suppressed(Component.translatable("multiplayer.player.left", name)));
         assertFalse(MinecraftVanish.suppressed(Component.translatable("multiplayer.player.left", name)));
+    }
+
+    @Test
+    void advancementAnnouncementsForVanishedPlayersReachOnlyThoseWhoCanSeeThem() {
+        UUID id = UUID.randomUUID();
+        var hidden = mock(ServerPlayer.class);
+        when(hidden.getUUID()).thenReturn(id);
+        var level = mock(ServerLevel.class);
+        var server = mock(MinecraftServer.class);
+        var playerList = mock(PlayerList.class);
+        when(hidden.level()).thenReturn(level);
+        when(level.getServer()).thenReturn(server);
+        when(server.getPlayerList()).thenReturn(playerList);
+        when(playerList.getPlayers()).thenReturn(List.of(hidden));
+        when(playerList.getPlayer(id)).thenReturn(hidden);
+        Component name = Component.literal("Hidden").withStyle(style -> style.withInsertion(id.toString()));
+        Component advancement = Component.translatable("chat.type.advancement.task", name, "Stone Age");
+
+        assertFalse(MinecraftVanish.hideAdvancement(server, advancement));
+        try {
+            MinecraftVanish.setVanished(hidden, true);
+            assertFalse(MinecraftVanish.hideAdvancement(server, Component.translatable("death.attack.generic", name)));
+            verify(server, never()).sendSystemMessage(advancement);
+            assertTrue(MinecraftVanish.hideAdvancement(server, advancement));
+            assertTrue(MinecraftVanish.hideAdvancement(server,
+                    Component.translatable("chat.type.advancement.challenge", name, "Monsters Hunted")));
+            // The console and the vanished player still see their own advancement.
+            verify(server).sendSystemMessage(advancement);
+            verify(hidden).sendSystemMessage(advancement);
+        } finally {
+            MinecraftVanish.disconnected(hidden);
+        }
+        assertFalse(MinecraftVanish.hideAdvancement(server, advancement));
     }
 
     @Test

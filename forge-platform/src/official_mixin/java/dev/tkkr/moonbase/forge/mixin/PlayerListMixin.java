@@ -26,6 +26,10 @@ abstract class PlayerListMixin {
         if (overlay || !(message.getContents() instanceof TranslatableContents translated)) {
             return;
         }
+        if (MinecraftVanish.hideAdvancement(((PlayerList) (Object) this).getServer(), message)) {
+            callback.cancel();
+            return;
+        }
         if (!BackendLink.configured()) {
             if (MinecraftVanish.suppressed(message)) {
                 callback.cancel();
