@@ -205,6 +205,9 @@ backend:
   storage-error: '<red>Moonbase could not save that change. Please try again or contact an administrator.</red>'
   storage-read-error: '<red>Moonbase could not read that information. Please try again or contact an administrator.</red>'
   toggle-usage: '<red>Add on or off, or leave it out to toggle the current setting.</red>'
+  # command-aliases in config.yml. <usage> is the alias's usage line, such as /devmail <message...>.
+  alias-usage: '<red>Usage: <click:suggest_command:"<suggestion>"><hover:show_text:"Click to fill in <suggestion>"><usage></hover></click></red>'
+  alias-too-long: '<red>That command is too long to run.</red>'
   teleport-failed: '<red>Unable to teleport to that destination.</red>'
   # Teleport warmup and cooldown from utilities.teleport in config.yml. -still is used with cancel-on-move.
   teleport-warmup: '<gray>Teleporting in <seconds> second(s).</gray>'
@@ -235,6 +238,7 @@ backend:
   activity-unknown: '<red>No activity has been recorded for that player yet.</red>'
   activity-usage: '<red>Usage: <click:suggest_command:"/seen "><hover:show_text:"Click to fill in /seen">/seen <player></hover></click> or <click:suggest_command:"/playtime "><hover:show_text:"Click to fill in /playtime">/playtime [player] [server]</hover></click></red>'
   ping: '<gray>Pong! Your latency is <ping> ms.</gray>'
+  ping-other: '<gray><player>''s latency is <ping> ms.</gray>'
   player-list: '<gray>There are <count> players online: <players></gray>'
   playtime-server: '<gray><server>: <duration>.</gray>'
   playtime-total: '<gray>Playtime of <player>: <duration></gray>'

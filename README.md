@@ -96,7 +96,7 @@ Many commands take a target after their own arguments, such as `/heal Steve`, `/
 ### Permissions
 
 - Commands use `moonbase.command.<command>`. Targeting another player also needs `moonbase.command.<command>.others`, and `*` also needs `moonbase.command.<command>.all`.
-- `moonbase.command.playtime.others` lets a player check someone else's playtime. `moonbase.command.tp.others` lets them move one player to another. `moonbase.command.back.death` lets `/back` return to where they died.
+- `moonbase.command.playtime.others` lets a player check someone else's playtime. `moonbase.command.ping.others` lets `/ping <player>` show another player's latency. `moonbase.command.tp.others` lets them move one player to another. `moonbase.command.back.death` lets `/back` return to where they died.
 - Every command also has a `/moonbase:<command>` name, such as `/moonbase:tp`, for when another plugin uses the short name.
 
 ### Vanilla commands
@@ -119,6 +119,31 @@ The `command-restrictions` section of Velocity's `config.yml` applies to every c
 - Each server applies the rules to its own commands, and Velocity to the commands it registers. Permissions are checked where the command runs: operators on a server hold the allow permissions unless a permissions plugin denies them, and Velocity's own commands check LuckPerms on Velocity. So `disabled-plugins: [worldedit]` stops every non-op player from using WorldEdit without any permission setup.
 - Servers without Moonbase are not covered. The console, command blocks, and data-pack functions are never restricted.
 - Standalone servers use `command-restrictions.disabled`, `command-restrictions.disabled-plugins`, and `command-restrictions.hidden` in `config.properties`, each a comma-separated list.
+
+### Command aliases
+
+`command-aliases` in Velocity's `config.yml` adds your own commands that run another command as the player who uses them:
+
+```yaml
+command-aliases:
+  devmail:
+    usage: '<message...>'
+    run: 'mail send tkkr <message>'
+  visit:
+    usage: '<player> [home=home]'
+    run: 'home <player>:<home>'
+    permission: group.staff
+  hub: 'server lobby'
+```
+
+- `run` is the command. It runs as if the player typed it, with their permissions, so it can be a Moonbase command, another Velocity plugin's, or one on the player's server. `command-restrictions` still apply to it.
+- `usage` declares the arguments: `<name>` is required, `[name]` is optional, `[name=value]` is optional with a default, and `...` reads the rest of the line, as in `<message...>`. Optional arguments come after required ones, and only the last argument can use `...`. `run` names each argument as `<name>`; other text in angle brackets, such as MiniMessage tags, stays as written. A missing optional argument without a default is left out.
+- Without `usage`, whatever the player types after the alias goes on the end of `run`, so `/hub` runs `/server lobby`. The short form `name: 'command'` is the same as a mapping with only `run`.
+- `permission` is needed to see and use the alias. Without it, everyone can.
+- An alias can't use the name of a Moonbase command or chat channel, or run another alias. It also has a `/moonbase:<name>` name. A player who leaves out a required argument sees the usage line from the `alias-usage` key in the `backend` section of `messages.yml`.
+- A command run on a backend arrives unsigned, so an alias can't run a vanilla command that needs signed chat, such as `/say`, on a server that enforces secure profiles.
+
+Standalone servers write aliases in `config.properties` as `command-alias.<name>=<command>`, with optional `command-alias.<name>.usage` and `command-alias.<name>.permission`. `/moonbase reload` updates what existing aliases run; restart the server to add or remove an alias. On Fabric, Forge, and NeoForge, an alias whose name another command already has is only available as `/moonbase:<name>`.
 
 ### Messages
 

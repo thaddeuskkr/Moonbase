@@ -110,6 +110,13 @@ public final class CommandTree {
         return typed.isEmpty() ? new String[0] : typed.split("\\s+");
     }
 
+    /** Returns everything typed after the command literal, spacing kept, without surrounding whitespace. */
+    public static <S> String rest(CommandContext<S> context) {
+        List<ParsedCommandNode<S>> nodes = context.getNodes();
+        int literal = literal(nodes);
+        return literal < 0 ? "" : context.getInput().substring(nodes.get(literal).getRange().getEnd()).strip();
+    }
+
     private static <S> int literal(List<ParsedCommandNode<S>> nodes) {
         int index = nodes.size() - 1;
         while (index >= 0 && !(nodes.get(index).getNode() instanceof LiteralCommandNode)) {

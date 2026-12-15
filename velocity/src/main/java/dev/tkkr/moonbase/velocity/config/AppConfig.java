@@ -24,6 +24,10 @@ public final class AppConfig {
     public BackendLink backendLink = new BackendLink();
     public Utilities utilities = new Utilities();
     public CommandRestrictions commandRestrictions = new CommandRestrictions();
+    /** Each entry is the command to run, or a mapping with {@code run} and any of {@code usage} and {@code permission}. */
+    public Map<String, Object> commandAliases = new LinkedHashMap<>();
+    @JsonIgnore
+    private dev.tkkr.moonbase.utility.CommandAliases aliases = dev.tkkr.moonbase.utility.CommandAliases.NONE;
     public Announcements announcements = new Announcements();
     public Chat chat = new Chat();
     public Notifications notifications = new Notifications();
@@ -38,6 +42,43 @@ public final class AppConfig {
     public List<Channel> channels = new ArrayList<>();
     @JsonIgnore
     public ResponseMessages messages;
+
+    /** The checked {@code command-aliases}; {@link #validate()} builds them. */
+    public dev.tkkr.moonbase.utility.CommandAliases aliases() {
+        return aliases;
+    }
+
+    private static dev.tkkr.moonbase.utility.CommandAliases aliases(Map<String, Object> entries,
+                                                                     Set<String> channels) {
+        if (entries == null) {
+            throw new IllegalArgumentException("command-aliases cannot be empty; use {}");
+        }
+        List<dev.tkkr.moonbase.utility.CommandAliases.Alias> aliases = new ArrayList<>();
+        for (var entry : entries.entrySet()) {
+            String name = entry.getKey();
+            String where = "command-aliases." + name;
+            Object value = entry.getValue();
+            if (value instanceof String run) {
+                aliases.add(dev.tkkr.moonbase.utility.CommandAliases.alias(name, null, run, null));
+                continue;
+            }
+            if (!(value instanceof Map<?, ?> fields)) {
+                throw new IllegalArgumentException(where + " must be a command or a mapping with run");
+            }
+            for (var field : fields.entrySet()) {
+                if (!Set.of("run", "usage", "permission").contains(String.valueOf(field.getKey()))) {
+                    throw new IllegalArgumentException(where + " has unknown key " + field.getKey()
+                            + "; use run, usage, or permission");
+                }
+                if (field.getValue() != null && !(field.getValue() instanceof String)) {
+                    throw new IllegalArgumentException(where + "." + field.getKey() + " must be text");
+                }
+            }
+            aliases.add(dev.tkkr.moonbase.utility.CommandAliases.alias(name, (String) fields.get("usage"),
+                    (String) fields.get("run"), (String) fields.get("permission")));
+        }
+        return new dev.tkkr.moonbase.utility.CommandAliases(aliases, channels);
+    }
 
     /** Rules for commands from any plugin, mod, or vanilla. Each linked backend and Velocity apply them to their own. */
     public static final class CommandRestrictions {
@@ -296,6 +337,12 @@ public final class AppConfig {
                 .orElseThrow(() -> new IllegalArgumentException(
                         "default-channel must name a configured channel or alias"));
         defaultChannel = configuredDefault.id();
+        Set<String> channelNames = new java.util.HashSet<>();
+        registry.all().forEach(channel -> {
+            channelNames.add(channel.id());
+            channelNames.addAll(channel.aliases());
+        });
+        aliases = aliases(commandAliases, channelNames);
         if (mariadb.enabled && (mariadb.jdbcUrl == null
                 || !mariadb.jdbcUrl.startsWith("jdbc:mariadb://"))) {
             throw new IllegalArgumentException("mariadb.jdbc-url must be a MariaDB JDBC URL");

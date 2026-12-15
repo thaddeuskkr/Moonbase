@@ -86,6 +86,14 @@ public final class CommandRegistrar {
                     replacement.add(new RegisteredCommand(meta, brigadier));
                 }
             }
+            for (var alias : config.aliases().all()) {
+                for (String label : AliasCommands.labels(alias)) {
+                    BrigadierCommand brigadier = AliasCommands.brigadier(label, alias, proxy, responses);
+                    CommandMeta meta = commands.metaBuilder(brigadier).plugin(plugin).build();
+                    commands.register(meta, brigadier);
+                    replacement.add(new RegisteredCommand(meta, brigadier));
+                }
+            }
             registered = List.copyOf(replacement);
         } catch (RuntimeException error) {
             replacement.forEach(entry -> commands.unregister(entry.meta()));

@@ -138,6 +138,7 @@ public final class CommandSyntax {
             Map.entry("seen", List.of(Slot.of("player", Kind.PLAYER))),
             Map.entry("whois", List.of(Slot.of("player", Kind.PLAYER))),
             Map.entry("getpos", List.of(TARGET)),
+            Map.entry("ping", List.of(TARGET)),
             Map.entry("invsee", List.of(PLAYER)),
             Map.entry("sudo", List.of(PLAYER, Slot.of("command", Kind.TEXT))),
             Map.entry("message", List.of(PLAYER, Slot.of("message", Kind.TEXT))),
@@ -159,7 +160,7 @@ public final class CommandSyntax {
             Map.entry("moonbase", List.of(Slot.choice("command", "help", "reload"), Slot.of("args", Kind.TEXT))));
 
     /** Commands that take no arguments at all. Anything not listed here or in {@link #SLOTS} keeps a free-form tail. */
-    private static final Set<String> NO_ARGUMENTS = Set.of("back", "bed", "top", "bottom", "jump", "list", "ping",
+    private static final Set<String> NO_ARGUMENTS = Set.of("back", "bed", "top", "bottom", "jump", "list",
             "near", "motd", "rules", "repair", "more", "hat", "serverinfo", "compass", "depth", "dmtoggle",
             "enderchest", "workbench", "anvil", "grindstone", "stonecutter", "cartographytable", "smithingtable", "loom",
             "wastebin", "suicide");

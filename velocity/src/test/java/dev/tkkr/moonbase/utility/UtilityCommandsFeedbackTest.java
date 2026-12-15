@@ -432,6 +432,20 @@ class UtilityCommandsFeedbackTest {
     }
 
     @Test
+    void pingReportsAnotherPlayersLatencyOnlyWithPermission() throws Exception {
+        var commands = commands();
+        commands.execute(alice, "ping", new String[0]);
+        commands.execute(alice, "ping", new String[]{"bo"});
+        commands.execute(alice, "pong", new String[]{"@s"});
+        commands.execute(alice, "ping", new String[]{"Carol"});
+        denied.add("moonbase.command.ping.others");
+        commands.execute(alice, "ping", new String[]{"Bob"});
+        assertEquals(List.of("Pong! Your latency is 20 ms.", "Bob's latency is 85 ms.", "Pong! Your latency is 20 ms.",
+                "That player is not online or cannot be targeted.", "You do not have permission to do that."), output);
+        assertEquals(List.of("player"), CommandSyntax.slots("ping").stream().map(CommandSyntax.Slot::name).toList());
+    }
+
+    @Test
     void vanishAcceptsOnAndOffAndLeavesAMatchingStateAlone() throws Exception {
         var commands = commands();
         commands.execute(alice, "vanish", new String[]{"on"});
@@ -468,6 +482,7 @@ class UtilityCommandsFeedbackTest {
                             || args[0] instanceof String name && name.equalsIgnoreCase(player.name())).findFirst().orElse(null);
                     case "players" -> List.of(alice, bob);
                     case "canSee" -> true;
+                    case "ping" -> args[0] == alice ? 20 : 85;
                     case "allowed" -> !denied.contains((String) args[1]);
                     case "operation" -> true;
                     case "teleport" -> teleports.add((UtilityCommands.Position) args[1]);

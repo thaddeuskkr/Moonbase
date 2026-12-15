@@ -92,6 +92,10 @@ Fabric, Forge, and NeoForge build one target per minor version (26.1 through 26.
   - Each platform enforces it on its own commands, because only the platform knows a command's owner. Paper uses the registering plugin and command namespaces. Mod loaders use `CommandOwners`, which walks the full dispatcher captured by `CommandTreeMixin` to a command's class. Fabric matches that class's jar to a mod, Forge its module name, and NeoForge the mod file that contains it.
   - Backends refuse commands in `SignedCommandMixin` or `PlayerCommandPreprocessEvent` and filter the command packet in `CommandTreeMixin` or `PlayerCommandSendEvent`. The refusal repeats vanilla's two unknown-command lines.
   - `CommandRestrictionListener` covers commands Velocity registers. It decides `tp`, `teleport`, and `list` after Moonbase chooses whether to forward them, leaving forwarded ones to the backend, and treats the intercepted `minecraft:me` and `minecraft:msg` family as owned by `minecraft`.
+- `command-aliases` (`CommandAliases`) are operator commands that expand into another command and run it as the player.
+  - Velocity owns a linked network's aliases and registers them in `CommandRegistrar` through `AliasCommands`. It fires its own `CommandExecuteEvent` for the expanded command, so restrictions, vanilla forwarding, and the `minecraft:msg` interception still decide it, then runs it on the proxy or sends it to the backend with `spoofChatInput`, unsigned.
+  - Only standalone backends read aliases, from `command-alias.*` in `config.properties`, and register them when commands register. Paper runs the expansion with `Player#chat` so `PlayerCommandPreprocessEvent` sees it; mod loaders call `refuseCommand` before `performPrefixedCommand`. Mod loaders skip a bare name that another command owns, because merging nodes would keep that command's requirement.
+  - Values are substituted in one pass and never reparsed. Aliases cannot use Moonbase's command or channel names or run another alias, which also prevents loops.
 - Vanish is announced as a leave and unvanish as a join. The real join and leave of a vanished player are never announced.
   - Velocity publishes them through `PlayerLifecycleListener.visibilityChanged`, and delivery never shows a player their own presence notices. `moonbase.vanish.join` is checked at `PostLoginEvent`, before the first server connection.
   - Standalone backends send vanilla's translated join and leave messages directly. Mod loaders vanish a joining player at the head of `PlayerList.placeNewPlayer` (`VanishTabListMixin`) and drop vanilla presence broadcasts with `MinecraftVanish.suppressed`, which reads the player UUID from the display name's insertion text. Paper vanishes at `LOWEST` and clears the messages at `HIGHEST`.
@@ -130,6 +134,8 @@ Command restrictions were checked with an offline-mode test client:
 - Standalone Fabric 26.4 and Paper 26.4, as a non-op and an op, covered disabled commands, disabled plugins, hidden commands, and namespaced names. Paper also covered `//` command names, using `commands.yml` aliases.
 - Velocity 4.3.1 with a linked Fabric 26.3 backend covered Velocity's own commands, LuckPerms allow permissions on the proxy, and vanilla `/tp` forwarded for an op while Moonbase's commands were disabled.
 - WorldEdit itself was not installed. Forge and NeoForge owner lookup compiles but has not run on a server.
+
+Command aliases (`CommandAliases`) passed unit tests and the full build, but have not run on a server.
 
 Clickable command replies (`ClickArguments`) passed unit tests and the full build but have not been checked in a real client.
 

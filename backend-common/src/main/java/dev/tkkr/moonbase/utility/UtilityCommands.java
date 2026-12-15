@@ -28,6 +28,9 @@ public final class UtilityCommands<P> {
     /** The standalone fallback for {@code vanish-usage}, shared with the proxy. */
     public static final String VANISH_USAGE = "<red>Usage: " + ClickArguments.suggest("/vanish ", "/vanish [on|off]")
             + "</red>";
+    /** The standalone fallbacks for {@code ping} and {@code ping-other}, shared with the proxy. */
+    public static final String PING = "<gray>Pong! Your latency is <ping> ms.</gray>";
+    public static final String PING_OTHER = "<gray><player>'s latency is <ping> ms.</gray>";
     public static final Set<String> PROXY_COMMANDS = Set.of(
             "tpa", "tpahere", "tpaall", "tpaccept", "tpyes", "tpdeny", "tpno", "tpacancel", "tpcancel",
             "tpauto", "tptoggle", "tp", "teleport", "tele", "tp2p", "call", "tpask", "tpo", "tphere", "s", "tpohere",
@@ -346,8 +349,7 @@ public final class UtilityCommands<P> {
                 case "playtimetop" -> playtimeTop(player, args);
                 case "suicide" -> suicide(player);
                 case "list" -> list(player);
-                case "ping" -> respond(player, "ping", "<gray>Pong! Your latency is <ping> ms.</gray>",
-                        Map.of("ping", Integer.toString(platform.ping(player))));
+                case "ping" -> ping(player, first);
                 case "compass", "depth", "getpos" -> positionInfo(player, command, first);
                 case "itemdb" -> itemInfo(player, first);
                 case "give" -> give(player, args);
@@ -1556,6 +1558,28 @@ public final class UtilityCommands<P> {
                 .sorted(String.CASE_INSENSITIVE_ORDER).toList();
         respond(player, "player-list", "<gray>There are <count> players online: <players></gray>",
                 Map.of("count", Integer.toString(visible.size()), "players", String.join(", ", visible)));
+    }
+
+    /** Reports the player's own latency, or another visible player's with {@code moonbase.command.ping.others}. */
+    private void ping(P player, String first) {
+        if (first.isEmpty()) {
+            respond(player, "ping", PING, Map.of("ping", Integer.toString(platform.ping(player))));
+            return;
+        }
+        if (!platform.allowed(player, "moonbase.command.ping.others")) {
+            respond(player, "no-permission", "<red>You do not have permission to do that.</red>");
+            return;
+        }
+        P target = target(player, first);
+        if (target == null) {
+            return;
+        }
+        if (same(player, target)) {
+            respond(player, "ping", PING, Map.of("ping", Integer.toString(platform.ping(player))));
+        } else {
+            respond(player, "ping-other", PING_OTHER,
+                    Map.of("player", platform.name(target), "ping", Integer.toString(platform.ping(target))));
+        }
     }
 
     private void positionInfo(P player, String command, String first) {

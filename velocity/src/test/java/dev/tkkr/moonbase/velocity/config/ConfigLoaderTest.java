@@ -171,6 +171,40 @@ class ConfigLoaderTest {
     }
 
     @Test
+    void commandAliasesAcceptCommandsOrMappingsAndRejectConflicts() throws Exception {
+        assertTrue(new ConfigLoader().load(directory).aliases().isEmpty());
+        Path configPath = directory.resolve("config.yml");
+        String bundled = Files.readString(configPath);
+        Files.writeString(configPath, bundled.replace("command-aliases: {}\n", """
+                command-aliases:
+                  devmail:
+                    usage: '<message...>'
+                    run: 'mail send tkkr <message>'
+                    permission: group.dev
+                  hub: 'server lobby'
+                """));
+        var aliases = new ConfigLoader().load(directory).aliases();
+        assertEquals(java.util.Optional.of("mail send tkkr hi"),
+                aliases.get("devmail").orElseThrow().expand("hi"));
+        assertEquals("group.dev", aliases.get("devmail").orElseThrow().permission());
+        assertEquals(java.util.Optional.of("server lobby"), aliases.get("hub").orElseThrow().expand(""));
+
+        Files.writeString(configPath, bundled.replace("command-aliases: {}\n", """
+                command-aliases:
+                  devmail:
+                    command: 'mail send tkkr'
+                """));
+        var unknown = assertThrows(IllegalArgumentException.class, () -> new ConfigLoader().load(directory));
+        assertEquals("command-aliases.devmail has unknown key command; use run, usage, or permission",
+                unknown.getMessage());
+        Files.writeString(configPath, bundled.replace("command-aliases: {}\n", """
+                command-aliases:
+                  g: 'say hi'
+                """));
+        assertThrows(IllegalArgumentException.class, () -> new ConfigLoader().load(directory));
+    }
+
+    @Test
     void utilitySettingsLoadFromNestedSectionsAndAreValidated() throws Exception {
         AppConfig defaults = new ConfigLoader().load(directory);
         assertEquals(dev.tkkr.moonbase.utility.UtilitySettings.DEFAULTS, defaults.utilities.settings());

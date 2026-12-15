@@ -109,6 +109,12 @@ final class PaperUtilities implements UtilityCommands.Platform<Player>, Listener
                 }
                 event.registrar().register(command(alias));
             }
+            if (!link.networked()) {
+                // Velocity runs a linked network's aliases. Paper re-registers these on /minecraft:reload.
+                for (var alias : link.settings().aliases().all()) {
+                    event.registrar().register(alias(alias));
+                }
+            }
         });
         plugin.getServer().getPluginManager().registerEvents(this, plugin);
     }
@@ -144,6 +150,31 @@ final class PaperUtilities implements UtilityCommands.Platform<Player>, Listener
                 .executes(context -> run(context.getSource(), alias, new String[0]));
         CommandTree.attach(literal, alias, ARGUMENTS, null, values(alias),
                 (context, args) -> run(context.getSource(), alias, args));
+        return literal.build();
+    }
+
+    /**
+     * A standalone {@code command-aliases} entry. The player runs its expanded command as if they typed it, so other
+     * plugins and {@code command-restrictions} see it.
+     */
+    private com.mojang.brigadier.tree.LiteralCommandNode<CommandSourceStack> alias(
+            dev.tkkr.moonbase.utility.CommandAliases.Alias alias) {
+        String name = alias.name();
+        com.mojang.brigadier.Command<CommandSourceStack> executor = context -> {
+            if (context.getSource().getSender() instanceof Player player) {
+                dev.tkkr.moonbase.utility.CommandAliases.run(this, link.settings(), player, name,
+                        CommandTree.rest(context), command -> player.chat("/" + command));
+            }
+            return com.mojang.brigadier.Command.SINGLE_SUCCESS;
+        };
+        var literal = io.papermc.paper.command.brigadier.Commands.literal(name)
+                .requires(source -> source.getSender() instanceof Player player
+                        && link.settings().aliases().get(name).map(current -> current.permission() == null
+                        || allowed(player, current.permission())).orElse(false))
+                .executes(executor);
+        dev.tkkr.moonbase.utility.CommandAliases.attach(literal, alias,
+                io.papermc.paper.command.brigadier.argument.ArgumentTypes.playerProfiles(),
+                com.mojang.brigadier.arguments.StringArgumentType.greedyString(), executor);
         return literal.build();
     }
 

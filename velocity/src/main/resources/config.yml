@@ -119,6 +119,24 @@ command-restrictions:
   # Permissions are checked where the command runs. On backends, operators hold the allow and bypass permissions unless
   # a permissions plugin denies them. Velocity's own commands only check LuckPerms on Velocity.
 
+# Shortcuts that run another command as the player who uses them, for example /devmail hello running
+# /mail send tkkr hello. The command runs as if the player typed it, with their permissions, so it can be a Moonbase
+# command, another Velocity plugin's, or one on the player's server. Each entry is the command to run, or a mapping:
+#   run: the command. Name each argument as <name>; other text in angle brackets is left as written.
+#   usage: the arguments. <name> is required, [name] optional, [name=value] optional with a default, and ...
+#          reads the rest of the line, as in <message...>. Without usage, anything typed after the alias is added
+#          to the end of run.
+#   permission: needed to see and use the alias. Without it, every player can.
+# For example:
+#   devmail:
+#     usage: '<message...>'
+#     run: 'mail send tkkr <message>'
+#   visit:
+#     usage: '<player> [home=home]'
+#     run: 'home <player>:<home>'
+#   hub: 'server lobby'
+command-aliases: {}
+
 # Messages sent to everyone on a schedule. Each line goes through format, where <prefix> and <message> are the
 # prefix and the line. Both are MiniMessage. <player>, <server>, and <online> are the recipient's name, their
 # server, and the players they can see online, inserted as plain text.

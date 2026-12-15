@@ -154,8 +154,7 @@ public final class NetworkActivity implements AutoCloseable {
                     ResponseService.text("count", Integer.toString(names.size())),
                     ResponseService.text("players", String.join(", ", names))));
         } else if (command.equals("ping")) {
-            player.sendMessage(responses.backend("ping", "<gray>Pong! Your latency is <ping> ms.</gray>",
-                    ResponseService.text("ping", Long.toString(player.getPing()))));
+            ping(player, args.length == 0 ? "" : args[0]);
         } else if (command.equals("playtimetop")) {
             ActivityCommands.Messages messages = messages(player);
             ActivityCommands.TopQuery query = ActivityCommands.top(args, messages);
@@ -194,6 +193,51 @@ public final class NetworkActivity implements AutoCloseable {
                                 access.hasPermission(player, "moonbase.command.playtime.others"), messages);
                     });
         }
+    }
+
+    /** Reports the player's own latency, or another visible player's with {@code moonbase.command.ping.others}. */
+    private void ping(Player player, String name) {
+        if (name.isEmpty()) {
+            player.sendMessage(responses.backend("ping", UtilityCommands.PING,
+                    ResponseService.text("ping", Long.toString(player.getPing()))));
+            return;
+        }
+        if (!access.hasPermission(player, "moonbase.command.ping.others")) {
+            player.sendMessage(responses.backend("no-permission", "<red>You do not have permission to do that.</red>"));
+            return;
+        }
+        List<Player> matches = matches(player, name);
+        if (matches.size() != 1) {
+            player.sendMessage(matches.isEmpty()
+                    ? responses.backend("target-unavailable", "<red>That player is not online or cannot be targeted.</red>")
+                    : responses.backend("target-ambiguous",
+                            "<red>More than one player matches <name>. Type more of their name.</red>",
+                            ResponseService.text("name", name)));
+            return;
+        }
+        Player target = matches.getFirst();
+        if (target == player) {
+            player.sendMessage(responses.backend("ping", UtilityCommands.PING,
+                    ResponseService.text("ping", Long.toString(player.getPing()))));
+        } else {
+            player.sendMessage(responses.backend("ping-other", UtilityCommands.PING_OTHER,
+                    ResponseService.text("player", target.getUsername()),
+                    ResponseService.text("ping", Long.toString(target.getPing()))));
+        }
+    }
+
+    /** Returns {@code @s}/{@code @p} or the exact visible match, else up to two visible players whose names start with {@code name}. */
+    private List<Player> matches(Player viewer, String name) {
+        if (name.equalsIgnoreCase("@s") || name.equalsIgnoreCase("@p")) {
+            return List.of(viewer);
+        }
+        Player exact = proxy.getPlayer(name).filter(other -> canSee.test(viewer, other)).orElse(null);
+        if (exact != null) {
+            return List.of(exact);
+        }
+        String prefix = name.toLowerCase(java.util.Locale.ROOT);
+        return proxy.getAllPlayers().stream().filter(other -> canSee.test(viewer, other)
+                && other.getUsername().toLowerCase(java.util.Locale.ROOT).startsWith(prefix)).limit(2).toList();
     }
 
     private ActivityCommands.Messages messages(Player player) {

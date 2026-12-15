@@ -219,6 +219,61 @@ public final class MinecraftUtilities implements UtilityCommands.Platform<Server
                         });
             }
         }
+        if (!linked) {
+            // Velocity runs a linked network's aliases. Vanilla's /reload registers these again.
+            for (var alias : standaloneAliases().all()) {
+                // Merging into another command's node would keep its requirement, so that command keeps its name.
+                if (dispatcher.getRoot().getChild(alias.name()) == null) {
+                    registerAlias(dispatcher, wrap, arguments, alias, alias.name());
+                }
+                registerAlias(dispatcher, wrap, arguments, alias, "moonbase:" + alias.name());
+            }
+        }
+    }
+
+    /** The standalone aliases, read from {@code config.properties} when commands register before Moonbase starts. */
+    private static dev.tkkr.moonbase.utility.CommandAliases standaloneAliases() {
+        MinecraftUtilities game = runtime;
+        if (game != null) {
+            return game.link.settings().aliases();
+        }
+        try {
+            return UtilityDefaults.standalone(Path.of("config", "moonbase")).aliases();
+        } catch (IOException | RuntimeException invalid) {
+            // Moonbase reports the invalid file when it starts.
+            return dev.tkkr.moonbase.utility.CommandAliases.NONE;
+        }
+    }
+
+    /**
+     * A standalone {@code command-aliases} entry. The player runs its expanded command as if they typed it, after the
+     * same {@code command-restrictions} check a typed command gets.
+     */
+    private static void registerAlias(CommandDispatcher<CommandSourceStack> dispatcher,
+                                      java.util.function.UnaryOperator<java.util.function.Predicate<CommandSourceStack>> wrap,
+                                      CommandTree.Arguments<CommandSourceStack> arguments,
+                                      dev.tkkr.moonbase.utility.CommandAliases.Alias alias, String label) {
+        String name = alias.name();
+        com.mojang.brigadier.Command<CommandSourceStack> executor = context -> {
+            MinecraftUtilities game = runtime;
+            if (game != null && context.getSource().getEntity() instanceof ServerPlayer player) {
+                dev.tkkr.moonbase.utility.CommandAliases.run(game, game.link.settings(), player, name,
+                        CommandTree.rest(context), command -> {
+                            if (!refuseCommand(player, command)) {
+                                game.command(player, command);
+                            }
+                        });
+            }
+            return 1;
+        };
+        var literal = Commands.literal(label)
+                .requires(wrap.apply(source -> source.getEntity() instanceof ServerPlayer player && runtime != null
+                        && runtime.link.settings().aliases().get(name).map(current -> current.permission() == null
+                        || runtime.allowed(player, current.permission())).orElse(false)))
+                .executes(executor);
+        dev.tkkr.moonbase.utility.CommandAliases.attach(literal, alias,
+                arguments.word(null), arguments.greedy(), executor);
+        dispatcher.register(literal);
     }
 
     /**
