@@ -65,7 +65,7 @@ class BackendLinkTest {
     }
 
     @Test
-    void sendsTheSignedCompatibilityReportWithEachRequest() throws Exception {
+    void sendsTheSignedCompatibilityReportWhenItChanges() throws Exception {
         String secret = "local-config-test-secret-at-least-32-bytes";
         byte[] payload = new BackendSettings("", true, Map.of()).encode();
         var report = new BackendCompatibility("NeoForge", "26.1", Map.of("create", "6.0.1", "ae2", ""));
@@ -98,6 +98,55 @@ class BackendLinkTest {
         } finally {
             server.stop(0);
             executor.shutdownNow();
+        }
+    }
+
+    @Test
+    void pollsWithoutBodiesAndResendsTheReportAfterProxyRestart() throws Exception {
+        String secret = "local-config-test-secret-at-least-32-bytes";
+        byte[] key = LinkAuthentication.secret(secret);
+        var report = new BackendCompatibility("Paper", "26.4", Map.of());
+        byte[] settings = new BackendSettings("first", true, Map.of()).encode();
+        byte[] updated = new BackendSettings("second", true, Map.of()).encode();
+        var polls = new AtomicInteger();
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext(LinkAuthentication.CONFIG_PATH, exchange -> {
+            try (exchange) {
+                String nonce = exchange.getRequestHeaders().getFirst(LinkAuthentication.NONCE);
+                byte[] body = exchange.getRequestBody().readAllBytes();
+                boolean poll = exchange.getRequestMethod().equals("GET");
+                String signature = exchange.getRequestHeaders().getFirst(LinkAuthentication.SIGNATURE);
+                if (!LinkAuthentication.verify(key, poll ? "poll" : "request", "lobby", nonce, body, signature)) {
+                    exchange.sendResponseHeaders(403, -1);
+                    return;
+                }
+                if (poll && body.length == 0 && ConfigRequest.parse(nonce).settings().equals(ConfigRequest.revision(settings))) {
+                    boolean unchanged = polls.incrementAndGet() == 1;
+                    exchange.getResponseHeaders().set(LinkAuthentication.SIGNATURE, LinkAuthentication.sign(
+                            key, unchanged ? "unchanged" : "report-required", "lobby", nonce, new byte[0]));
+                    exchange.sendResponseHeaders(unchanged ? 304 : 409, -1);
+                } else {
+                    boolean resent = polls.get() >= 2 && body.length > 0 && BackendCompatibility.decode(body).equals(report);
+                    byte[] payload = resent ? updated : settings;
+                    exchange.getResponseHeaders().set(LinkAuthentication.SIGNATURE,
+                            LinkAuthentication.sign(key, "response", "lobby", nonce, payload));
+                    exchange.sendResponseHeaders(200, payload.length);
+                    exchange.getResponseBody().write(payload);
+                }
+            }
+        });
+        server.start();
+        try (var link = new BackendLink(Map.of("MOONBASE_PROXY_URL", "http://127.0.0.1:" + server.getAddress().getPort(),
+                "MOONBASE_BACKEND_ID", "lobby", "MOONBASE_LINK_SECRET", secret), BackendSettings.UNAVAILABLE, MoonbaseLog.NONE)) {
+            link.report(report);
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(13);
+            while (!link.settings().prefix().equals("second") && System.nanoTime() < deadline) {
+                Thread.sleep(50);
+            }
+            assertEquals("second", link.settings().prefix());
+            assertEquals(2, polls.get());
+        } finally {
+            server.stop(0);
         }
     }
 
@@ -160,6 +209,7 @@ class BackendLinkTest {
     void carriesUtilitySettingsThroughTheLink() throws Exception {
         var values = new java.util.Properties();
         values.setProperty("disabled-commands", "near, tpa");
+        values.setProperty("teleport.request-cooldown-seconds", "9");
         values.setProperty("teleport.delay-seconds", "3");
         values.setProperty("homes.limit.vip", "5");
         values.setProperty("item-blacklist", "bedrock,minecraft:barrier");

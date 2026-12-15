@@ -27,8 +27,16 @@ public final class BackendLink implements AutoCloseable {
     private final HttpClient client;
     private final ScheduledExecutorService executor;
     private volatile Snapshot snapshot;
-    /** The report sent with each configuration request, encoded, or empty until the server reports one. */
-    private volatile byte[] compatibility = new byte[0];
+    private record Report(byte[] bytes, String revision) {
+        Report(byte[] bytes) {
+            this(bytes, ConfigRequest.revision(bytes));
+        }
+    }
+
+    private volatile Report compatibility = new Report(new byte[0]);
+    // Only the single polling worker accesses these.
+    private String acknowledgedReport;
+    private String settingsRevision = "";
 
     public static BackendLink start(BackendSettings standalone, MoonbaseLog log) {
         return new BackendLink(System.getenv(), standalone, log);
@@ -126,10 +134,10 @@ public final class BackendLink implements AutoCloseable {
 
     /**
      * Reports what a client needs to join this server. Velocity uses it to refuse teleports here that a player's
-     * client could not complete. A linked backend sends it with every configuration request from now on.
+     * client could not complete. The next poll sends the report if it has changed.
      */
     public void report(BackendCompatibility report) throws IOException {
-        compatibility = report.encode();
+        compatibility = new Report(report.encode());
     }
 
     public BackendSettings settings() {
@@ -149,14 +157,17 @@ public final class BackendLink implements AutoCloseable {
 
     private BackendSettings fetch(URI endpoint, String backend, byte[] secret)
             throws IOException, InterruptedException {
-        String nonce = UUID.randomUUID().toString();
-        byte[] report = compatibility;
-        var request = HttpRequest.newBuilder(endpoint).timeout(REQUEST_TIMEOUT)
+        Report report = compatibility;
+        boolean poll = report.revision().equals(acknowledgedReport);
+        String nonce = new ConfigRequest(System.currentTimeMillis(), UUID.randomUUID(), settingsRevision,
+                report.revision()).nonce();
+        byte[] body = poll ? new byte[0] : report.bytes();
+        var builder = HttpRequest.newBuilder(endpoint).timeout(REQUEST_TIMEOUT)
                 .header(LinkAuthentication.BACKEND, backend)
                 .header(LinkAuthentication.NONCE, nonce)
                 .header(LinkAuthentication.SIGNATURE,
-                        LinkAuthentication.sign(secret, "request", backend, nonce, report))
-                .POST(HttpRequest.BodyPublishers.ofByteArray(report)).build();
+                        LinkAuthentication.sign(secret, poll ? "poll" : "request", backend, nonce, body));
+        var request = (poll ? builder.GET() : builder.POST(HttpRequest.BodyPublishers.ofByteArray(body))).build();
         var pending = client.sendAsync(request, CONFIG_BODY);
         HttpResponse<byte[]> response;
         try {
@@ -177,6 +188,19 @@ public final class BackendLink implements AutoCloseable {
             throw new IOException("Velocity rejected this backend (HTTP 403). Check that MOONBASE_LINK_SECRET matches "
                     + "Velocity and MOONBASE_BACKEND_ID is \"" + backend + "\", a server name in Velocity's [servers]");
         }
+        if (poll && (response.statusCode() == 304 || response.statusCode() == 409)) {
+            String direction = response.statusCode() == 304 ? "unchanged" : "report-required";
+            if (!LinkAuthentication.verify(secret, direction, backend, nonce, new byte[0],
+                    response.headers().firstValue(LinkAuthentication.SIGNATURE).orElse(null))) {
+                throw new IOException("Velocity returned an invalid configuration signature");
+            }
+            if (response.statusCode() == 304) {
+                return snapshot.settings();
+            }
+            // Velocity restarted or lost the report. A full POST cannot trigger another retry here.
+            acknowledgedReport = null;
+            return fetch(endpoint, backend, secret);
+        }
         if (response.statusCode() != 200) {
             throw new IOException("Velocity returned HTTP " + response.statusCode());
         }
@@ -185,7 +209,10 @@ public final class BackendLink implements AutoCloseable {
                 response.headers().firstValue(LinkAuthentication.SIGNATURE).orElse(null))) {
             throw new IOException("Velocity returned an invalid configuration signature");
         }
-        return BackendSettings.decode(payload);
+        BackendSettings decoded = BackendSettings.decode(payload);
+        settingsRevision = ConfigRequest.revision(payload);
+        acknowledgedReport = report.revision();
+        return decoded;
     }
 
     @Override

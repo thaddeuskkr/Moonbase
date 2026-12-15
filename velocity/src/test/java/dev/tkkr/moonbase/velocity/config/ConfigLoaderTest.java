@@ -218,6 +218,7 @@ class ConfigLoaderTest {
         Path configPath = directory.resolve("config.yml");
         String bundled = Files.readString(configPath);
         Files.writeString(configPath, bundled.replace("delay-seconds: 0", "delay-seconds: 3")
+                .replace("request-cooldown-seconds: 5", "request-cooldown-seconds: 12")
                 .replace("limits: {}", "limits:\n      vip: 5")
                 .replace("disabled-commands: []", "disabled-commands: [near]")
                 .replace("item-blacklist: []", "item-blacklist: [bedrock]")
@@ -226,6 +227,7 @@ class ConfigLoaderTest {
                 .replace("playtime-top-page-size: 10", "playtime-top-page-size: 20"));
         var configured = new ConfigLoader().load(directory).utilities.settings();
         assertEquals(3, configured.teleport().delaySeconds());
+        assertEquals(12, configured.teleport().requestCooldownSeconds());
         assertEquals(8, configured.teleport().safeLandingRadius());
         assertEquals(0, configured.mail().expiryDays());
         assertEquals(20, configured.playtimeTopPageSize());
@@ -453,11 +455,15 @@ class ConfigLoaderTest {
         Path messagesPath = directory.resolve("messages.yml");
         String current = Files.readString(messagesPath);
         Files.writeString(messagesPath, current
+                .replaceFirst("(?m)^  seen-offline: .*$", "  seen-offline: '<gray>Player <player> has been offline since <date> (UTC), last seen on <server>.</gray>'")
+                .replaceFirst("(?m)^  whois-offline: .*$", "  whois-offline: '<gray>Last seen at <date>.</gray>'")
                 .replaceFirst("(?m)^  request-accept-hint: .*$", "  request-accept-hint: '<gray>To teleport, type /tpaccept.</gray>'")
                 .replaceFirst("(?m)^  request-deny-hint: .*$", "  request-deny-hint: '<gray>Custom deny.</gray>'"));
 
         AppConfig config = new ConfigLoader().load(directory);
 
+        assertTrue(config.messages.templates().get("backend.seen-offline").contains("<relative>"));
+        assertEquals("<gray>Last seen at <date>.</gray>", config.messages.templates().get("backend.whois-offline"));
         assertTrue(config.messages.templates().get("backend.request-accept-hint")
                 .contains("<click:run_command:\"/tpaccept <player>\">"));
         assertEquals("<gray>Custom deny.</gray>", config.messages.templates().get("backend.request-deny-hint"));

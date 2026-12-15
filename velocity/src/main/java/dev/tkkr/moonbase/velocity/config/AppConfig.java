@@ -211,6 +211,7 @@ public final class AppConfig {
 
         public static final class Teleport {
             public int requestTimeoutSeconds = DEFAULTS.teleport().requestTimeoutSeconds();
+            public int requestCooldownSeconds = DEFAULTS.teleport().requestCooldownSeconds();
             public int delaySeconds = DEFAULTS.teleport().delaySeconds();
             public boolean cancelOnMove = DEFAULTS.teleport().cancelOnMove();
             public int cooldownSeconds = DEFAULTS.teleport().cooldownSeconds();
@@ -284,9 +285,9 @@ public final class AppConfig {
             }
             try {
                 settings = new UtilitySettings(new java.util.HashSet<>(disabledCommands),
-                        new UtilitySettings.Teleport(teleport.requestTimeoutSeconds, teleport.delaySeconds,
-                                teleport.cancelOnMove, teleport.cooldownSeconds, teleport.backOnDeath,
-                                teleport.safeLanding, teleport.safeLandingRadius),
+                        new UtilitySettings.Teleport(teleport.requestTimeoutSeconds, teleport.requestCooldownSeconds,
+                                teleport.delaySeconds, teleport.cancelOnMove, teleport.cooldownSeconds,
+                                teleport.backOnDeath, teleport.safeLanding, teleport.safeLandingRadius),
                         new UtilitySettings.Homes(homes.defaultLimit, homes.limits, homes.bedOrSpawnFallback),
                         warps.perWarpPermissions, nearRadius, maxWalkSpeed, maxFlySpeed, maxItemAmount,
                         new java.util.HashSet<>(itemBlacklist), repairEnchanted, motd, rules, motdOnJoin,

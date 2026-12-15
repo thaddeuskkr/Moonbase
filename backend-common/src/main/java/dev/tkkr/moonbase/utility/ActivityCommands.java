@@ -1,11 +1,17 @@
 package dev.tkkr.moonbase.utility;
 
 import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
 import java.util.Map;
 import java.util.UUID;
 import java.util.function.Predicate;
 
 public final class ActivityCommands {
+    private static final DateTimeFormatter UTC = DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm:ss")
+            .withZone(ZoneOffset.UTC);
+
     @FunctionalInterface
     public interface Messages {
         void send(String key, String fallback, Map<String, String> values);
@@ -24,7 +30,7 @@ public final class ActivityCommands {
             return;
         }
         respond(args.length == 0 ? activity.find(self) : activity.find(args[0]), self, command, args, visible,
-                readOthers, messages);
+                readOthers, messages, activity.now());
     }
 
     /** Sends the usage message and returns false when {@code args} do not fit {@code command}. */
@@ -43,30 +49,35 @@ public final class ActivityCommands {
      * player named by {@code args[0]} otherwise. {@code args} must already have passed {@link #validate}.
      */
     public static void respond(PlayerActivity.View view, UUID self, String command, String[] args,
-                               Predicate<UUID> visible, boolean readOthers, Messages messages) {
+                               Predicate<UUID> visible, boolean readOthers, Messages messages, Instant now) {
         boolean summary = command.equals("seen") || command.equals("whois");
         if (command.equals("playtime") && args.length > 0 && !readOthers
                 && (view == null || !view.id().equals(self))) {
             messages.send("no-permission", "<red>You do not have permission to do that.</red>");
             return;
         }
-        if (view == null || (view.online() && !visible.test(view.id()))) {
+        if (view != null && (view.online() || view.hidden()) && !visible.test(view.id())) {
+            view = view.lastVisible();
+        }
+        if (view == null) {
             messages.send("activity-unknown", "<red>No activity has been recorded for that player yet.</red>");
             return;
         }
         if (summary) {
             var values = Map.of("player", view.name(), "server", view.server(),
                     "date", view.lastSeen().truncatedTo(java.time.temporal.ChronoUnit.SECONDS).toString(),
+                    "relative", relative(Duration.between(view.lastSeen(), now)),
+                    "time", UTC.format(view.lastSeen()),
                     "duration", format(view.totalMillis()));
             if (command.equals("whois")) {
                 messages.send(view.online() ? "whois-online" : "whois-offline",
                         view.online() ? "<gray><player> is online on <server> · Total playtime <duration>.</gray>"
-                                : "<gray><player> was last seen on <server> at <date> (UTC) · Total playtime <duration>.</gray>",
+                                : "<gray><player> was last seen on <server> <relative> (<time> UTC) · Total playtime <duration>.</gray>",
                         values);
             } else {
                 messages.send(view.online() ? "seen-online" : "seen-offline",
                         view.online() ? "<gray>Player <player> is online on <server>.</gray>"
-                                : "<gray>Player <player> has been offline since <date> (UTC), last seen on <server>.</gray>", values);
+                                : "<gray>Player <player> was last seen on <server> <relative> (<time> UTC).</gray>", values);
             }
             return;
         }
@@ -83,8 +94,9 @@ public final class ActivityCommands {
         }
         messages.send("playtime-total", "<gray>Playtime of <player>: <duration></gray>",
                 Map.of("player", view.name(), "duration", format(view.totalMillis())));
+        String name = view.name();
         view.serverMillis().entrySet().stream().sorted(Map.Entry.comparingByKey())
-                .forEach(entry -> serverTime(view.name(), entry, messages));
+                .forEach(entry -> serverTime(name, entry, messages));
     }
 
     private static void serverTime(String name, Map.Entry<String, Long> server, Messages messages) {
@@ -188,6 +200,23 @@ public final class ActivityCommands {
         var merged = new java.util.HashMap<>(values);
         merged.put(key, value);
         return Map.copyOf(merged);
+    }
+
+    static String relative(Duration elapsed) {
+        if (elapsed.toDays() > 0) {
+            return ago(elapsed.toDays(), "day");
+        }
+        if (elapsed.toHours() > 0) {
+            return ago(elapsed.toHours(), "hour");
+        }
+        if (elapsed.toMinutes() > 0) {
+            return ago(elapsed.toMinutes(), "minute");
+        }
+        return elapsed.toSeconds() < 5 ? "just now" : ago(elapsed.toSeconds(), "second");
+    }
+
+    private static String ago(long count, String unit) {
+        return count + " " + unit + (count == 1 ? "" : "s") + " ago";
     }
 
     static String format(long millis) {

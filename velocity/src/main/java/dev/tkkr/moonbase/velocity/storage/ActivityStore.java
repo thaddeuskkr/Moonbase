@@ -10,14 +10,17 @@ import java.util.concurrent.CompletionStage;
  * lookups may also return players connected to another proxy that shares the store.
  */
 public interface ActivityStore extends AutoCloseable {
-    /**
-     * A stored record. {@code hidden} reports that the player was vanished on another proxy, whose visibility rules
-     * this proxy cannot check.
-     */
-    record Lookup(PlayerActivity.View view, boolean hidden) {
+    record Lookup(PlayerActivity.View view) {
+        public boolean hidden() {
+            return view.hidden();
+        }
     }
 
-    void connect(UUID id, String name, String server, Object session);
+    default void connect(UUID id, String name, String server, Object session) {
+        connect(id, name, server, session, false);
+    }
+
+    void connect(UUID id, String name, String server, Object session, boolean hidden);
 
     void disconnect(UUID id, Object session);
 

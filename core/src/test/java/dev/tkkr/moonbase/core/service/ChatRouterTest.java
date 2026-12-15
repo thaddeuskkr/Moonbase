@@ -100,6 +100,40 @@ class ChatRouterTest {
     }
 
     @Test
+    void deniedMessagesDoNotSpendTheSendersLimit() throws Exception {
+        var attempts = new java.util.concurrent.atomic.AtomicInteger();
+        var router = router((sender, permission, bypass, link) -> CompletableFuture.completedFuture(
+                switch (attempts.getAndIncrement()) {
+                    case 0 -> AccessDecision.deny(DenialReason.MUTED);
+                    case 1 -> AccessDecision.deny(DenialReason.NO_PERMISSION);
+                    default -> AccessDecision.allow("", "");
+                }), 1);
+        assertInstanceOf(RouteDecision.Denied.class, router.routeDirect(sender(), BOB, "Bob", "hello")
+                .toCompletableFuture().join());
+        assertInstanceOf(RouteDecision.Denied.class, router.routeGroup(sender(), "hello").toCompletableFuture().join());
+        assertInstanceOf(RouteDecision.Approved.class, router.routeChannel(sender(), "global", "hello")
+                .toCompletableFuture().join());
+    }
+
+    @Test
+    void privateGroupPasswordLimitIsPerPlayerAndExpires() {
+        var repository = new InMemorySocialRepository();
+        var group = repository.createGroup(ALICE, "Staff", GroupVisibility.PRIVATE, "correct-horse")
+                .toCompletableFuture().join();
+        for (int i = 0; i < 5; i++) {
+            assertThrows(CompletionException.class,
+                    () -> repository.joinGroup(BOB, "staff", "incorrect", false, NOW).toCompletableFuture().join());
+        }
+        var blocked = assertThrows(CompletionException.class,
+                () -> repository.joinGroup(BOB, "staff", "correct-horse", false, NOW).toCompletableFuture().join());
+        assertEquals(GroupFailure.PASSWORD_RATE_LIMITED, assertInstanceOf(GroupException.class, blocked.getCause()).failure());
+        assertEquals(group, repository.joinGroup(UUID.randomUUID(), "staff", "correct-horse", false, NOW)
+                .toCompletableFuture().join());
+        assertEquals(group, repository.joinGroup(BOB, "staff", "correct-horse", false, NOW.plusSeconds(60))
+                .toCompletableFuture().join());
+    }
+
+    @Test
     void appliesSlidingWindowRateLimit() throws Exception {
         ChatRouter router = router((sender, permission, bypassPermission, containsLink) ->
                 CompletableFuture.completedFuture(AccessDecision.allow("", "")), 1);

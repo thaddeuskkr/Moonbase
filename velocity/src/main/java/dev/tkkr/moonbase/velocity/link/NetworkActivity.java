@@ -25,6 +25,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.BiPredicate;
+import java.util.function.Predicate;
 
 public final class NetworkActivity implements AutoCloseable {
     private static final Set<String> COMMANDS = UtilityCommands.NETWORK_ACTIVITY_COMMANDS;
@@ -33,6 +34,7 @@ public final class NetworkActivity implements AutoCloseable {
     private final VelocityAccessController access;
     private final ResponseService responses;
     private final BiPredicate<Player, Player> canSee;
+    private final Predicate<Player> hidden;
     private final Logger logger;
     private final ScheduledTask checkpoint;
     private volatile boolean enabled;
@@ -40,7 +42,8 @@ public final class NetworkActivity implements AutoCloseable {
 
     public NetworkActivity(ProxyServer proxy, Object plugin, ActivityStore activity,
                            VelocityAccessController access, ResponseService responses,
-                           BiPredicate<Player, Player> canSee, Logger logger, AppConfig.Utilities utilities) {
+                           BiPredicate<Player, Player> canSee, Predicate<Player> hidden,
+                           Logger logger, AppConfig.Utilities utilities) {
         this.utilities = utilities;
         boolean enabled = utilities.enabled;
         this.proxy = proxy;
@@ -48,6 +51,7 @@ public final class NetworkActivity implements AutoCloseable {
         this.access = access;
         this.responses = responses;
         this.canSee = canSee;
+        this.hidden = hidden;
         this.logger = logger;
         this.enabled = enabled;
         for (String command : COMMANDS) {
@@ -136,7 +140,7 @@ public final class NetworkActivity implements AutoCloseable {
     private void connected(Player player) {
         if (proxy.getPlayer(player.getUniqueId()).orElse(null) == player) {
             player.getCurrentServer().ifPresent(connection -> activity.connect(player.getUniqueId(), player.getUsername(),
-                    connection.getServerInfo().getName(), player));
+                    connection.getServerInfo().getName(), player, hidden.test(player)));
         }
     }
 
@@ -148,11 +152,7 @@ public final class NetworkActivity implements AutoCloseable {
 
     private void execute(Player player, String command, String[] args) {
         if (command.equals("list")) {
-            var names = proxy.getAllPlayers().stream().filter(target -> canSee.test(player, target))
-                    .map(Player::getUsername).sorted(String.CASE_INSENSITIVE_ORDER).toList();
-            player.sendMessage(responses.backend("player-list", "<gray>There are <count> players online: <players></gray>",
-                    ResponseService.text("count", Integer.toString(names.size())),
-                    ResponseService.text("players", String.join(", ", names))));
+            list(proxy.getAllPlayers(), target -> canSee.test(player, target), messages(player));
         } else if (command.equals("ping")) {
             ping(player, args.length == 0 ? "" : args[0]);
         } else if (command.equals("playtimetop")) {
@@ -190,9 +190,28 @@ public final class NetworkActivity implements AutoCloseable {
                                         // Connected to another proxy, which reports whether the player is vanished.
                                         .orElseGet(() -> !lookup.hidden()
                                                 || access.hasPermission(player, UtilityCommands.VANISH_SEE)),
-                                access.hasPermission(player, "moonbase.command.playtime.others"), messages);
+                                access.hasPermission(player, "moonbase.command.playtime.others"), messages, java.time.Instant.now());
                     });
         }
+    }
+
+    static void list(Iterable<Player> players, Predicate<Player> visible, ActivityCommands.Messages messages) {
+        Map<String, List<String>> servers = new java.util.TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+        for (Player target : players) {
+            if (!visible.test(target)) {
+                continue;
+            }
+            target.getCurrentServer().ifPresent(connection -> servers.computeIfAbsent(
+                    connection.getServerInfo().getName(), ignored -> new java.util.ArrayList<>()).add(target.getUsername()));
+        }
+        int total = servers.values().stream().mapToInt(List::size).sum();
+        messages.send("player-list-header", "<gray>There are <count> players online.</gray>",
+                Map.of("count", Integer.toString(total)));
+        servers.forEach((server, names) -> {
+            names.sort(String.CASE_INSENSITIVE_ORDER);
+            messages.send("player-list-server", "<green><server></green> <gray>(<count>) · <players></gray>",
+                    Map.of("server", server, "count", Integer.toString(names.size()), "players", String.join(", ", names)));
+        });
     }
 
     /** Reports the player's own latency, or another visible player's with {@code moonbase.command.ping.others}. */

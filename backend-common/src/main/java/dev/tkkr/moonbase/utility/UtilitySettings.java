@@ -25,7 +25,7 @@ public record UtilitySettings(Set<String> disabledCommands, Teleport teleport, H
     private static final Pattern ITEM = Pattern.compile("[a-z0-9_.-]+:[a-z0-9_./-]+");
 
     public static final UtilitySettings DEFAULTS = new UtilitySettings(Set.of(),
-            new Teleport(60, 0, true, 0, true, true, 3), new Homes(3, Map.of(), true), false,
+            new Teleport(60, 5, 0, true, 0, true, true, 3), new Homes(3, Map.of(), true), false,
             200, 10, 10, 64, Set.of(), true, List.of("<gray>Welcome, <name>!</gray>"), List.of(), false,
             new Mail(50, 10, 30, 5), 10);
 
@@ -34,10 +34,12 @@ public record UtilitySettings(Set<String> disabledCommands, Teleport teleport, H
      * the wait between those teleports. With {@code safeLanding}, accepted teleport requests, homes, and warps check
      * the destination and move a player to the nearest safe spot within {@code safeLandingRadius} blocks, or refuse.
      */
-    public record Teleport(int requestTimeoutSeconds, int delaySeconds, boolean cancelOnMove, int cooldownSeconds,
+    public record Teleport(int requestTimeoutSeconds, int requestCooldownSeconds, int delaySeconds,
+                           boolean cancelOnMove, int cooldownSeconds,
                            boolean backOnDeath, boolean safeLanding, int safeLandingRadius) {
         public Teleport {
             range("teleport.request-timeout-seconds", requestTimeoutSeconds, 5, 600);
+            range("teleport.request-cooldown-seconds", requestCooldownSeconds, 0, 3600);
             range("teleport.delay-seconds", delaySeconds, 0, 60);
             range("teleport.cooldown-seconds", cooldownSeconds, 0, 3600);
             range("teleport.safe-landing-radius", safeLandingRadius, 0, 16);
@@ -128,6 +130,7 @@ public record UtilitySettings(Set<String> disabledCommands, Teleport teleport, H
     public void write(Properties values) {
         values.setProperty("disabled-commands", String.join(",", new TreeSet<>(disabledCommands)));
         values.setProperty("teleport.request-timeout-seconds", Integer.toString(teleport.requestTimeoutSeconds()));
+        values.setProperty("teleport.request-cooldown-seconds", Integer.toString(teleport.requestCooldownSeconds()));
         values.setProperty("teleport.delay-seconds", Integer.toString(teleport.delaySeconds()));
         values.setProperty("teleport.cancel-on-move", Boolean.toString(teleport.cancelOnMove()));
         values.setProperty("teleport.cooldown-seconds", Integer.toString(teleport.cooldownSeconds()));
@@ -165,6 +168,7 @@ public record UtilitySettings(Set<String> disabledCommands, Teleport teleport, H
         }
         return new UtilitySettings(list(values.getProperty("disabled-commands", "")),
                 new Teleport(number(values, "teleport.request-timeout-seconds", defaults.teleport.requestTimeoutSeconds()),
+                        number(values, "teleport.request-cooldown-seconds", defaults.teleport.requestCooldownSeconds()),
                         number(values, "teleport.delay-seconds", defaults.teleport.delaySeconds()),
                         flag(values, "teleport.cancel-on-move", defaults.teleport.cancelOnMove()),
                         number(values, "teleport.cooldown-seconds", defaults.teleport.cooldownSeconds()),
@@ -194,7 +198,8 @@ public record UtilitySettings(Set<String> disabledCommands, Teleport teleport, H
         Properties values = new Properties();
         DEFAULTS.write(values);
         var ordered = new LinkedHashMap<String, String>();
-        for (String key : List.of("disabled-commands", "teleport.request-timeout-seconds", "teleport.delay-seconds",
+        for (String key : List.of("disabled-commands", "teleport.request-timeout-seconds", "teleport.request-cooldown-seconds",
+                "teleport.delay-seconds",
                 "teleport.cancel-on-move", "teleport.cooldown-seconds", "teleport.back-on-death", "teleport.safe-landing",
                 "teleport.safe-landing-radius", "homes.default-limit", "homes.bed-or-spawn-fallback",
                 "warps.per-warp-permissions", "near-radius", "max-walk-speed", "max-fly-speed", "max-item-amount",

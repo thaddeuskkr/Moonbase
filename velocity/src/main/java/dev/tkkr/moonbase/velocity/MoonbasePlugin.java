@@ -318,7 +318,7 @@ public final class MoonbasePlugin {
             }
             networkActivity = new NetworkActivity(proxy, this, activity, access, responses,
                     (viewer, target) -> networkUtilities == null || networkUtilities.canSee(viewer, target),
-                    logger, config.utilities);
+                    target -> networkUtilities != null && networkUtilities.hidden(target), logger, config.utilities);
             activityStore = null;
             registerRuntimeListener(networkActivity);
             announcements = new AnnouncementService(proxy, this, logger,

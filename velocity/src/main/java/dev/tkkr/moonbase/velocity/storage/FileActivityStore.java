@@ -16,8 +16,8 @@ public final class FileActivityStore implements ActivityStore {
     }
 
     @Override
-    public void connect(UUID id, String name, String server, Object session) {
-        activity.connect(id, name, server, session);
+    public void connect(UUID id, String name, String server, Object session, boolean hidden) {
+        activity.connect(id, name, server, session, hidden);
     }
 
     @Override
@@ -27,7 +27,7 @@ public final class FileActivityStore implements ActivityStore {
 
     @Override
     public void hidden(UUID id, boolean hidden) {
-        // Every recorded session belongs to this proxy, which checks vanish itself.
+        activity.hidden(id, hidden);
     }
 
     @Override
@@ -41,7 +41,7 @@ public final class FileActivityStore implements ActivityStore {
     }
 
     private static CompletionStage<Lookup> lookup(PlayerActivity.View view) {
-        return CompletableFuture.completedFuture(view == null ? null : new Lookup(view, false));
+        return CompletableFuture.completedFuture(view == null ? null : new Lookup(view));
     }
 
     @Override

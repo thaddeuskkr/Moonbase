@@ -98,6 +98,24 @@ class MariaDbSocialRepositoryIntegrationTest {
     }
 
     @Test
+    void passwordLimitDoesNotBlockInvitedMembers() {
+        UUID owner = UUID.randomUUID();
+        UUID player = UUID.randomUUID();
+        Instant now = Instant.now();
+        var group = repository.createGroup(owner, "Staff", GroupVisibility.PRIVATE, "correct-horse")
+                .toCompletableFuture().join();
+        for (int i = 0; i < 5; i++) {
+            assertThrows(CompletionException.class,
+                    () -> repository.joinGroup(player, "staff", "incorrect", false, now).toCompletableFuture().join());
+        }
+        var blocked = assertThrows(CompletionException.class,
+                () -> repository.joinGroup(player, "staff", "correct-horse", false, now).toCompletableFuture().join());
+        assertEquals(GroupFailure.PASSWORD_RATE_LIMITED, assertInstanceOf(GroupException.class, blocked.getCause()).failure());
+        repository.invite(group.id(), owner, player, now.plusSeconds(60)).toCompletableFuture().join();
+        assertEquals(group, repository.joinGroup(player, "staff", "ignored", false, now).toCompletableFuture().join());
+    }
+
+    @Test
     void groupRulesAndDisbandAreAtomic() {
         UUID owner = UUID.randomUUID();
         UUID member = UUID.randomUUID();

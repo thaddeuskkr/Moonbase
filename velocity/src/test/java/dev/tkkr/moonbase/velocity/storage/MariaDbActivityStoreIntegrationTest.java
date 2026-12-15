@@ -74,7 +74,7 @@ class MariaDbActivityStoreIntegrationTest {
         }
         try (Connection connection = DriverManager.getConnection(config.jdbcUrl, config.username, config.password);
              Statement statement = connection.createStatement()) {
-            for (String suffix : List.of("player_activity", "playtime", "teleport_preferences", "group_invites",
+            for (String suffix : List.of("player_activity", "playtime", "activity_commits", "teleport_preferences", "group_invites",
                     "group_members", "ignores", "groups", "player_settings", "players")) {
                 statement.executeUpdate("DROP TABLE IF EXISTS `" + config.tablePrefix + "_" + suffix + "`");
             }
@@ -93,6 +93,42 @@ class MariaDbActivityStoreIntegrationTest {
     private static PlayerActivity.View view(ActivityStore store, String name) {
         var lookup = store.find(name).toCompletableFuture().join();
         return lookup == null ? null : lookup.view();
+    }
+
+    @Test
+    void retriesAnUnacknowledgedCommitWithoutRepeatingPlaytime() throws Exception {
+        var loseReply = new java.util.concurrent.atomic.AtomicBoolean();
+        var delegate = repository.dataSource();
+        var source = (javax.sql.DataSource) java.lang.reflect.Proxy.newProxyInstance(getClass().getClassLoader(),
+                new Class<?>[]{javax.sql.DataSource.class}, (proxy, method, args) -> {
+                    var result = method.invoke(delegate, args);
+                    if (!(result instanceof Connection connection)) {
+                        return result;
+                    }
+                    return java.lang.reflect.Proxy.newProxyInstance(getClass().getClassLoader(),
+                            new Class<?>[]{Connection.class}, (ignored, operation, arguments) -> {
+                                var value = operation.invoke(connection, arguments);
+                                if (operation.getName().equals("commit") && loseReply.getAndSet(false)) {
+                                    throw new java.sql.SQLException("Lost commit acknowledgement");
+                                }
+                                return value;
+                            });
+                });
+        UUID player = UUID.randomUUID();
+        try (var one = new MariaDbActivityStore(source, config, clock, NOPLogger.NOP_LOGGER); var two = store()) {
+            one.connect(player, "Alice", "lobby", new Object());
+            settle(one);
+            clock.advance(30);
+            loseReply.set(true);
+            one.checkpoint();
+            settle(one);
+            assertFalse(loseReply.get());
+            assertEquals(30000L, view(two, "Alice").totalMillis());
+            clock.advance(10);
+            one.checkpoint();
+            settle(one);
+            assertEquals(40000L, view(two, "Alice").totalMillis());
+        }
     }
 
     @Test
@@ -160,10 +196,51 @@ class MariaDbActivityStoreIntegrationTest {
         Object session = new Object();
         try (var one = store(); var two = store()) {
             one.connect(player, "Alice", "lobby", session);
+            clock.advance(12);
             one.hidden(player, true);
+            Instant vanished = clock.instant();
+            clock.advance(30);
+            one.connect(player, "Alice", "private", session, true);
             one.checkpoint();
             settle(one);
-            assertTrue(two.find(player).toCompletableFuture().join().hidden());
+            var remote = two.find(player).toCompletableFuture().join();
+            assertTrue(remote.hidden());
+            var frozen = remote.view().lastVisible();
+            assertEquals(vanished, frozen.lastSeen());
+            assertFalse(frozen.online());
+            assertEquals(Map.of("lobby", 12000L), frozen.serverMillis());
+            assertEquals(frozen, one.find(player).toCompletableFuture().join().view().lastVisible());
+            clock.advance(60);
+            one.disconnect(player, session);
+            settle(one);
+            assertEquals(frozen, view(two, "Alice").lastVisible());
+            one.connect(player, "Alice", "private", new Object(), true);
+            settle(one);
+            assertEquals(frozen, view(two, "Alice").lastVisible());
+            one.hidden(player, false);
+            settle(one);
+            assertNull(view(two, "Alice").lastVisible());
+            assertEquals(102000, view(two, "Alice").totalMillis());
+        }
+    }
+
+    @Test
+    void hiddenJoinPreservesPreviousPublicLogoutAndDoesNotInventHistory() throws Exception {
+        UUID id = UUID.randomUUID();
+        Object session = new Object();
+        try (var one = store(); var two = store()) {
+            one.connect(id, "Alice", "lobby", session);
+            clock.advance(7);
+            one.disconnect(id, session);
+            Instant logout = clock.instant();
+            clock.advance(100);
+            one.connect(id, "Alice", "private", new Object(), true);
+            one.connect(UUID.randomUUID(), "Bob", "private", new Object(), true);
+            settle(one);
+            var visible = view(two, "Alice").lastVisible();
+            assertEquals(logout, visible.lastSeen());
+            assertEquals(Map.of("lobby", 7000L), visible.serverMillis());
+            assertNull(view(two, "Bob").lastVisible());
         }
     }
 

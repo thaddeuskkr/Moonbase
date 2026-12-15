@@ -3,6 +3,7 @@ package dev.tkkr.moonbase.velocity;
 import dev.tkkr.moonbase.core.model.ApprovedMessage;
 import dev.tkkr.moonbase.core.service.LocalMessageTransport;
 import dev.tkkr.moonbase.core.service.MessageTransport;
+import dev.tkkr.moonbase.velocity.transport.RabbitMessageTransport;
 import org.slf4j.Logger;
 
 import java.util.concurrent.CompletionStage;
@@ -25,6 +26,8 @@ final class FallbackMessageTransport implements MessageTransport {
         try {
             primary.start(listener);
             active = primary;
+        } catch (RabbitMessageTransport.ConsumerConflict conflict) {
+            throw conflict;
         } catch (Exception error) {
             logger.error("RabbitMQ is unavailable; using local-only delivery as configured.", error);
             active = fallback;

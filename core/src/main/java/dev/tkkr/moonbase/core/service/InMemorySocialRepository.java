@@ -34,6 +34,7 @@ public class InMemorySocialRepository implements SocialRepository {
     private final Map<UUID, GroupMembership> memberships = new ConcurrentHashMap<>();
     private final Map<String, Invite> invites = new ConcurrentHashMap<>();
     private final Map<UUID, Set<UUID>> ignores = new ConcurrentHashMap<>();
+    private final GroupPasswords.Attempts passwords = new GroupPasswords.Attempts();
     private volatile String defaultChannel;
     private long revision;
 
@@ -247,29 +248,43 @@ public class InMemorySocialRepository implements SocialRepository {
     }
 
     @Override
-    public synchronized CompletionStage<Group> joinGroup(
+    public CompletionStage<Group> joinGroup(
             UUID playerId,
             String groupName,
             String password,
             boolean bypass,
             Instant now
     ) {
-        StoredGroup stored = storedByName(groupName);
-        if (stored == null) {
-            return failed(GroupFailure.NOT_FOUND, "That group does not exist");
+        StoredGroup stored;
+        synchronized (this) {
+            stored = storedByName(groupName);
+            if (stored == null) {
+                return failed(GroupFailure.NOT_FOUND, "That group does not exist");
+            }
+            if (memberships.containsKey(playerId)) {
+                return failed(GroupFailure.ALREADY_MEMBER, "Player is already in a group");
+            }
+            Invite invite = validInvite(playerId, stored.group().id(), now);
+            if (stored.group().visibility() == GroupVisibility.PUBLIC || bypass || invite != null) {
+                return addMember(playerId, stored, invite);
+            }
+            if (stored.passwordHash() == null) {
+                return failed(GroupFailure.INVITE_REQUIRED, "This private group requires an invitation");
+            }
         }
-        if (memberships.containsKey(playerId)) {
-            return failed(GroupFailure.ALREADY_MEMBER, "Player is already in a group");
+        if (password != null && !passwords.allow(playerId, now)) {
+            return failed(GroupFailure.PASSWORD_RATE_LIMITED, "Too many group password attempts. Try again in a minute.");
         }
-        Invite invite = validInvite(playerId, stored.group().id(), now);
-        boolean allowed = stored.group().visibility() == GroupVisibility.PUBLIC || bypass || invite != null;
-        if (!allowed && stored.passwordHash() == null) {
-            return failed(GroupFailure.INVITE_REQUIRED, "This private group requires an invitation");
-        }
-        if (!allowed && !GroupPasswords.matches(password, stored.passwordHash())) {
+        if (!GroupPasswords.matches(password, stored.passwordHash())) {
             return failed(GroupFailure.INVALID_PASSWORD, "The group password is incorrect");
         }
-        return addMember(playerId, stored, invite);
+        synchronized (this) {
+            // The owner may have disbanded and recreated the group while PBKDF2 was running.
+            if (stored != storedByName(groupName)) {
+                return failed(GroupFailure.NOT_FOUND, "That group does not exist");
+            }
+            return addMember(playerId, stored, validInvite(playerId, stored.group().id(), now));
+        }
     }
 
     private CompletionStage<Group> addMember(UUID playerId, StoredGroup stored, Invite invite) {

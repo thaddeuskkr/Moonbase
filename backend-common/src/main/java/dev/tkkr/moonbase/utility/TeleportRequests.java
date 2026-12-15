@@ -15,10 +15,31 @@ public final class TeleportRequests {
     }
 
     private final ConcurrentHashMap<Pair, Request> pending = new ConcurrentHashMap<>();
+    public static final String BYPASS = "moonbase.bypass.tpa_cooldown";
+    public static final String COOLDOWN = "<red>You must wait <seconds> more second(s) before sending another teleport request.</red>";
+
+    private final java.util.Map<UUID, Long> cooldowns = new java.util.HashMap<>();
     private final Clock clock;
 
     public TeleportRequests(Clock clock) {
         this.clock = clock;
+    }
+
+    /** Reserves one send, including a whole /tpaall, or returns the remaining wait rounded up. */
+    public synchronized long reserve(UUID sender, int seconds) {
+        if (seconds == 0) {
+            return 0;
+        }
+        long now = clock.millis();
+        long remaining = cooldowns.getOrDefault(sender, now) - now;
+        if (remaining > 0) {
+            return (remaining + 999) / 1000;
+        }
+        if (cooldowns.size() >= 256) {
+            cooldowns.values().removeIf(until -> until <= now);
+        }
+        cooldowns.put(sender, now + seconds * 1000L);
+        return 0;
     }
 
     public Request create(UUID sender, UUID target, boolean here, int timeoutSeconds) {

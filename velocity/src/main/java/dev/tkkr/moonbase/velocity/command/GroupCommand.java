@@ -512,6 +512,7 @@ public final class GroupCommand implements SimpleCommand {
                 case ALREADY_MEMBER -> ResponseKey.GROUP_FAILURE_ALREADY_MEMBER;
                 case NOT_FOUND -> ResponseKey.GROUP_FAILURE_NOT_FOUND;
                 case INVITE_REQUIRED -> ResponseKey.GROUP_FAILURE_INVITE_REQUIRED;
+                case PASSWORD_RATE_LIMITED -> ResponseKey.GROUP_FAILURE_PASSWORD_RATE_LIMITED;
                 case INVALID_PASSWORD -> ResponseKey.GROUP_FAILURE_INVALID_PASSWORD;
                 case INVITE_MISSING_OR_EXPIRED -> ResponseKey.GROUP_FAILURE_INVITE_EXPIRED;
                 case NOT_MEMBER -> ResponseKey.GROUP_FAILURE_NOT_MEMBER;

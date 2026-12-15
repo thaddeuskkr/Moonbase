@@ -10,6 +10,10 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.function.BooleanSupplier;
+import java.util.function.Function;
 import java.util.function.Supplier;
 
 /** Runs asynchronous outbound chat work in submission order for each sender. */
@@ -106,6 +110,10 @@ final class PerSenderTaskQueue {
     }
 
     <T> CompletionStage<T> submit(UUID senderId, Supplier<? extends CompletionStage<T>> operation) {
+        return submit(senderId, active -> operation.get());
+    }
+
+    <T> CompletionStage<T> submit(UUID senderId, Function<BooleanSupplier, ? extends CompletionStage<T>> operation) {
         CompletableFuture<T> result = new CompletableFuture<>();
         Instant submittedAt = clock.instant();
         while (true) {
@@ -125,31 +133,40 @@ final class PerSenderTaskQueue {
         }
     }
 
-    private <T> void run(UUID senderId, SerialQueue queue, Supplier<? extends CompletionStage<T>> operation,
+    private <T> void run(UUID senderId, SerialQueue queue, Function<BooleanSupplier, ? extends CompletionStage<T>> operation,
                          Instant submittedAt, CompletableFuture<T> result) {
-        if (clock.instant().isAfter(submittedAt.plus(maxAge))) {
-            result.completeExceptionally(new QueueRejectedException(
-                    RejectionReason.EXPIRED, "Queued chat message expired before processing"));
+        Duration remaining = Duration.between(clock.instant(), submittedAt.plus(maxAge));
+        if (!remaining.isPositive()) {
+            result.completeExceptionally(expired());
             finish(senderId, queue);
             return;
         }
-        CompletionStage<T> stage;
-        try {
-            stage = java.util.Objects.requireNonNull(
-                    operation.get(), "Queued chat operation returned null");
-        } catch (Throwable error) {
-            result.completeExceptionally(error);
-            finish(senderId, queue);
-            return;
-        }
-        stage.whenComplete((value, error) -> {
+        // Own the timeout independently of both the caller and the upstream stage. Only the winner advances
+        // the queue, even if a timed-out lookup eventually completes.
+        CompletableFuture<T> running = new CompletableFuture<>();
+        running.orTimeout(remaining.toNanos(), TimeUnit.NANOSECONDS).whenComplete((value, error) -> {
             if (error == null) {
                 result.complete(value);
             } else {
-                result.completeExceptionally(unwrap(error));
+                result.completeExceptionally(error instanceof TimeoutException ? expired() : unwrap(error));
             }
             finish(senderId, queue);
         });
+        try {
+            operation.apply(() -> !running.isDone()).whenComplete((value, error) -> {
+                if (error == null) {
+                    running.complete(value);
+                } else {
+                    running.completeExceptionally(error);
+                }
+            });
+        } catch (Throwable error) {
+            running.completeExceptionally(error);
+        }
+    }
+
+    private static QueueRejectedException expired() {
+        return new QueueRejectedException(RejectionReason.EXPIRED, "Chat message expired during processing");
     }
 
     void remove(UUID senderId) {

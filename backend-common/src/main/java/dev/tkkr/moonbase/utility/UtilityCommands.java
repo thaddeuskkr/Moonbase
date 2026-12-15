@@ -307,7 +307,7 @@ public final class UtilityCommands<P> {
                         return;
                     }
                     P destination = first.isEmpty() ? player : target(player, first);
-                    if (destination != null) {
+                    if (destination != null && reserveRequest(player)) {
                         platform.players().stream().filter(other -> !platform.id(other).equals(platform.id(destination))
                                 && platform.canSee(player, other) && platform.canSee(other, destination)
                                 && !teleportDisabled(other))
@@ -488,7 +488,7 @@ public final class UtilityCommands<P> {
 
     public void connected(P player) {
         if (activity != null) {
-            activity.connect(platform.id(player), platform.name(player), "local", player);
+            activity.connect(platform.id(player), platform.name(player), "local", player, platform.vanished(player));
         }
         if (!networked && settings.get().utilitiesEnabled() && utilities().motdOnJoin() && !utilities().disabled("motd")) {
             utilities().motd().forEach(line -> platform.message(player, "", line, Map.of("name", platform.name(player))));
@@ -593,6 +593,15 @@ public final class UtilityCommands<P> {
         }
     }
 
+    private boolean reserveRequest(P player) {
+        long wait = requests.reserve(platform.id(player), platform.allowed(player, TeleportRequests.BYPASS)
+                ? 0 : utilities().teleport().requestCooldownSeconds());
+        if (wait > 0) {
+            respond(player, "request-cooldown", TeleportRequests.COOLDOWN, Map.of("seconds", Long.toString(wait)));
+        }
+        return wait == 0;
+    }
+
     private void request(P player, String name, boolean here, boolean confirm) {
         P recipient = target(player, name);
         if (recipient == null) {
@@ -607,6 +616,9 @@ public final class UtilityCommands<P> {
         if (teleportDisabled(recipient)) {
             respond(player, "teleport-disabled", "<red><player> has teleportation disabled.</red>",
                     Map.of("player", platform.name(recipient)));
+            return;
+        }
+        if (confirm && !reserveRequest(player)) {
             return;
         }
         int timeout = utilities().teleport().requestTimeoutSeconds();
@@ -784,7 +796,11 @@ public final class UtilityCommands<P> {
             return;
         }
         boolean current = platform.vanished(player);
-        toggled(player, "vanish", requested == null || requested != current ? platform.vanish(player) : current);
+        boolean hidden = requested == null || requested != current ? platform.vanish(player) : current;
+        if (activity != null) {
+            activity.hidden(platform.id(player), hidden);
+        }
+        toggled(player, "vanish", hidden);
     }
 
     /**
@@ -1525,7 +1541,7 @@ public final class UtilityCommands<P> {
             ActivityCommands.execute(activity, platform.id(player), command, args,
                     id -> {
                         P target = platform.find(id);
-                        return target != null && platform.canSee(player, target);
+                        return target == null ? platform.allowed(player, VANISH_SEE) : platform.canSee(player, target);
                     }, platform.allowed(player, "moonbase.command.playtime.others"),
                     (key, fallback, values) -> respond(player, key, fallback, values));
         }

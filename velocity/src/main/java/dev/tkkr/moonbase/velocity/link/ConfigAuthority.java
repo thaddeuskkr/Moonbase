@@ -7,12 +7,12 @@ import dev.tkkr.moonbase.link.BackendCompatibility;
 import dev.tkkr.moonbase.link.MoonbaseLog;
 import dev.tkkr.moonbase.link.BackendSettings;
 import dev.tkkr.moonbase.link.LinkAuthentication;
+import dev.tkkr.moonbase.link.ConfigRequest;
 import dev.tkkr.moonbase.velocity.config.AppConfig;
 
 import java.io.IOException;
 import java.net.BindException;
 import java.net.InetSocketAddress;
-import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -26,15 +26,44 @@ public final class ConfigAuthority implements AutoCloseable {
     private final ProxyServer proxy;
     private final byte[] secret;
     private final MoonbaseLog log;
-    private final Set<String> linked = ConcurrentHashMap.newKeySet();
     /** The latest compatibility report from each backend, by lowercase server name. */
     private final Map<String, BackendCompatibility> compatibility = new ConcurrentHashMap<>();
-    private volatile AppConfig config;
+    private record Encoded(byte[] bytes, String revision) {
+        Encoded(byte[] bytes) {
+            this(bytes, ConfigRequest.revision(bytes));
+        }
+    }
+
+    private static final class Peer {
+        private final Map<UUID, Long> accepted = new java.util.HashMap<>();
+        private long latest;
+        private String report;
+
+        boolean accept(ConfigRequest request, long now) {
+            accepted.values().removeIf(expiry -> expiry < now);
+            long sent = request.timestamp();
+            if (sent < now - ConfigRequest.MAX_SKEW || sent > now + ConfigRequest.MAX_SKEW
+                    || sent < latest || accepted.size() >= 256
+                    || accepted.putIfAbsent(request.id(), sent + ConfigRequest.MAX_SKEW) != null) {
+                return false;
+            }
+            latest = sent;
+            return true;
+        }
+    }
+
+    private final Map<String, Peer> peers = new ConcurrentHashMap<>();
+    private final Map<String, Encoded> cache = new java.util.HashMap<>();
+    private AppConfig config;
 
     public ConfigAuthority(ProxyServer proxy, AppConfig configuration, MoonbaseLog log) throws IOException {
+        this(proxy, configuration, log, LinkAuthentication.secret(System.getenv("MOONBASE_LINK_SECRET")));
+    }
+
+    ConfigAuthority(ProxyServer proxy, AppConfig configuration, MoonbaseLog log, byte[] secret) throws IOException {
         this.proxy = proxy;
         this.log = log;
-        secret = LinkAuthentication.secret(System.getenv("MOONBASE_LINK_SECRET"));
+        this.secret = secret;
         encode(configuration, "");
         config = configuration;
         String address = configuration.backendLink.bindHost + ":" + configuration.backendLink.port;
@@ -70,8 +99,22 @@ public final class ConfigAuthority implements AutoCloseable {
                 dev.tkkr.moonbase.utility.Announcements.DISABLED, config.commandRestrictions.settings()).encode();
     }
 
-    public void update(AppConfig replacement) {
+    public synchronized void update(AppConfig replacement) {
         config = replacement;
+        cache.clear();
+    }
+
+    private synchronized Encoded settings(String backend) throws IOException {
+        Encoded current = cache.get(backend);
+        if (current == null) {
+            current = new Encoded(encode(config, backend));
+            cache.put(backend, current);
+        }
+        return current;
+    }
+
+    int port() {
+        return server.getAddress().getPort();
     }
 
     private void serve(HttpExchange exchange) throws IOException {
@@ -81,8 +124,8 @@ public final class ConfigAuthority implements AutoCloseable {
                 exchange.sendResponseHeaders(404, -1);
                 return;
             }
-            // Backends POST their compatibility report. Older backends GET with no report.
-            if (!"POST".equals(exchange.getRequestMethod()) && !"GET".equals(exchange.getRequestMethod())) {
+            boolean poll = "GET".equals(exchange.getRequestMethod());
+            if (!"POST".equals(exchange.getRequestMethod()) && !poll) {
                 exchange.getResponseHeaders().set("Allow", "POST, GET");
                 exchange.sendResponseHeaders(405, -1);
                 return;
@@ -94,11 +137,12 @@ public final class ConfigAuthority implements AutoCloseable {
             }
             String backend = exchange.getRequestHeaders().getFirst(LinkAuthentication.BACKEND);
             String nonce = exchange.getRequestHeaders().getFirst(LinkAuthentication.NONCE);
+            ConfigRequest request = ConfigRequest.parse(nonce);
             String signature = exchange.getRequestHeaders().getFirst(LinkAuthentication.SIGNATURE);
             String remote = exchange.getRemoteAddress().getAddress().getHostAddress();
-            String rejection = !LinkAuthentication.isBackendId(backend) || !validNonce(nonce)
+            String rejection = !LinkAuthentication.isBackendId(backend) || request == null || (poll && body.length != 0)
                     ? "it sent a malformed request. Check that the backend runs the same Moonbase version"
-                    : !LinkAuthentication.verify(secret, "request", backend, nonce, body, signature)
+                    : !LinkAuthentication.verify(secret, poll ? "poll" : "request", backend, nonce, body, signature)
                     ? "its signature does not match. Check that MOONBASE_LINK_SECRET is identical on Velocity and the backend"
                     : proxy.getServer(backend).isEmpty()
                     ? "no server named \"" + backend + "\" exists in velocity.toml [servers]. Set MOONBASE_BACKEND_ID "
@@ -106,23 +150,50 @@ public final class ConfigAuthority implements AutoCloseable {
                     : null;
             if (rejection != null) {
                 String name = LinkAuthentication.isBackendId(backend) ? "\"" + backend + "\"" : "an unnamed backend";
-                log.warnLimited("config-" + remote + "-" + backend, "Moonbase rejected a configuration request from "
+                log.warnLimited("config-" + remote, "Moonbase rejected a configuration request from "
                         + name + " at " + remote + " because " + rejection + ".");
-                if (backend != null) {
-                    linked.remove(backend);
-                }
                 exchange.sendResponseHeaders(403, -1);
                 return;
             }
-            if (linked.add(backend)) {
-                log.info("Moonbase backend \"" + backend + "\" linked from " + remote);
+            String key = backend.toLowerCase(java.util.Locale.ROOT);
+            Peer peer = peers.computeIfAbsent(key, ignored -> new Peer());
+            Encoded current;
+            synchronized (peer) {
+                if (!peer.accept(request, System.currentTimeMillis())
+                        || (!poll && !request.report().equals(ConfigRequest.revision(body)))) {
+                    log.warnLimited("config-replay-" + key, "Moonbase rejected a repeated or stale configuration "
+                            + "request from " + backend + ". Synchronize the proxy and backend clocks.");
+                    exchange.sendResponseHeaders(403, -1);
+                    return;
+                }
+                if (poll && !request.report().equals(peer.report)) {
+                    reply(exchange, backend, nonce, 409, "report-required", new byte[0]);
+                    return;
+                }
+                if (peer.report == null) {
+                    log.info("Moonbase backend \"" + backend + "\" linked from " + remote);
+                }
+                if (!poll) {
+                    remember(backend, body);
+                    peer.report = request.report();
+                }
+                current = settings(backend);
             }
-            remember(backend, body);
-            byte[] bytes = encode(config, backend);
-            exchange.getResponseHeaders().set("Cache-Control", "no-store");
-            exchange.getResponseHeaders().set(LinkAuthentication.SIGNATURE,
-                    LinkAuthentication.sign(secret, "response", backend, nonce, bytes));
-            exchange.sendResponseHeaders(200, bytes.length);
+            if (poll && current.revision().equals(request.settings())) {
+                reply(exchange, backend, nonce, 304, "unchanged", new byte[0]);
+            } else {
+                reply(exchange, backend, nonce, 200, "response", current.bytes());
+            }
+        }
+    }
+
+    private void reply(HttpExchange exchange, String backend, String nonce, int status, String direction, byte[] bytes)
+            throws IOException {
+        exchange.getResponseHeaders().set("Cache-Control", "no-store");
+        exchange.getResponseHeaders().set(LinkAuthentication.SIGNATURE,
+                LinkAuthentication.sign(secret, direction, backend, nonce, bytes));
+        exchange.sendResponseHeaders(status, bytes.length == 0 ? -1 : bytes.length);
+        if (bytes.length > 0) {
             exchange.getResponseBody().write(bytes);
         }
     }
@@ -154,17 +225,6 @@ public final class ConfigAuthority implements AutoCloseable {
      */
     public BackendCompatibility compatibility(String server) {
         return compatibility.get(server.toLowerCase(java.util.Locale.ROOT));
-    }
-
-    private static boolean validNonce(String value) {
-        if (value == null || value.length() != 36) {
-            return false;
-        }
-        try {
-            return UUID.fromString(value).toString().equals(value);
-        } catch (IllegalArgumentException malformed) {
-            return false;
-        }
     }
 
     @Override

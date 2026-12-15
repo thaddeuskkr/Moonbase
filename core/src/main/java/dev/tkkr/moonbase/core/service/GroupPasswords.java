@@ -5,7 +5,10 @@ import javax.crypto.spec.PBEKeySpec;
 import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.Base64;
+import java.util.UUID;
 
 public final class GroupPasswords {
     private static final String SCHEME = "pbkdf2-sha256";
@@ -13,6 +16,20 @@ public final class GroupPasswords {
     private static final int KEY_BITS = 256;
     private static final int SALT_BYTES = 16;
     private static final SecureRandom RANDOM = new SecureRandom();
+
+    /** Shared across all private groups in one repository, including across player reconnects. */
+    public static final class Attempts {
+        private final SlidingWindowRateLimiter limiter = new SlidingWindowRateLimiter(5, Duration.ofMinutes(1));
+        private Instant nextCleanup = Instant.MIN;
+
+        public synchronized boolean allow(UUID player, Instant now) {
+            if (!now.isBefore(nextCleanup)) {
+                limiter.expire(now);
+                nextCleanup = now.plusSeconds(60);
+            }
+            return limiter.tryAcquire(player, now);
+        }
+    }
 
     private GroupPasswords() {
     }

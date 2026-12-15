@@ -239,6 +239,26 @@ class UtilityCommandsFeedbackTest {
     }
 
     @Test
+    void requestCooldownIsSharedAcrossCommandsAndSurvivesCancellation() throws Exception {
+        denied.add(TeleportRequests.BYPASS);
+        configure(utilities("teleport.request-cooldown-seconds", "3"));
+        var commands = commands();
+        commands.execute(alice, "tpa", new String[]{"Bob"});
+        commands.execute(alice, "tpacancel", new String[]{"Bob"});
+        advance(1999);
+        commands.execute(alice, "tpahere", new String[]{"Bob"});
+        assertEquals("You must wait 2 more second(s) before sending another teleport request.", output.getLast());
+        advance(1001);
+        commands.execute(alice, "tpaall", new String[0]);
+        assertEquals("Teleport request sent to all players...", output.getLast());
+        commands.execute(alice, "tpa", new String[]{"Bob"});
+        assertEquals("You must wait 3 more second(s) before sending another teleport request.", output.getLast());
+        denied.remove(TeleportRequests.BYPASS);
+        commands.execute(alice, "tpa", new String[]{"Bob"});
+        assertEquals("This request will timeout after 60 seconds.", output.getLast());
+    }
+
+    @Test
     void teleportRequestsAskTheRecipientFirst() throws Exception {
         var commands = commands();
 

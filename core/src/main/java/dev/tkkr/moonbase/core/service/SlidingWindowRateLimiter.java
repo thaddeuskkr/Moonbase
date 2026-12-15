@@ -32,6 +32,11 @@ public final class SlidingWindowRateLimiter {
         }
     }
 
+    void expire(Instant now) {
+        Instant cutoff = now.minus(window);
+        attempts.values().removeIf(times -> times.isEmpty() || !times.peekLast().isAfter(cutoff));
+    }
+
     public void remove(UUID playerId) {
         attempts.remove(playerId);
     }

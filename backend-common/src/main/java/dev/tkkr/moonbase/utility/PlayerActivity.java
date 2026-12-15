@@ -16,7 +16,12 @@ import java.util.UUID;
 /** Tracks time spent connected to a game server, splitting sessions on backend changes. */
 public final class PlayerActivity {
     public record View(UUID id, String name, String server, Instant lastSeen, boolean online,
-                       Map<String, Long> serverMillis) {
+                       Map<String, Long> serverMillis, boolean hidden, View lastVisible) {
+        /** Returns only activity visible before vanish, or null if there was no public session. */
+        public View offline() {
+            return hidden ? lastVisible : new View(id, name, server, lastSeen, false, serverMillis, false, null);
+        }
+
         public long totalMillis() {
             return serverMillis.values().stream().mapToLong(Long::longValue).sum();
         }
@@ -87,6 +92,8 @@ public final class PlayerActivity {
         Instant lastSeen;
         Instant started;
         Object session;
+        boolean hidden;
+        View lastVisible;
     }
 
     private final Clock clock;
@@ -103,6 +110,7 @@ public final class PlayerActivity {
             return;
         }
         Properties data = new Properties();
+        Map<UUID, Entry> snapshots = new HashMap<>();
         try (var reader = Files.newBufferedReader(file)) {
             data.load(reader);
             for (String key : data.stringPropertyNames()) {
@@ -111,7 +119,12 @@ public final class PlayerActivity {
                 String field = key.substring(separator + 1);
                 String value = data.getProperty(key);
                 Entry entry = entries.computeIfAbsent(id, ignored -> new Entry());
+                if (field.startsWith("visible.")) {
+                    entry = snapshots.computeIfAbsent(id, ignored -> new Entry());
+                    field = field.substring("visible.".length());
+                }
                 switch (field) {
+                    case "hidden" -> entry.hidden = Boolean.parseBoolean(value);
                     case "name" -> entry.name = value;
                     case "server" -> entry.server = value;
                     case "seen" -> entry.lastSeen = Instant.ofEpochMilli(Long.parseLong(value));
@@ -130,6 +143,11 @@ public final class PlayerActivity {
                 if (entry.name == null || entry.server == null || entry.lastSeen == null) {
                     throw new IllegalArgumentException("incomplete activity record");
                 }
+                Entry snapshot = snapshots.get(id);
+                if (snapshot != null) {
+                    entry.lastVisible = new View(id, snapshot.name, snapshot.server, snapshot.lastSeen, false,
+                            Map.copyOf(snapshot.totals), false, null);
+                }
                 names.merge(key(entry.name), id, (first, second) ->
                         entries.get(first).lastSeen.isAfter(entries.get(second).lastSeen) ? first : second);
             });
@@ -138,12 +156,20 @@ public final class PlayerActivity {
         }
     }
 
-    public synchronized void connect(UUID id, String name, String server, Object session) {
+    public void connect(UUID id, String name, String server, Object session) {
+        connect(id, name, server, session, false);
+    }
+
+    public synchronized void connect(UUID id, String name, String server, Object session, boolean hidden) {
         Entry entry = entries.computeIfAbsent(id, ignored -> new Entry());
         if (entry.session == session && server.equals(entry.server)) {
             return;
         }
         Instant now = clock.instant();
+        if (entry.session != session) {
+            entry.lastVisible = hidden && entry.name != null ? find(id).offline() : null;
+            entry.hidden = hidden;
+        }
         settle(entry, now);
         if (entry.name != null) {
             names.remove(key(entry.name), id);
@@ -157,12 +183,28 @@ public final class PlayerActivity {
         dirty = true;
     }
 
+    /** Freeze the public logout record while continuing to account for the real session. */
+    public synchronized void hidden(UUID id, boolean hidden) {
+        Entry entry = entries.get(id);
+        if (entry == null || entry.session == null || entry.hidden == hidden) {
+            return;
+        }
+        entry.lastVisible = hidden ? new View(id, entry.name, entry.server, clock.instant(), false,
+                find(id).serverMillis(), false, null) : null;
+        entry.hidden = hidden;
+        dirty = true;
+    }
+
     public synchronized void disconnect(UUID id, Object session) {
         Entry entry = entries.get(id);
         if (entry == null || entry.session != session) {
             return;
         }
         finish(entry, clock.instant());
+    }
+
+    Instant now() {
+        return clock.instant();
     }
 
     public synchronized View find(String name) {
@@ -179,7 +221,7 @@ public final class PlayerActivity {
         if (online) {
             totals.merge(entry.server, elapsed(entry, clock.instant()), Long::sum);
         }
-        return new View(id, entry.name, entry.server, entry.lastSeen, online, Map.copyOf(totals));
+        return new View(id, entry.name, entry.server, entry.lastSeen, online, Map.copyOf(totals), entry.hidden, entry.lastVisible);
     }
 
     /** Returns every recorded player, for importing this file into another store. */
@@ -225,6 +267,17 @@ public final class PlayerActivity {
         Properties data = new Properties();
         entries.forEach((id, entry) -> {
             boolean online = entry.started != null;
+            if (entry.hidden) {
+                data.setProperty(id + ".hidden", "true");
+                View visible = entry.lastVisible;
+                if (visible != null) {
+                    data.setProperty(id + ".visible.name", visible.name());
+                    data.setProperty(id + ".visible.server", visible.server());
+                    data.setProperty(id + ".visible.seen", Long.toString(visible.lastSeen().toEpochMilli()));
+                    visible.serverMillis().forEach((server, millis) ->
+                            data.setProperty(id + ".visible.time." + server, millis.toString()));
+                }
+            }
             data.setProperty(id + ".name", entry.name);
             data.setProperty(id + ".server", entry.server);
             data.setProperty(id + ".seen", Long.toString((online ? now : entry.lastSeen).toEpochMilli()));

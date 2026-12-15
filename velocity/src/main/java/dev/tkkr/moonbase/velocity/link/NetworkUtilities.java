@@ -290,6 +290,9 @@ public final class NetworkUtilities implements AutoCloseable {
                     tell(player, "target-unavailable", "<red>That player is not online or cannot be targeted.</red>");
                     return;
                 }
+                if (!reserveRequest(player)) {
+                    return;
+                }
                 proxy.getAllPlayers().stream().filter(other -> other != destination && canSee(player, other)
                         && canSee(other, destination) && !teleportDisabled(other))
                         .forEach(other -> request(destination, other.getUsername(), true, false));
@@ -331,7 +334,19 @@ public final class NetworkUtilities implements AutoCloseable {
         });
     }
 
+    private boolean reserveRequest(Player player) {
+        long wait = requests.reserve(player.getUniqueId(), access.hasPermission(player, TeleportRequests.BYPASS)
+                ? 0 : settings.settings().teleport().requestCooldownSeconds());
+        if (wait > 0) {
+            tell(player, "request-cooldown", TeleportRequests.COOLDOWN, ResponseService.text("seconds", Long.toString(wait)));
+        }
+        return wait == 0;
+    }
+
     private void sendRequest(Player player, Player target, boolean here, boolean confirm) {
+        if (confirm && !reserveRequest(player)) {
+            return;
+        }
         int timeout = settings.settings().teleport().requestTimeoutSeconds();
         Request request = requests.create(player.getUniqueId(), target.getUniqueId(), here, timeout);
         if (preferences.autoAccept(target.getUniqueId())) {
@@ -941,14 +956,6 @@ public final class NetworkUtilities implements AutoCloseable {
         if (settings.enabled && !settings.settings().disabled("vanish")
                 && access.hasPermission(player, UtilityCommands.VANISH_JOIN)) {
             hidden.add(player.getUniqueId());
-        }
-    }
-
-    /** Records a vanished player's activity session as hidden, once {@link NetworkActivity} has started it. */
-    @Subscribe(priority = -1)
-    public void recordHidden(ServerPostConnectEvent event) {
-        if (hidden(event.getPlayer())) {
-            activity.hidden(event.getPlayer().getUniqueId(), true);
         }
     }
 

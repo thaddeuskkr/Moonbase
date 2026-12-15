@@ -22,6 +22,15 @@ class PlayerActivityTest {
     @TempDir Path directory;
 
     @Test
+    void relativeTimeUsesTheLargestWholeUnit() {
+        assertEquals("just now", ActivityCommands.relative(Duration.ofSeconds(-1)));
+        assertEquals("5 seconds ago", ActivityCommands.relative(Duration.ofSeconds(5)));
+        assertEquals("1 minute ago", ActivityCommands.relative(Duration.ofSeconds(119)));
+        assertEquals("1 hour ago", ActivityCommands.relative(Duration.ofMinutes(61)));
+        assertEquals("3 days ago", ActivityCommands.relative(Duration.ofHours(73)));
+    }
+
+    @Test
     void splitsBackendPlaytimeAndPersistsLogout() throws Exception {
         var clock = new MutableClock();
         var file = directory.resolve("activity.properties");
@@ -100,6 +109,49 @@ class PlayerActivityTest {
         ActivityCommands.execute(activity, alice, "playtime", new String[]{"alice", "LOBBY"}, id -> true, false, messages);
         assertEquals(java.util.List.of("activity-unknown", "no-permission", "playtime-server"), keys);
         assertEquals(Map.of("player", "Alice", "server", "lobby", "duration", "1m 11s"), values.getLast());
+    }
+
+    @Test
+    void hiddenActivityStaysAtThePublicLogoutAcrossSwitchesAndRestart() throws Exception {
+        var clock = new MutableClock();
+        var file = directory.resolve("activity.properties");
+        var activity = new PlayerActivity(file, clock);
+        UUID viewer = UUID.randomUUID();
+        UUID bob = UUID.randomUUID();
+        Object session = new Object();
+        activity.connect(bob, "Bob", "lobby", session);
+        clock.advance(71);
+        activity.hidden(bob, true);
+        var visible = Map.of("player", "Bob", "server", "lobby", "duration", "1m 11s",
+                "date", clock.instant().toString());
+        clock.advance(30);
+        activity.connect(bob, "Bob", "private", session, true);
+        clock.advance(60);
+        activity.flush();
+        for (String command : java.util.List.of("seen", "whois")) {
+            var replies = new ArrayList<String>();
+            ActivityCommands.execute(activity, viewer, command, new String[]{"Bob"}, id -> false, true,
+                    (key, fallback, values) -> {
+                        replies.add(key);
+                        visible.forEach((tag, value) -> assertEquals(value, values.get(tag)));
+                        assertEquals("1 minute ago", values.get("relative"));
+                    });
+            ActivityCommands.execute(activity, viewer, command, new String[]{"Bob"}, id -> true, true,
+                    (key, fallback, values) -> {
+                        replies.add(key);
+                        assertEquals("private", values.get("server"));
+                    });
+            assertEquals(java.util.List.of(command + "-offline", command + "-online"), replies);
+        }
+        var frozen = activity.find(bob).lastVisible();
+        activity.close();
+        var reopened = new PlayerActivity(file, clock);
+        assertEquals(frozen, reopened.find(bob).lastVisible());
+        reopened.connect(bob, "Bob", "private", new Object(), true);
+        assertEquals(frozen, reopened.find(bob).lastVisible());
+        reopened.hidden(bob, false);
+        assertNull(reopened.find(bob).lastVisible());
+        assertEquals(161000, reopened.find(bob).totalMillis());
     }
 
     @Test

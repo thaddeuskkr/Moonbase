@@ -95,6 +95,7 @@ public enum ResponseKey {
     GROUP_FAILURE_ALREADY_MEMBER("group.failure.already-member"),
     GROUP_FAILURE_NOT_FOUND("group.failure.not-found"),
     GROUP_FAILURE_INVITE_REQUIRED("group.failure.invite-required"),
+    GROUP_FAILURE_PASSWORD_RATE_LIMITED("group.failure.password-rate-limited"),
     GROUP_FAILURE_INVALID_PASSWORD("group.failure.invalid-password"),
     GROUP_FAILURE_INVITE_EXPIRED("group.failure.invite-expired"),
     GROUP_FAILURE_NOT_MEMBER("group.failure.not-member"),

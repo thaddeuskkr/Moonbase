@@ -23,6 +23,8 @@ utilities:
 
   teleport:
     request-timeout-seconds: 60
+    # Wait between /tpa, /tpahere, and /tpaall requests. Use 0 to disable. Bypass: moonbase.bypass.tpa_cooldown
+    request-cooldown-seconds: 5
     # Warmup before /home, /warp, /spawn, /bed, /back, and accepted teleport requests move a player.
     # It runs on the player's current server. Bypass: moonbase.bypass.teleport_delay
     delay-seconds: 0

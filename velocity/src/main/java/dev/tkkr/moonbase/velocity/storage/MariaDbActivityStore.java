@@ -1,6 +1,9 @@
 package dev.tkkr.moonbase.velocity.storage;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import dev.tkkr.moonbase.utility.PlayerActivity;
+import dev.tkkr.moonbase.utility.PlayerActivity.View;
 import dev.tkkr.moonbase.velocity.config.AppConfig;
 import org.slf4j.Logger;
 
@@ -55,10 +58,24 @@ public final class MariaDbActivityStore implements ActivityStore {
     record Stored(UUID token, boolean online, long seen) {
     }
 
-    private record Entry(String name, String server, long seen, boolean online, boolean hidden) {
+    private static final ObjectMapper JSON = new ObjectMapper().registerModule(new JavaTimeModule());
+
+    // At vanish, capture only time not yet in the database. A hidden join keeps the previous logout instead.
+    private record Freeze(View delta) {
+        View resolve(View stored) {
+            if (delta == null) {
+                return stored == null ? null : stored.offline();
+            }
+            Map<String, Long> totals = new HashMap<>(delta.serverMillis());
+            if (stored != null) {
+                stored.serverMillis().forEach((server, millis) -> totals.merge(server, millis, Long::sum));
+            }
+            return new View(delta.id(), delta.name(), delta.server(), delta.lastSeen(), false,
+                    Map.copyOf(totals), false, null);
+        }
     }
 
-    private record Batch(Map<UUID, Map<String, Long>> playtime, List<Row> rows) {
+    private record Batch(UUID id, Map<UUID, Map<String, Long>> playtime, List<Row> rows, Map<UUID, Freeze> freezes) {
         boolean empty() {
             return playtime.isEmpty() && rows.isEmpty();
         }
@@ -92,6 +109,10 @@ public final class MariaDbActivityStore implements ActivityStore {
     private final Logger logger;
     private final String activityTable;
     private final String playtimeTable;
+    private final String checkpointTable;
+    // Only the single storage worker advances this writer, always resolving a failed commit before the next one.
+    private final UUID writer = UUID.randomUUID();
+    private Batch retry;
     private final ThreadPoolExecutor executor;
     private final AtomicBoolean queued = new AtomicBoolean();
     private final Map<UUID, Session> sessions = new HashMap<>();
@@ -101,6 +122,7 @@ public final class MariaDbActivityStore implements ActivityStore {
     private final Set<UUID> dirty = new HashSet<>();
     /** Ended sessions not yet written. */
     private final Map<UUID, Row> departures = new HashMap<>();
+    private final Map<UUID, Freeze> freezes = new HashMap<>();
     private boolean failing;
 
     public MariaDbActivityStore(DataSource dataSource, AppConfig.MariaDb config, Clock clock, Logger logger)
@@ -110,6 +132,7 @@ public final class MariaDbActivityStore implements ActivityStore {
         this.logger = logger;
         activityTable = MariaDbSocialRepository.table(config.tablePrefix + "_player_activity");
         playtimeTable = MariaDbSocialRepository.table(config.tablePrefix + "_playtime");
+        checkpointTable = MariaDbSocialRepository.table(config.tablePrefix + "_activity_commits");
         initializeSchema();
         executor = new ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS,
                 new ArrayBlockingQueue<>(config.maxQueuedOperations),
@@ -135,6 +158,13 @@ public final class MariaDbActivityStore implements ActivityStore {
                     """.formatted(activityTable));
             statement.executeUpdate("""
                     CREATE TABLE IF NOT EXISTS %s (
+                        writer_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
+                        batch_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL
+                    ) ENGINE=InnoDB
+                    """.formatted(checkpointTable));
+            statement.executeUpdate("ALTER TABLE " + activityTable + " ADD COLUMN IF NOT EXISTS last_visible LONGTEXT");
+            statement.executeUpdate("""
+                    CREATE TABLE IF NOT EXISTS %s (
                         player_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
                         server VARCHAR(128) NOT NULL,
                         millis BIGINT NOT NULL,
@@ -145,7 +175,7 @@ public final class MariaDbActivityStore implements ActivityStore {
     }
 
     @Override
-    public void connect(UUID id, String name, String server, Object session) {
+    public void connect(UUID id, String name, String server, Object session, boolean hidden) {
         synchronized (this) {
             Session current = sessions.get(id);
             boolean same = current != null && current.session == session;
@@ -157,7 +187,18 @@ public final class MariaDbActivityStore implements ActivityStore {
                 settle(id, current, now);
             }
             sessions.put(id, new Session(name, server, session, same ? current.token : UUID.randomUUID(), now,
-                    same && current.hidden));
+                    same ? current.hidden : hidden));
+            if (!same && hidden) {
+                // A fast reconnect can arrive before the preceding public logout reaches MariaDB.
+                Row logout = departures.get(id);
+                if (logout != null && !logout.hidden()) {
+                    freeze(id, logout.name(), logout.server(), Instant.ofEpochMilli(logout.seen()));
+                } else {
+                    freezes.putIfAbsent(id, new Freeze(null));
+                }
+            } else if (!same) {
+                freezes.remove(id);
+            }
             departures.remove(id);
             dirty.add(id);
         }
@@ -183,10 +224,22 @@ public final class MariaDbActivityStore implements ActivityStore {
             if (current == null || current.hidden == hidden) {
                 return;
             }
+            if (hidden) {
+                Instant now = clock.instant();
+                settle(id, current, now);
+                freeze(id, current.name, current.server, now);
+            } else {
+                freezes.remove(id);
+            }
             current.hidden = hidden;
             dirty.add(id);
         }
         requestFlush();
+    }
+
+    private void freeze(UUID id, String name, String server, Instant now) {
+        freezes.put(id, new Freeze(new View(id, name, server, now, false,
+                Map.copyOf(unsaved.getOrDefault(id, Map.of())), false, null)));
     }
 
     @Override
@@ -466,7 +519,19 @@ public final class MariaDbActivityStore implements ActivityStore {
             new ArrayList<>(sessions.entrySet()).forEach(entry -> depart(entry.getKey(), entry.getValue(), now));
         }
         try {
-            executor.execute(this::flush);
+            executor.execute(() -> {
+                flush();
+                if (retry == null) {
+                    try (Connection connection = dataSource.getConnection();
+                         PreparedStatement statement = connection.prepareStatement(
+                                 "DELETE FROM " + checkpointTable + " WHERE writer_id = ?")) {
+                        statement.setString(1, writer.toString());
+                        statement.executeUpdate();
+                    } catch (SQLException failure) {
+                        logger.warn("Could not remove the Moonbase activity checkpoint marker", failure);
+                    }
+                }
+            });
         } catch (RejectedExecutionException full) {
             logger.warn("Moonbase could not queue the final player activity save");
         }
@@ -499,7 +564,7 @@ public final class MariaDbActivityStore implements ActivityStore {
         settle(id, session, now);
         sessions.remove(id);
         dirty.remove(id);
-        departures.put(id, new Row(id, session.name, session.server, now.toEpochMilli(), false, false, session.token));
+        departures.put(id, new Row(id, session.name, session.server, now.toEpochMilli(), false, session.hidden, session.token));
     }
 
     private void settle(UUID id, Session session, Instant now) {
@@ -530,15 +595,15 @@ public final class MariaDbActivityStore implements ActivityStore {
     }
 
     private void flush() {
-        Batch batch;
-        synchronized (this) {
-            batch = drain(clock.instant());
-        }
-        if (batch.empty()) {
-            return;
-        }
         try {
-            write(batch);
+            retryPending();
+            synchronized (this) {
+                retry = drain(clock.instant());
+            }
+            if (!retry.empty()) {
+                write(retry, false);
+            }
+            retry = null;
             synchronized (this) {
                 if (failing) {
                     failing = false;
@@ -548,7 +613,6 @@ public final class MariaDbActivityStore implements ActivityStore {
         } catch (SQLException | RuntimeException failure) {
             boolean first;
             synchronized (this) {
-                restore(batch);
                 first = !failing;
                 failing = true;
             }
@@ -574,33 +638,59 @@ public final class MariaDbActivityStore implements ActivityStore {
             }
         }
         dirty.clear();
-        return new Batch(playtime, rows);
+        Batch batch = new Batch(UUID.randomUUID(), playtime, rows, Map.copyOf(freezes));
+        freezes.clear();
+        return batch;
     }
 
-    private void restore(Batch batch) {
-        batch.playtime().forEach((id, totals) -> totals.forEach((server, millis) ->
-                unsaved.computeIfAbsent(id, ignored -> new HashMap<>()).merge(server, millis, Long::sum)));
-        for (Row row : batch.rows()) {
-            if (sessions.containsKey(row.id())) {
-                dirty.add(row.id());
-            } else if (!row.online()) {
-                departures.putIfAbsent(row.id(), row);
+    private void retryPending() throws SQLException {
+        if (retry != null) {
+            write(retry, true);
+            retry = null;
+        }
+    }
+
+    private boolean committed(Connection connection, UUID batch) throws SQLException {
+        try (PreparedStatement statement = connection.prepareStatement(
+                "SELECT batch_id FROM " + checkpointTable + " WHERE writer_id = ? FOR UPDATE")) {
+            statement.setString(1, writer.toString());
+            try (ResultSet result = statement.executeQuery()) {
+                return result.next() && batch.toString().equals(result.getString(1));
             }
         }
     }
 
-    private void write(Batch batch) throws SQLException {
+    private void write(Batch batch, boolean retrying) throws SQLException {
         try (Connection connection = dataSource.getConnection()) {
             connection.setAutoCommit(false);
             try {
+                // The marker commits atomically with the increments, even if the commit acknowledgement is lost.
+                if (retrying && committed(connection, batch.id())) {
+                    connection.commit();
+                    return;
+                }
+                try (PreparedStatement marker = connection.prepareStatement("INSERT INTO " + checkpointTable
+                        + " (writer_id, batch_id) VALUES (?, ?) ON DUPLICATE KEY UPDATE batch_id = VALUE(batch_id)")) {
+                    marker.setString(1, writer.toString());
+                    marker.setString(2, batch.id().toString());
+                    marker.executeUpdate();
+                }
+                Map<UUID, String> snapshots = new HashMap<>();
+                for (var entry : batch.freezes().entrySet()) {
+                    UUID id = entry.getKey();
+                    View visible = entry.getValue().resolve(read(connection, id));
+                    try {
+                        snapshots.put(id, JSON.writeValueAsString(visible));
+                    } catch (IOException failure) {
+                        throw new SQLException("Cannot encode public activity", failure);
+                    }
+                }
                 addPlaytime(connection, batch.playtime());
                 List<Row> rows = new ArrayList<>(batch.rows());
                 // A consistent lock order keeps two proxies saving the same players from deadlocking.
                 rows.sort(Comparator.comparing(row -> row.id().toString()));
-                for (Row row : rows) {
-                    if (replaces(stored(connection, row.id()), row)) {
-                        upsert(connection, row);
-                    }
+                for (int start = 0; start < rows.size(); start += 512) {
+                    upsert(connection, rows.subList(start, Math.min(rows.size(), start + 512)), snapshots);
                 }
                 connection.commit();
             } catch (SQLException | RuntimeException failure) {
@@ -636,35 +726,45 @@ public final class MariaDbActivityStore implements ActivityStore {
         }
     }
 
-    private Stored stored(Connection connection, UUID id) throws SQLException {
+    private void upsert(Connection connection, List<Row> rows, Map<UUID, String> snapshots) throws SQLException {
+        Map<UUID, Stored> stored = new HashMap<>();
+        String parameters = String.join(", ", java.util.Collections.nCopies(rows.size(), "?"));
         try (PreparedStatement statement = connection.prepareStatement(
-                "SELECT session_token, online, last_seen FROM " + activityTable + " WHERE player_id = ? FOR UPDATE")) {
-            statement.setString(1, id.toString());
+                "SELECT player_id, session_token, online, last_seen FROM " + activityTable
+                        + " WHERE player_id IN (" + parameters + ") ORDER BY player_id FOR UPDATE")) {
+            bind(statement, 1, null, rows.stream().map(Row::id).toList());
             try (ResultSet result = statement.executeQuery()) {
-                return result.next() ? new Stored(UUID.fromString(result.getString(1)), result.getBoolean(2),
-                        result.getLong(3)) : null;
+                while (result.next()) {
+                    stored.put(UUID.fromString(result.getString(1)), new Stored(UUID.fromString(result.getString(2)),
+                            result.getBoolean(3), result.getLong(4)));
+                }
             }
         }
-    }
-
-    private void upsert(Connection connection, Row row) throws SQLException {
         try (PreparedStatement statement = connection.prepareStatement("""
-                INSERT INTO %s (player_id, username, name_key, server, last_seen, online, hidden, session_token)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO %s (player_id, username, name_key, server, last_seen, online, hidden, session_token, last_visible)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON DUPLICATE KEY UPDATE
                     username = VALUE(username), name_key = VALUE(name_key), server = VALUE(server),
                     last_seen = VALUE(last_seen), online = VALUE(online), hidden = VALUE(hidden),
-                    session_token = VALUE(session_token)
+                    session_token = VALUE(session_token),
+                    last_visible = IF(VALUE(hidden), COALESCE(VALUE(last_visible), last_visible), NULL)
                 """.formatted(activityTable))) {
-            statement.setString(1, row.id().toString());
-            statement.setString(2, row.name());
-            statement.setString(3, row.name().toLowerCase(Locale.ROOT));
-            statement.setString(4, row.server());
-            statement.setLong(5, row.seen());
-            statement.setBoolean(6, row.online());
-            statement.setBoolean(7, row.hidden());
-            statement.setString(8, row.token().toString());
-            statement.executeUpdate();
+            for (Row row : rows) {
+                if (!replaces(stored.get(row.id()), row)) {
+                    continue;
+                }
+                statement.setString(1, row.id().toString());
+                statement.setString(2, row.name());
+                statement.setString(3, row.name().toLowerCase(Locale.ROOT));
+                statement.setString(4, row.server());
+                statement.setLong(5, row.seen());
+                statement.setBoolean(6, row.online());
+                statement.setBoolean(7, row.hidden());
+                statement.setString(8, row.token().toString());
+                statement.setString(9, snapshots.get(row.id()));
+                statement.addBatch();
+            }
+            statement.executeBatch();
         }
     }
 
@@ -693,15 +793,33 @@ public final class MariaDbActivityStore implements ActivityStore {
     }
 
     private Lookup load(Connection connection, UUID id) throws SQLException {
-        Entry record = null;
+        return merge(id, read(connection, id));
+    }
+
+    private View read(Connection connection, UUID id) throws SQLException {
+        String name;
+        String server;
+        Instant seen;
+        boolean online;
+        boolean hidden;
+        View visible;
         try (PreparedStatement statement = connection.prepareStatement(
-                "SELECT username, server, last_seen, online, hidden FROM " + activityTable + " WHERE player_id = ?")) {
+                "SELECT username, server, last_seen, online, hidden, last_visible FROM " + activityTable
+                        + " WHERE player_id = ?")) {
             statement.setString(1, id.toString());
             try (ResultSet result = statement.executeQuery()) {
-                if (result.next()) {
-                    record = new Entry(result.getString(1), result.getString(2), result.getLong(3),
-                            result.getBoolean(4), result.getBoolean(5));
+                if (!result.next()) {
+                    return null;
                 }
+                name = result.getString(1);
+                server = result.getString(2);
+                seen = Instant.ofEpochMilli(result.getLong(3));
+                online = result.getBoolean(4) && seen.toEpochMilli() >= clock.millis() - STALE_MILLIS;
+                hidden = result.getBoolean(5);
+                String snapshot = result.getString(6);
+                visible = snapshot == null ? null : JSON.readValue(snapshot, View.class);
+            } catch (IOException failure) {
+                throw new SQLException("Cannot decode public activity", failure);
             }
         }
         Map<String, Long> totals = new HashMap<>();
@@ -714,37 +832,39 @@ public final class MariaDbActivityStore implements ActivityStore {
                 }
             }
         }
-        return merge(id, record, totals);
+        return new View(id, name, server, seen, online, Map.copyOf(totals), hidden, visible);
     }
 
     /** Adds this proxy's unsaved time and live sessions to a stored record. */
-    private synchronized Lookup merge(UUID id, Entry record, Map<String, Long> totals) {
-        Instant now = clock.instant();
-        Map<String, Long> merged = new HashMap<>(totals);
-        unsaved.getOrDefault(id, Map.of()).forEach((server, millis) -> merged.merge(server, millis, Long::sum));
+    private synchronized Lookup merge(UUID id, View record) {
         Session session = sessions.get(id);
+        Row departure = departures.get(id);
+        if (session == null && departure == null) {
+            return record == null ? null : new Lookup(record);
+        }
+        Instant now = clock.instant();
+        Map<String, Long> merged = new HashMap<>(record == null ? Map.of() : record.serverMillis());
+        unsaved.getOrDefault(id, Map.of()).forEach((server, millis) -> merged.merge(server, millis, Long::sum));
+        boolean hidden = session != null ? session.hidden : departure.hidden();
+        View visible = null;
+        if (hidden) {
+            Freeze pending = freezes.get(id);
+            visible = pending != null ? pending.resolve(record) : record == null ? null : record.lastVisible();
+        }
         if (session != null) {
             merged.merge(session.server, elapsed(session, now), Long::sum);
-            return new Lookup(new PlayerActivity.View(id, session.name, session.server, now, true,
-                    Map.copyOf(merged)), false);
+            return new Lookup(new View(id, session.name, session.server, now, true, Map.copyOf(merged),
+                    hidden, visible));
         }
-        Row departure = departures.get(id);
-        if (departure != null) {
-            return new Lookup(new PlayerActivity.View(id, departure.name(), departure.server(),
-                    Instant.ofEpochMilli(departure.seen()), false, Map.copyOf(merged)), false);
-        }
-        if (record == null) {
-            return null;
-        }
-        boolean online = record.online() && record.seen() >= now.toEpochMilli() - STALE_MILLIS;
-        return new Lookup(new PlayerActivity.View(id, record.name(), record.server(), Instant.ofEpochMilli(record.seen()),
-                online, Map.copyOf(merged)), online && record.hidden());
+        return new Lookup(new View(id, departure.name(), departure.server(), Instant.ofEpochMilli(departure.seen()),
+                false, Map.copyOf(merged), hidden, visible));
     }
 
     private <T> CompletionStage<T> supply(SqlSupplier<T> supplier) {
         try {
             return CompletableFuture.supplyAsync(() -> {
                 try {
+                    retryPending();
                     return supplier.get();
                 } catch (SQLException failure) {
                     throw new CompletionException(failure);

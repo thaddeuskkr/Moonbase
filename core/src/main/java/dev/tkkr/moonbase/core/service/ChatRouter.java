@@ -106,7 +106,7 @@ public final class ChatRouter {
                                         }
                                         ChannelDefinition direct = syntheticChannel(
                                                 "direct", "Direct", "", "", "");
-                                        return (RouteDecision) approved(sender, direct, RouteKind.DIRECT,
+                                        return approved(sender, direct, RouteKind.DIRECT,
                                                 recipientId.toString(),
                                                 recipientName, content, Set.of(sender.playerId(), recipientId), access);
                                     });
@@ -137,7 +137,7 @@ public final class ChatRouter {
                                 "group", "Group", "moonbase.channel.group.send",
                                 "moonbase.channel.group.receive",
                                 groupBypassPermission);
-                        return (RouteDecision) approved(sender, group, RouteKind.GROUP,
+                        return approved(sender, group, RouteKind.GROUP,
                                 groupState.group().id().toString(), groupState.group().name(),
                                 content, groupState.members(), access);
                     });
@@ -162,13 +162,10 @@ public final class ChatRouter {
                 return new RouteDecision.Denied(DenialReason.INVALID_MESSAGE, "");
             }
         }
-        if (!sender.bypassRateLimit() && !rateLimiter.tryAcquire(sender.playerId(), clock.instant())) {
-            return new RouteDecision.Denied(DenialReason.RATE_LIMITED, "");
-        }
         return null;
     }
 
-    private RouteDecision.Approved approved(
+    private RouteDecision approved(
             SenderContext sender,
             ChannelDefinition channel,
             RouteKind routeKind,
@@ -179,6 +176,9 @@ public final class ChatRouter {
             AccessDecision access
     ) {
         Instant now = clock.instant();
+        if (!sender.bypassRateLimit() && !rateLimiter.tryAcquire(sender.playerId(), now)) {
+            return new RouteDecision.Denied(DenialReason.RATE_LIMITED, "");
+        }
         return new RouteDecision.Approved(new ApprovedMessage(
                 UUID.randomUUID(), now, routeKind, routeId, routeDisplayName, channel.id(), channel.scope(),
                 sender.playerId(), sender.playerName(), sender.serverId(), access.prefix(), access.suffix(),

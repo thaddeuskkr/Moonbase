@@ -32,13 +32,15 @@ Each GitHub release also carries every jar without the version in its name. Thes
    - On Fabric and NeoForge, `VELOCITY_FORWARDING_SECRET`: Velocity's modern forwarding secret.
 5. Restart everything. Grant chat permissions in LuckPerms, such as `moonbase.channel.local.send`, `moonbase.channel.local.receive`, `moonbase.channel.global.send`, and `moonbase.channel.global.receive`.
 
+Upgrade Velocity and all linked backends together. The configuration link now requires timestamped requests. Keep the system clocks within 10 seconds of one another.
+
 Velocity sends settings and messages to the backends over the link, so configure Moonbase only on Velocity. Keep the link on a private network or put an HTTPS reverse proxy in front of it.
 
 Permission rules can use any LuckPerms context. The `server` context is the backend the player is on, so `moonbase.channel.global.send false server=survival` applies on `survival`.
 
 `/moonbase reload` applies changes to `config.yml` and `messages.yml` and sends them to the backends. Updates add new settings and messages without touching ones you already have, comments included. `response-prefix`, at the top of `messages.yml`, goes before every command reply. Set it to an empty string to drop it. Chat and notification formats are in `config.yml`, under `formats` and each channel, and accept `<moonbase_prefix>`, plus LuckPerms' `<prefix>` and `<suffix>`. Earlier versions kept the prefix in `config.yml` as `formats.response-prefix`; Moonbase moves your value to `messages.yml` on the next start or reload.
 
-Groups, invites, channel preferences, ignores, playtime, last-seen records, teleport preferences, and mail are stored in local files. Set `mariadb.enabled` to store them in MariaDB instead, which lets several proxies share them. RabbitMQ can carry chat between proxies.
+Groups, invites, channel preferences, ignores, playtime, last-seen records, teleport preferences, and mail are stored in local files. Set `mariadb.enabled` to store them in MariaDB instead, which lets several proxies share them. RabbitMQ can carry chat between proxies. Give each proxy a unique `instance-id`. If another proxy already consumes its queue, Moonbase refuses to start even with `fallback-to-local` enabled.
 
 ### Optional integrations
 
@@ -64,6 +66,7 @@ Use `/moonbase help` to see the commands available to you.
 
 **Chat**
 - Local and global channels, `/msg` and replies, groups (`/gc` for group chat), invites, `/ignore`, `/dmtoggle`, broadcasts, mentions, and item and coordinate links.
+- `/group join <name> <password>` allows five password checks per player per minute across private groups on each proxy or standalone server. Players with an invitation can still join.
 - `/serverbroadcast <server[,server...]> <message>` (or `/sbc`) broadcasts only to the players on the listed servers, in the same format as `/broadcast`. It needs `moonbase.command.serverbroadcast` and works on a Velocity network only. The `formats.broadcast` template can show `<target_server>`, the server each player received it on; it is empty for `/broadcast`.
 - `/socialspy` (or `/spy`) toggles social spy. Add `on` or `off` to set it. Private messages use the `formats.social-spy-direct` format, which shows sender and recipient without a server.
 - `/clearchat <channel>` clears a channel on your server, or everywhere for a global channel. Players with `moonbase.bypass.chat_clear` keep their history, and `chat.clear-lines` sets how many lines it sends.
@@ -79,10 +82,11 @@ Use `/moonbase help` to see the commands available to you.
 **Activity**
 - `/playtime [player] [server]` shows time played, in total and by server.
 - `/playtimetop [server] [page]` (or `/ptop`) ranks players and shows your own rank.
-- `/seen <player>` shows whether a player is online, or their last server and logout time.
+- `/list` groups visible players by server on Velocity, with a network total and a count for each server. Standalone servers show one list.
+- `/seen <player>` shows whether a player is online, or their last server and logout time. Offline replies show both a relative time such as “3 days ago” and the exact UTC time. Custom `seen-offline` and `whois-offline` replies can use `<relative>`, `<time>` (UTC), or `<date>` (ISO 8601). For players who cannot see a vanished player, `/seen` and `/whois` show the time they vanished as their last logout. Joining already vanished preserves the previous public logout.
 
 **Utilities**
-- `/list`, `/ping`, `/whois`, `/getpos`, `/near`, `/compass`, `/depth`, `/serverinfo`, `/motd`, `/rules`, `/fly`, `/god`, `/speed`, `/walkspeed`, `/flyspeed`, `/heal`, `/feed`, `/rest`, `/repair`, `/extinguish`, `/gamemode`, `/time`, `/weather`, `/item`, `/give`, `/itemdb`, `/itemname`, `/itemlore`, `/exp`, `/enchant`, `/more`, `/hat`, `/clearinventory`, workstations, `/invsee` (read-only), `/unlimited`, and `/suicide`.
+- `/ping`, `/whois`, `/getpos`, `/near`, `/compass`, `/depth`, `/serverinfo`, `/motd`, `/rules`, `/fly`, `/god`, `/speed`, `/walkspeed`, `/flyspeed`, `/heal`, `/feed`, `/rest`, `/repair`, `/extinguish`, `/gamemode`, `/time`, `/weather`, `/item`, `/give`, `/itemdb`, `/itemname`, `/itemlore`, `/exp`, `/enchant`, `/more`, `/hat`, `/clearinventory`, workstations, `/invsee` (read-only), `/unlimited`, and `/suicide`.
 - `/vanish [on|off]` hides you across the network; without an argument it toggles, and asking for the state you are already in changes nothing. Other players see your leave message when you vanish and your join message when you reappear. `moonbase.vanish.see` lets staff see vanished players. Advancements you earn while vanished are announced only to you, to staff who can see you, and to the console. Players with `moonbase.vanish.join` join vanished, without a join message; grant it without a server context on Velocity, because it is checked before the player reaches a server. On Fabric, Forge, and NeoForge, both permissions need LuckPerms. Operators don't get either one by default.
 - On a linked network, a player who arrives on a server stays hidden from the players there until Velocity confirms whether they are vanished, which normally takes a few milliseconds. Upgrade Velocity and the backends together: with an older Velocity, arriving players appear after 5 seconds.
 - `/sudo` runs a command as another player. Players with `moonbase.sudo.exempt` can't be targeted.
@@ -160,6 +164,7 @@ The `utilities` section of Velocity's `config.yml` sets these for the whole netw
 | --- | --- | --- |
 | `disabled-commands` | none | Moonbase utility commands players cannot use or see. Naming a command also disables its aliases and its `/moonbase:` name. To disable any other command, see [Disabling and hiding any command](#disabling-and-hiding-any-command) |
 | `teleport.request-timeout-seconds` | `60` | How long a teleport request waits for an answer |
+| `teleport.request-cooldown-seconds` | `5` | Wait between `/tpa`, `/tpahere`, and `/tpaall` requests. `/tpaall` counts once. Set to `0` to disable or grant `moonbase.bypass.tpa_cooldown` to bypass it |
 | `teleport.delay-seconds` | `0` | Warmup before `/home`, `/warp`, `/spawn`, `/bed`, `/back`, and accepted teleport requests move a player |
 | `teleport.cancel-on-move` | `true` | Cancel the warmup when the player walks away. Jumping in place and looking around are allowed |
 | `teleport.cooldown-seconds` | `0` | Wait between those teleports |

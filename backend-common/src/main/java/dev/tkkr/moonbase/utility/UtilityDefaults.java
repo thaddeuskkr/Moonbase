@@ -29,6 +29,8 @@ public final class UtilityDefaults {
                     + "# Grant moonbase.allow.plugin.<id>, such as moonbase.allow.plugin.worldedit, to allow one. Operators are allowed."),
             Map.entry("command-restrictions.hidden", "# Commands left out of players' command lists and suggestions. Players can still run them.\n"
                     + "# Operators and players with moonbase.bypass.hidden_commands still see them."),
+            Map.entry("teleport.request-cooldown-seconds", "# Wait between /tpa, /tpahere, and /tpaall requests. "
+                    + "Use 0 to disable. Bypass: moonbase.bypass.tpa_cooldown"),
             Map.entry("teleport.delay-seconds", "# Warmup before /home, /warp, /spawn, /bed, /back, and accepted teleport requests move a player.\n"
                     + "# moonbase.bypass.teleport_delay and moonbase.bypass.teleport_cooldown skip the warmup and cooldown."),
             Map.entry("teleport.safe-landing", "# Check where accepted teleport requests, /home, and /warp land. An unsafe destination moves the\n"

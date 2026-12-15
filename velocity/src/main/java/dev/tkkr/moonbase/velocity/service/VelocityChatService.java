@@ -19,6 +19,7 @@ import java.time.Duration;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.CompletionStage;
+import java.util.function.BooleanSupplier;
 import java.util.function.Function;
 
 public final class VelocityChatService {
@@ -97,14 +98,14 @@ public final class VelocityChatService {
         UUID senderId = sender.getUniqueId();
         UUID recipientId = recipient.getUniqueId();
         ServerConnection origin = sender.getCurrentServer().orElse(null);
-        return handleQueueFailure(sender, outbound.submit(senderId, () -> router.routeDirect(
+        return handleQueueFailure(sender, outbound.submit(senderId, active -> router.routeDirect(
                         context(sender, origin), recipientId, recipient.getUsername(), content)
                 .thenCompose(decision -> {
-                    if (decision instanceof RouteDecision.Approved) {
+                    if (active.getAsBoolean() && decision instanceof RouteDecision.Approved) {
                         conversations.recordOutgoing(senderId, recipientId);
                         conversations.recordIncoming(recipientId, senderId);
                     }
-                    return publishOrExplain(sender, origin, decision, false);
+                    return publishOrExplain(active, sender, origin, decision, false);
                 })));
     }
 
@@ -162,8 +163,8 @@ public final class VelocityChatService {
     ) {
         ServerConnection origin = sender.getCurrentServer().orElse(null);
         return handleQueueFailure(sender, outbound.submit(sender.getUniqueId(),
-                () -> route.apply(context(sender, origin))
-                        .thenCompose(decision -> publishOrExplain(sender, origin, decision, action))));
+                active -> route.apply(context(sender, origin))
+                        .thenCompose(decision -> publishOrExplain(active, sender, origin, decision, action))));
     }
 
     private CompletionStage<RouteDecision> intercept(
@@ -171,11 +172,11 @@ public final class VelocityChatService {
             Function<SenderContext, CompletionStage<RouteDecision>> route
     ) {
         ServerConnection origin = sender.getCurrentServer().orElse(null);
-        return outbound.submit(sender.getUniqueId(), () -> route.apply(context(sender, origin)).thenCompose(decision -> {
+        return outbound.submit(sender.getUniqueId(), active -> route.apply(context(sender, origin)).thenCompose(decision -> {
             if (decision instanceof RouteDecision.Denied) {
                 return CompletableFuture.completedFuture(decision);
             }
-            return publishOrExplain(sender, origin, decision, false).thenApply(ignored -> decision);
+            return publishOrExplain(active, sender, origin, decision, false).thenApply(ignored -> decision);
         })).exceptionally(error -> {
             PerSenderTaskQueue.QueueRejectedException rejected = queueRejection(error);
             if (rejected == null) {
@@ -190,11 +191,15 @@ public final class VelocityChatService {
     }
 
     private CompletionStage<Void> publishOrExplain(
+            BooleanSupplier active,
             Player sender,
             ServerConnection origin,
             RouteDecision decision,
             boolean action
     ) {
+        if (!active.getAsBoolean()) {
+            return CompletableFuture.completedFuture(null);
+        }
         if (decision instanceof RouteDecision.Denied denied) {
             sender.sendMessage(responses.denial(denied.reason()));
             return java.util.concurrent.CompletableFuture.completedFuture(null);
@@ -207,7 +212,8 @@ public final class VelocityChatService {
         return itemLinks.enrich(sender, prepared)
                 .thenCompose(message -> coordinates.enrich(sender, message))
                 .thenCompose(message -> placeholders.enrich(sender, origin, message))
-                .thenCompose(transport::publish)
+                .thenCompose(message -> active.getAsBoolean() ? transport.publish(message)
+                        : CompletableFuture.completedFuture(null))
                 .exceptionally(failure -> {
                     Throwable cause = failure instanceof CompletionException && failure.getCause() != null
                             ? failure.getCause()
@@ -217,7 +223,9 @@ public final class VelocityChatService {
                             : cause instanceof CoordinateService.CoordinateException
                                     ? ResponseKey.FEEDBACK_COORDINATE_FAILED
                                     : ResponseKey.FEEDBACK_DELIVERY_FAILED;
-                    sender.sendMessage(responses.message(response));
+                    if (active.getAsBoolean()) {
+                        sender.sendMessage(responses.message(response));
+                    }
                     return null;
                 });
     }

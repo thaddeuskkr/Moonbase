@@ -130,6 +130,36 @@ class PerSenderTaskQueueTest {
         assertFalse(staleOperationStarted.get());
     }
 
+    @Test
+    void expiresRunningWorkAndIgnoresItsLateCompletion() throws Exception {
+        var queue = new PerSenderTaskQueue(2, Duration.ofMillis(150), Clock.systemUTC());
+        UUID sender = UUID.randomUUID();
+        var gate = new CompletableFuture<String>();
+        var delivered = new AtomicBoolean();
+        var first = queue.submit(sender, active -> gate.thenApply(value -> {
+            delivered.set(active.getAsBoolean());
+            return value;
+        })).toCompletableFuture();
+        queue.reconfigure(2, Duration.ofSeconds(5));
+        var secondGate = new CompletableFuture<String>();
+        var started = new CompletableFuture<Boolean>();
+        var second = queue.submit(sender, () -> {
+            started.complete(true);
+            return secondGate;
+        });
+        assertTrue(started.get(3, java.util.concurrent.TimeUnit.SECONDS));
+        var failure = assertThrows(CompletionException.class, first::join);
+        assertEquals(PerSenderTaskQueue.RejectionReason.EXPIRED,
+                assertInstanceOf(PerSenderTaskQueue.QueueRejectedException.class, failure.getCause()).reason());
+        var third = queue.submit(sender, () -> CompletableFuture.completedFuture("third"));
+        gate.complete("late");
+        assertFalse(delivered.get());
+        assertFalse(third.toCompletableFuture().isDone());
+        secondGate.complete("second");
+        assertEquals("second", second.toCompletableFuture().join());
+        assertEquals("third", third.toCompletableFuture().join());
+    }
+
     private static final class MutableClock extends Clock {
         private Instant current;
 

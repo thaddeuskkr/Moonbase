@@ -60,6 +60,7 @@ public final class MariaDbSocialRepository implements SocialRepository {
         T apply(Connection connection) throws SQLException;
     }
 
+    private final GroupPasswords.Attempts passwords = new GroupPasswords.Attempts();
     private final HikariDataSource dataSource;
     private final ExecutorService executor;
     private final String playersTable;
@@ -531,11 +532,13 @@ public final class MariaDbSocialRepository implements SocialRepository {
             java.time.Instant now
     ) {
         return supply(() -> {
+            String normalized = GroupNames.normalize(groupName);
+            StoredGroup verified = bypass || requireInvite || password == null ? null
+                    : verifyPassword(playerId, normalized, password, now);
             try {
                 return transaction(connection -> {
                     lockPlayer(connection, playerId);
-                    StoredGroup stored = findStoredGroup(
-                            connection, GroupNames.normalize(groupName), true);
+                    StoredGroup stored = findStoredGroup(connection, normalized, true);
                     if (stored == null) {
                         throw failure(GroupFailure.NOT_FOUND, "That group does not exist");
                     }
@@ -543,7 +546,7 @@ public final class MariaDbSocialRepository implements SocialRepository {
                         throw failure(GroupFailure.ALREADY_MEMBER, "Player is already in a group");
                     }
                     boolean invited = validInvite(
-                            connection, playerId, stored.group().id(), now.toEpochMilli());
+                            connection, playerId, stored.group().id(), now.toEpochMilli(), true);
                     if (requireInvite && !invited) {
                         throw failure(GroupFailure.INVITE_MISSING_OR_EXPIRED,
                                 "Invite is missing or expired");
@@ -555,7 +558,7 @@ public final class MariaDbSocialRepository implements SocialRepository {
                         throw failure(GroupFailure.INVITE_REQUIRED,
                                 "This private group requires an invitation");
                     }
-                    if (!allowed && !GroupPasswords.matches(password, stored.passwordHash())) {
+                    if (!allowed && !stored.equals(verified)) {
                         throw failure(GroupFailure.INVALID_PASSWORD,
                                 "The group password is incorrect");
                     }
@@ -845,15 +848,34 @@ public final class MariaDbSocialRepository implements SocialRepository {
         }
     }
 
+    /** Release the connection before hashing. The transaction rechecks the invite, membership, group ID and hash. */
+    private StoredGroup verifyPassword(UUID player, String name, String password, java.time.Instant now)
+            throws SQLException {
+        StoredGroup candidate;
+        try (Connection connection = dataSource.getConnection()) {
+            candidate = findStoredGroup(connection, name, false);
+            if (candidate == null || candidate.group().visibility() == GroupVisibility.PUBLIC
+                    || candidate.passwordHash() == null
+                    || validInvite(connection, player, candidate.group().id(), now.toEpochMilli(), false)) {
+                return null;
+            }
+        }
+        if (!passwords.allow(player, now)) {
+            throw failure(GroupFailure.PASSWORD_RATE_LIMITED, "Too many group password attempts. Try again in a minute.");
+        }
+        return GroupPasswords.matches(password, candidate.passwordHash()) ? candidate : null;
+    }
+
     private boolean validInvite(
             Connection connection,
             UUID invitedId,
             UUID groupId,
-            long now
+            long now,
+            boolean lock
     ) throws SQLException {
         try (PreparedStatement statement = connection.prepareStatement(
                 "SELECT 1 FROM " + invitesTable
-                        + " WHERE invited_id = ? AND group_id = ? AND expires_at > ? FOR UPDATE")) {
+                        + " WHERE invited_id = ? AND group_id = ? AND expires_at > ?" + (lock ? " FOR UPDATE" : ""))) {
             statement.setString(1, invitedId.toString());
             statement.setString(2, groupId.toString());
             statement.setLong(3, now);
@@ -863,7 +885,9 @@ public final class MariaDbSocialRepository implements SocialRepository {
                 }
             }
         }
-        deleteInvite(connection, invitedId, groupId);
+        if (lock) {
+            deleteInvite(connection, invitedId, groupId);
+        }
         return false;
     }
 
