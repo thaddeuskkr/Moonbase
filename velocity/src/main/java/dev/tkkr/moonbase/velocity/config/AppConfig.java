@@ -428,7 +428,7 @@ public final class AppConfig {
                     "external-placeholders.response-timeout-millis must be between 100 and 10000");
         }
         if (formats.responsePrefix == null) {
-            throw new IllegalArgumentException("formats.response-prefix cannot be null");
+            throw new IllegalArgumentException("messages.yml response-prefix cannot be null");
         }
         if (formats.me == null) {
             throw new IllegalArgumentException("formats.me cannot be null");
@@ -546,6 +546,8 @@ public final class AppConfig {
 
     public static final class Formats {
         public String chatClear = "<gray><target> chat was cleared by <prefix><name><suffix>.</gray>";
+        /** Read from {@code response-prefix} at the top of {@code messages.yml}. */
+        @JsonIgnore
         public String responsePrefix = "<color:#9333ea><bold>Moonbase</bold></color> "
                 + "<color:#767676><bold>»</bold></color> ";
         public String me = "<color:#767676>* </color><prefix><name><suffix> <message>";
@@ -561,7 +563,7 @@ public final class AppConfig {
         public String broadcast = "<color:#767676>[</color><color:#ef9f76>"
                 + "<bold>Broadcast</bold></color><color:#767676>]</color> <message>";
         public String socialSpy = "<color:#767676><bold>SS</bold> [<target> @ <server>]</color> "
-                + "<prefix><name><suffix><color:#767676><bold>»</bold></color> <message>";
+                + "<prefix><name><suffix> <color:#767676><bold>»</bold></color> <message>";
         public String socialSpyDirect = "<color:#767676><bold>SS</bold> [<color:#cccccc><name></color> "
                 + "<bold>→</bold> <color:#cccccc><target></color>]</color> "
                 + "<color:#767676><bold>»</bold></color> <message>";

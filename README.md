@@ -36,7 +36,7 @@ Velocity sends settings and messages to the backends over the link, so configure
 
 Permission rules can use any LuckPerms context. The `server` context is the backend the player is on, so `moonbase.channel.global.send false server=survival` applies on `survival`.
 
-`/moonbase reload` applies changes to `config.yml` and `messages.yml` and sends them to the backends. Updates add new settings and messages without touching ones you already have, comments included. Chat and notification formats accept `<moonbase_prefix>`, plus LuckPerms' `<prefix>` and `<suffix>`. Set `formats.response-prefix` to an empty string to drop the prefix from command replies.
+`/moonbase reload` applies changes to `config.yml` and `messages.yml` and sends them to the backends. Updates add new settings and messages without touching ones you already have, comments included. `response-prefix`, at the top of `messages.yml`, goes before every command reply. Set it to an empty string to drop it. Chat and notification formats are in `config.yml`, under `formats` and each channel, and accept `<moonbase_prefix>`, plus LuckPerms' `<prefix>` and `<suffix>`. Earlier versions kept the prefix in `config.yml` as `formats.response-prefix`; Moonbase moves your value to `messages.yml` on the next start or reload.
 
 Groups, invites, channel preferences, ignores, playtime, last-seen records, teleport preferences, and mail are stored in local files. Set `mariadb.enabled` to store them in MariaDB instead, which lets several proxies share them. RabbitMQ can carry chat between proxies.
 

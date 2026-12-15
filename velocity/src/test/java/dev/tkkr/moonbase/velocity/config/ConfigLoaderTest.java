@@ -62,6 +62,10 @@ class ConfigLoaderTest {
         assertTrue(yaml.contains("global-join: '<yellow><name> joined <server></yellow>'"));
         assertTrue(yaml.contains("join: '<yellow><name> joined the game</yellow>'"));
         assertTrue(yaml.contains("server-switch: '<yellow><user> left <old_server> and joined <new_server>.</yellow>'"));
+        assertFalse(yaml.contains("response-prefix:"));
+        assertTrue(messages.startsWith("# Moonbase's command responses use MiniMessage."));
+        assertTrue(messages.indexOf("\nresponse-prefix: ") < messages.indexOf("\ngeneral:\n"));
+        assertFalse(config.messages.templates().containsKey("response-prefix"));
         assertTrue(yaml.contains("coordinates:"));
         assertTrue(yaml.contains("placeholders: ['<coords>', '[coords]']"));
         assertEquals("<color:#8caaee>[<x>, <y>, <z>]</color>", config.coordinates.format);
@@ -102,6 +106,7 @@ class ConfigLoaderTest {
         assertEquals(fallback.formats.group, bundled.formats.group);
         assertEquals(fallback.formats.broadcast, bundled.formats.broadcast);
         assertEquals(fallback.formats.socialSpy, bundled.formats.socialSpy);
+        assertEquals(fallback.formats.socialSpyDirect, bundled.formats.socialSpyDirect);
         assertEquals(fallback.formats.socialSpyDirect, bundled.formats.socialSpyDirect);
         assertEquals(fallback.formats.globalJoin, bundled.formats.globalJoin);
         assertEquals(fallback.formats.globalLeave, bundled.formats.globalLeave);
@@ -365,6 +370,81 @@ class ConfigLoaderTest {
         new ConfigLoader().load(directory);
         assertEquals(updatedConfig, Files.readString(configPath));
         assertEquals(updatedMessages, Files.readString(messagesPath));
+    }
+
+    @Test
+    void responsePrefixLeftInConfigMovesToTheTopOfMessages() throws Exception {
+        new ConfigLoader().load(directory);
+        Path configPath = directory.resolve("config.yml");
+        Path messagesPath = directory.resolve("messages.yml");
+        String bundledMessages = Files.readString(messagesPath);
+        Files.writeString(messagesPath, "# Command responses use MiniMessage.\n"
+                + bundledMessages.substring(bundledMessages.indexOf("general:\n")));
+        Files.writeString(configPath, Files.readString(configPath).replace("formats:\n",
+                "formats:\n"
+                        + "  # Prepended to every command response.\n"
+                        + "  response-prefix: '<red>MB</red> '\n"));
+
+        AppConfig upgraded = new ConfigLoader().load(directory);
+
+        assertEquals("<red>MB</red> ", upgraded.formats.responsePrefix);
+        assertFalse(upgraded.messages.templates().containsKey("response-prefix"));
+        String config = Files.readString(configPath);
+        String messages = Files.readString(messagesPath);
+        assertFalse(config.contains("response-prefix"), config);
+        assertTrue(config.contains("\nformats:\n"));
+        assertTrue(messages.startsWith("# Prepended to every command response. Chat and notification formats"),
+                messages);
+        assertTrue(messages.contains("response-prefix: '<red>MB</red> '\n\n# Command responses use MiniMessage."
+                + "\ngeneral:"), messages);
+        new ConfigLoader().load(directory);
+        assertEquals(config, Files.readString(configPath));
+        assertEquals(messages, Files.readString(messagesPath));
+    }
+
+    @Test
+    void responsePrefixLeftInConfigIsKeptWhenMessagesIsMissing() throws Exception {
+        new ConfigLoader().load(directory);
+        Path configPath = directory.resolve("config.yml");
+        Files.writeString(configPath, Files.readString(configPath).replace("formats:\n",
+                "formats:\n  response-prefix: '<red>MB</red> '\n"));
+        Files.delete(directory.resolve("messages.yml"));
+
+        AppConfig upgraded = new ConfigLoader().load(directory);
+
+        assertEquals("<red>MB</red> ", upgraded.formats.responsePrefix);
+        assertFalse(Files.readString(configPath).contains("response-prefix"));
+        String messages = Files.readString(directory.resolve("messages.yml"));
+        assertTrue(messages.startsWith("# Moonbase's command responses use MiniMessage."), messages);
+        assertTrue(messages.contains("\nresponse-prefix: '<red>MB</red> '\n"), messages);
+    }
+
+    @Test
+    void responsePrefixInConfigIsIgnoredOnceMessagesHasIt() throws Exception {
+        new ConfigLoader().load(directory);
+        Path configPath = directory.resolve("config.yml");
+        String config = Files.readString(configPath).replace("formats:\n",
+                "formats:\n  response-prefix: 'stale'\n");
+        Files.writeString(configPath, config);
+
+        AppConfig loaded = new ConfigLoader().load(directory);
+
+        assertEquals(new AppConfig.Formats().responsePrefix, loaded.formats.responsePrefix);
+        assertEquals(config, Files.readString(configPath));
+    }
+
+    @Test
+    void unchangedEarlierSocialSpyFormatGainsItsSpace() throws Exception {
+        new ConfigLoader().load(directory);
+        Path configPath = directory.resolve("config.yml");
+        Files.writeString(configPath, Files.readString(configPath).replaceFirst("(?m)^  social-spy: .*$",
+                "  social-spy: '<color:#767676><bold>SS</bold> [<target> @ <server>]</color> "
+                        + "<prefix><name><suffix><color:#767676><bold>»</bold></color> <message>'"));
+
+        AppConfig upgraded = new ConfigLoader().load(directory);
+
+        assertEquals(new AppConfig.Formats().socialSpy, upgraded.formats.socialSpy);
+        assertTrue(Files.readString(configPath).contains("<suffix> <color:#767676><bold>»</bold></color>"));
     }
 
     @Test

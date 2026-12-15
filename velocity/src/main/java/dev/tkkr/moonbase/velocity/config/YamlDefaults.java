@@ -3,6 +3,8 @@ package dev.tkkr.moonbase.velocity.config;
 import org.yaml.snakeyaml.DumperOptions;
 import org.yaml.snakeyaml.LoaderOptions;
 import org.yaml.snakeyaml.Yaml;
+import org.yaml.snakeyaml.comments.CommentLine;
+import org.yaml.snakeyaml.comments.CommentType;
 import org.yaml.snakeyaml.constructor.SafeConstructor;
 import org.yaml.snakeyaml.nodes.MappingNode;
 import org.yaml.snakeyaml.nodes.Node;
@@ -25,7 +27,10 @@ record YamlDefaults(Path path, String contents, boolean changed) {
      * Earlier bundled values, by file and dotted key. A value still equal to its earlier default was never
      * customised, so it is replaced with the current default.
      */
-    private static final Map<String, Map<String, String>> SUPERSEDED = Map.of("messages.yml", Map.ofEntries(
+    private static final Map<String, Map<String, String>> SUPERSEDED = Map.of("config.yml", Map.of(
+            "formats.social-spy", "<color:#767676><bold>SS</bold> [<target> @ <server>]</color> "
+                    + "<prefix><name><suffix><color:#767676><bold>»</bold></color> <message>"),
+            "messages.yml", Map.ofEntries(
             Map.entry("root.status-help",
                     "<gray>Use <green>/moonbase help</green> to view available commands.</gray>"),
             Map.entry("dm-toggle.disabled",
@@ -139,41 +144,142 @@ record YamlDefaults(Path path, String contents, boolean changed) {
             Map.entry("reload.usage",
                     "<red>Usage: /moonbase reload</red>")));
 
-    static YamlDefaults read(Path directory, String file) throws IOException {
-        Path path = directory.resolve(file);
-        String defaults;
+    /** {@code config.yml} and {@code messages.yml}, read together because a migration moves a key between them. */
+    record SettingsAndMessages(YamlDefaults settings, YamlDefaults messages) {
+    }
+
+    /**
+     * Reads {@code config.yml} and {@code messages.yml}. Versions up to 0.11 kept the response prefix in
+     * {@code config.yml} as {@code formats.response-prefix}. When {@code messages.yml} has no {@code response-prefix}
+     * yet, that value moves to the top of it, under the bundled comment. Nothing is written until
+     * {@link #saveIfChanged()}.
+     */
+    static SettingsAndMessages readSettingsAndMessages(Path directory) throws IOException {
+        Path settingsPath = directory.resolve("config.yml");
+        Path messagesPath = directory.resolve("messages.yml");
+        String settings = Files.exists(settingsPath) ? Files.readString(settingsPath) : null;
+        String messages = Files.exists(messagesPath) ? Files.readString(messagesPath) : null;
+        boolean moved = false;
+        if (settings != null) {
+            Yaml yaml = yaml();
+            MappingNode settingsRoot = mapping(yaml.compose(new StringReader(settings)), "config.yml");
+            MappingNode messagesRoot = mapping(yaml.compose(new StringReader(
+                    messages != null ? messages : bundled("messages.yml"))), "messages.yml");
+            int formats = indexOf(settingsRoot, "formats");
+            if (formats >= 0 && settingsRoot.getValue().get(formats).getValueNode() instanceof MappingNode legacy
+                    && indexOf(legacy, "response-prefix") >= 0
+                    && legacy.getValue().get(indexOf(legacy, "response-prefix")).getValueNode() instanceof ScalarNode
+                    && (messages == null || indexOf(messagesRoot, "response-prefix") < 0)) {
+                int index = indexOf(legacy, "response-prefix");
+                Node value = legacy.getValue().get(index).getValueNode();
+                int existing = indexOf(messagesRoot, "response-prefix");
+                if (existing >= 0) {
+                    // No messages.yml yet: the bundled file already has the key, so only its value changes.
+                    NodeTuple bundled = messagesRoot.getValue().get(existing);
+                    messagesRoot.getValue().set(existing, new NodeTuple(bundled.getKeyNode(), value));
+                } else {
+                    MappingNode bundledMessages = mapping(
+                            yaml.compose(new StringReader(bundled("messages.yml"))), "messages.yml");
+                    Node key = bundledMessages.getValue().get(indexOf(bundledMessages, "response-prefix"))
+                            .getKeyNode();
+                    key.setBlockComments(ownComments(key.getBlockComments()));
+                    if (!messagesRoot.getValue().isEmpty()) {
+                        separate(messagesRoot.getValue().getFirst().getKeyNode());
+                    }
+                    messagesRoot.getValue().addFirst(new NodeTuple(key, value));
+                }
+                legacy.getValue().remove(index);
+                settings = serialize(yaml, settingsRoot);
+                messages = serialize(yaml, messagesRoot);
+                moved = true;
+            }
+        }
+        return new SettingsAndMessages(read(settingsPath, "config.yml", settings, moved),
+                read(messagesPath, "messages.yml", messages, moved));
+    }
+
+    /** Returns the comment lines after the last blank line, which belong to the key rather than the file header. */
+    private static java.util.List<CommentLine> ownComments(java.util.List<CommentLine> comments) {
+        if (comments == null) {
+            return null;
+        }
+        int start = 0;
+        for (int index = 0; index < comments.size(); index++) {
+            if (comments.get(index).getCommentType() == CommentType.BLANK_LINE) {
+                start = index + 1;
+            }
+        }
+        return new java.util.ArrayList<>(comments.subList(start, comments.size()));
+    }
+
+    /** Adds missing keys to {@code text}, or uses the bundled file when it is null. */
+    private static YamlDefaults read(Path path, String file, String text, boolean changed) throws IOException {
+        String defaults = bundled(file);
+        if (text == null) {
+            return new YamlDefaults(path, defaults, true);
+        }
+        Yaml yaml = yaml();
+        MappingNode currentMapping = mapping(yaml.compose(new StringReader(text)), file);
+        MappingNode defaultsMapping = mapping(yaml.compose(new StringReader(defaults)), file);
+        boolean upgraded = upgrade(currentMapping, defaultsMapping, "", SUPERSEDED.getOrDefault(file, Map.of()));
+        if (!addMissing(currentMapping, defaultsMapping) && !upgraded) {
+            return new YamlDefaults(path, text, changed);
+        }
+        return new YamlDefaults(path, serialize(yaml, currentMapping), true);
+    }
+
+    /** Starts the comments above {@code key} with a blank line, unless they already do. */
+    private static void separate(Node key) {
+        java.util.List<CommentLine> comments = key.getBlockComments() == null
+                ? new java.util.ArrayList<>() : new java.util.ArrayList<>(key.getBlockComments());
+        if (comments.isEmpty() || comments.getFirst().getCommentType() != CommentType.BLANK_LINE) {
+            comments.addFirst(new CommentLine(null, null, "", CommentType.BLANK_LINE));
+        }
+        key.setBlockComments(comments);
+    }
+
+    private static String bundled(String file) throws IOException {
         try (var resource = YamlDefaults.class.getResourceAsStream("/" + file)) {
             if (resource == null) {
                 throw new IOException("Missing bundled " + file);
             }
-            defaults = new String(resource.readAllBytes(), StandardCharsets.UTF_8);
+            return new String(resource.readAllBytes(), StandardCharsets.UTF_8);
         }
-        if (Files.notExists(path)) {
-            return new YamlDefaults(path, defaults, true);
-        }
+    }
 
-        String text = Files.readString(path);
+    private static Yaml yaml() {
         LoaderOptions loader = new LoaderOptions();
         loader.setProcessComments(true);
         DumperOptions dumper = new DumperOptions();
         dumper.setProcessComments(true);
         dumper.setIndent(2);
         dumper.setSplitLines(false);
-
-        Yaml yaml = new Yaml(new SafeConstructor(loader), new Representer(dumper), dumper, loader);
-        Node current = yaml.compose(new StringReader(text));
-        Node bundled = yaml.compose(new StringReader(defaults));
-        if (!(current instanceof MappingNode currentMapping) || !(bundled instanceof MappingNode defaultsMapping)) {
-            throw new IOException(file + " must contain a mapping");
-        }
-        boolean upgraded = upgrade(currentMapping, defaultsMapping, "", SUPERSEDED.getOrDefault(file, Map.of()));
-        if (!addMissing(currentMapping, defaultsMapping) && !upgraded) {
-            return new YamlDefaults(path, text, false);
-        }
-        StringWriter updated = new StringWriter();
-        yaml.serialize(currentMapping, updated);
-        return new YamlDefaults(path, updated.toString(), true);
+        return new Yaml(new SafeConstructor(loader), new Representer(dumper), dumper, loader);
     }
+
+    private static MappingNode mapping(Node node, String file) throws IOException {
+        if (node instanceof MappingNode mapping) {
+            return mapping;
+        }
+        throw new IOException(file + " must contain a mapping");
+    }
+
+    private static String serialize(Yaml yaml, MappingNode root) {
+        StringWriter updated = new StringWriter();
+        yaml.serialize(root, updated);
+        return updated.toString();
+    }
+
+    private static int indexOf(MappingNode mapping, String key) throws IOException {
+        var tuples = mapping.getValue();
+        for (int index = 0; index < tuples.size(); index++) {
+            if (key(tuples.get(index)).equals(key)) {
+                return index;
+            }
+        }
+        return -1;
+    }
+
 
     private static boolean upgrade(MappingNode current, MappingNode defaults, String prefix,
                                    Map<String, String> superseded) throws IOException {

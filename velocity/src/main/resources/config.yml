@@ -243,10 +243,9 @@ liberty-bans:
   # Deny chat if LibertyBans cannot answer. This avoids moderation bypass during an outage.
   fail-closed: true
 
+# Chat and notification formats. Add the response prefix from messages.yml with
+# <moonbase_prefix>, and LuckPerms' prefix and suffix with <prefix> and <suffix>.
 formats:
-  # Use <moonbase_prefix> in any chat or notification format to add the response prefix.
-  # Prepended to every command response. Set to '' to disable it.
-  response-prefix: '<color:#9333ea><bold>Moonbase</bold></color> <color:#767676><bold>»</bold></color> '
   # /me follows the sender's active channel. Available placeholders are
   # <prefix>, <name>, <suffix>, <target> (or <channel>), and <message>.
   me: '<color:#767676>* </color><prefix><name><suffix> <message>'
@@ -259,7 +258,7 @@ formats:
   chat-clear: '<gray><target> chat was cleared by <prefix><name><suffix>.</gray>'
   # Social spy for channel and group messages. <target> is the channel or group.
   # <server> is the sender's backend name.
-  social-spy: '<color:#767676><bold>SS</bold> [<target> @ <server>]</color> <prefix><name><suffix><color:#767676><bold>»</bold></color> <message>'
+  social-spy: '<color:#767676><bold>SS</bold> [<target> @ <server>]</color> <prefix><name><suffix> <color:#767676><bold>»</bold></color> <message>'
   # Social spy for private messages. <name> is the sender and <target> the recipient.
   social-spy-direct: '<color:#767676><bold>SS</bold> [<color:#cccccc><name></color> <bold>→</bold> <color:#cccccc><target></color>]</color> <color:#767676><bold>»</bold></color> <message>'
   # Join/leave announcements. Available placeholders are <name> and <server>.

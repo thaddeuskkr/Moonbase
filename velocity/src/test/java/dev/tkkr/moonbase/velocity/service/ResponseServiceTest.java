@@ -55,16 +55,12 @@ class ResponseServiceTest {
     }
 
     @Test
-    void customMessageAndPrefixAreLoadedFromTheirSeparateFiles() throws Exception {
+    void customMessageAndPrefixAreLoadedFromMessages() throws Exception {
         AppConfig initial = new ConfigLoader().load(directory);
         Path messagesPath = directory.resolve("messages.yml");
-        Files.writeString(messagesPath, Files.readString(messagesPath).replace(
-                "<red>Invalid command.</red>",
-                "<gold>Choose another command.</gold>"));
-        Path configPath = directory.resolve("config.yml");
-        Files.writeString(configPath, Files.readString(configPath).replace(
-                initial.formats.responsePrefix,
-                "<blue>Network » </blue>"));
+        Files.writeString(messagesPath, Files.readString(messagesPath)
+                .replace("<red>Invalid command.</red>", "<gold>Choose another command.</gold>")
+                .replace(initial.formats.responsePrefix, "<blue>Network » </blue>"));
 
         AppConfig customized = new ConfigLoader().load(directory);
         ResponseService responses = new ResponseService(

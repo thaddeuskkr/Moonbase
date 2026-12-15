@@ -1,8 +1,12 @@
-# Command responses use MiniMessage. Dynamic placeholders such as <player>, <group>,
-# <channel>, <commands>, <command>, <description>, <usage>, <aliases>,
+# Moonbase's command responses use MiniMessage. Dynamic placeholders such as <player>,
+# <group>, <channel>, <commands>, <command>, <description>, <usage>, <aliases>,
 # <permission>, <version>, <visibility>, <owner>, <members>, <button>, <max_length>,
-# and <sections>
-# are available only in the responses where they appear below.
+# and <sections> are available only in the responses where they appear below.
+
+# Prepended to every command response. Chat and notification formats in config.yml
+# can add it with <moonbase_prefix>. Set to '' to disable it.
+response-prefix: '<color:#9333ea><bold>Moonbase</bold></color> <color:#767676><bold>»</bold></color> '
+
 general:
   no-permission: '<red>You do not have permission to use this command.</red>'
 

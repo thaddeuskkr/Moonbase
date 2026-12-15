@@ -21,12 +21,18 @@ public final class ConfigLoader {
 
     public AppConfig load(Path dataDirectory) throws IOException {
         Files.createDirectories(dataDirectory);
-        var settings = YamlDefaults.read(dataDirectory, "config.yml");
-        var messages = YamlDefaults.read(dataDirectory, "messages.yml");
+        var files = YamlDefaults.readSettingsAndMessages(dataDirectory);
+        var settings = files.settings();
+        var messages = files.messages();
         JsonNode root = mapper.readTree(settings.contents());
         AppConfig config = mapper.treeToValue(root, AppConfig.class);
+        JsonNode messageRoot = mapper.readTree(messages.contents());
+        if (messageRoot == null || !messageRoot.isObject()) {
+            throw new IOException("messages.yml must contain a mapping of responses");
+        }
+        config.formats.responsePrefix = loadPrefix(messageRoot, config.formats.responsePrefix);
         restoreBlankFormats(config);
-        config.messages = loadMessages(mapper.readTree(messages.contents()));
+        config.messages = loadMessages(messageRoot);
         String mariaUrl = System.getenv("MOONBASE_MARIADB_URL");
         if (mariaUrl != null && !mariaUrl.isBlank()) {
             config.mariadb.jdbcUrl = mariaUrl;
@@ -66,12 +72,33 @@ public final class ConfigLoader {
         return value == null || value.isBlank() ? defaultValue : value;
     }
 
-    private static ResponseMessages loadMessages(JsonNode root) throws IOException {
-        if (root == null || !root.isObject()) {
-            throw new IOException("messages.yml must contain a mapping of responses");
+    /** Reads {@code response-prefix}, the first entry of {@code messages.yml}. */
+    private static String loadPrefix(JsonNode root, String fallback) throws IOException {
+        JsonNode prefix = root.get("response-prefix");
+        if (prefix == null) {
+            return fallback;
         }
+        if (!prefix.isTextual()) {
+            throw new IOException("messages.yml response-prefix must be text");
+        }
+        return prefix.textValue();
+    }
+
+    private static ResponseMessages loadMessages(JsonNode root) throws IOException {
         Map<String, String> flattened = new LinkedHashMap<>();
-        flattenMessages("", root, flattened);
+        for (var field : root.properties()) {
+            if (field.getKey().equals("response-prefix")) {
+                continue;
+            }
+            JsonNode value = field.getValue();
+            if (value.isObject()) {
+                flattenMessages(field.getKey(), value, flattened);
+            } else if (value.isTextual()) {
+                flattened.put(field.getKey(), value.textValue());
+            } else {
+                throw new IOException("messages.yml response " + field.getKey() + " must be text");
+            }
+        }
         return new ResponseMessages(flattened);
     }
 

@@ -42,6 +42,7 @@ Keep `README.md` focused on installation, operator settings, commands, permissio
 ## Configuration and outputs
 
 - Bundled operator defaults live in `velocity/src/main/resources/config.yml` and `messages.yml`. Add missing keys through the existing migration and preserve user values and comments. Keep reload transactional.
+- `messages.yml` begins with `response-prefix`, which `ConfigLoader` reads into `AppConfig.Formats.responsePrefix` and keeps out of `ResponseMessages`. Chat formats stay in `config.yml`. Earlier versions kept the prefix in `config.yml` as `formats.response-prefix`; `YamlDefaults.readSettingsAndMessages` moves that value to the top of `messages.yml` unless `messages.yml` already has the key.
 - Utility command settings are defined once in `UtilitySettings`, which validates them and owns their flat `config.properties` names. Mirror a new setting in `AppConfig.Utilities` and the `utilities` section of `config.yml`, and keep bundled map defaults empty so the key migration cannot restore entries an operator removed.
 - Add player-facing utility templates under `backend` in `messages.yml` with matching standalone fallbacks. Use the shared response prefix, even for error messages. Standalone overrides use `message.<key>` in `config.properties`.
 - Pass names and other player-controlled text as literal placeholders. Administrator templates and trusted formatting metadata may contain MiniMessage.
@@ -103,7 +104,7 @@ Fabric, Forge, and NeoForge build one target per minor version (26.1 through 26.
   - Linked backends hold every arriving player hidden (`PENDING` in `MinecraftVanish`, `pending` in `PaperUtilities`) until Velocity's `VANISH` action says whether they are vanished. Velocity sends it on every `ServerPostConnectEvent` to servers with a compatibility report. The backend shows the player after 5 seconds without an answer.
   - Mod loaders recheck entity tracking on every visibility change through `ChunkMapAccessor` and `VanishTracker`, because vanilla mostly rechecks only for players who move.
 - `/serverbroadcast` is a Velocity-only chat command (`ChatCommandNames.PROXY_COMMANDS`, which `CommandAliases.RESERVED` includes). It publishes `RouteKind.SERVER_BROADCAST` with the target servers comma-joined in the route ID (`ApprovedMessage.targetServers`). Proxies that predate the route cannot read it and drop the message instead of showing it network-wide. Delivery uses `formats.broadcast` and fills `<target_server>` with the viewer's own server.
-- `YamlDefaults.SUPERSEDED` lists earlier bundled `messages.yml` defaults. On load, a value still equal to an earlier default is replaced with the current one; operator-edited values are kept. Add the old value there whenever you change a bundled template.
+- `YamlDefaults.SUPERSEDED` lists earlier bundled defaults from `config.yml` and `messages.yml`. On load, a value still equal to an earlier default is replaced with the current one; operator-edited values are kept. Add the old value there whenever you change a bundled template.
 
 ## Verification record
 

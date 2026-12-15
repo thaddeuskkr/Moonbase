@@ -158,7 +158,7 @@ class VelocityDeliveryServiceTest {
                 UUID.randomUUID(), "Alice", "survival", "", "", "hello", Set.of(), null, Set.of()));
 
         assertEquals("Alice: hello", plain(localReceived.get()));
-        assertEquals("SS [Local @ survival] Alice» hello", plain(spyReceived.get()));
+        assertEquals("SS [Local @ survival] Alice » hello", plain(spyReceived.get()));
         assertNull(remoteReceived.get());
         assertEquals(0, remoteChannelChecks.get());
     }
