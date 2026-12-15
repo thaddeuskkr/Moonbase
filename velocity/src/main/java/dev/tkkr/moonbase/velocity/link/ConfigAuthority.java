@@ -36,19 +36,18 @@ public final class ConfigAuthority implements AutoCloseable {
 
     private static final class Peer {
         private final Map<UUID, Long> accepted = new java.util.HashMap<>();
-        private long latest;
         private String report;
 
+        /**
+         * Accepts each request ID once while its timestamp is inside the clock window. Remembering the IDs until
+         * they leave the window blocks replay, so request order does not matter and a backend clock may step back.
+         */
         boolean accept(ConfigRequest request, long now) {
             accepted.values().removeIf(expiry -> expiry < now);
             long sent = request.timestamp();
-            if (sent < now - ConfigRequest.MAX_SKEW || sent > now + ConfigRequest.MAX_SKEW
-                    || sent < latest || accepted.size() >= 256
-                    || accepted.putIfAbsent(request.id(), sent + ConfigRequest.MAX_SKEW) != null) {
-                return false;
-            }
-            latest = sent;
-            return true;
+            return sent >= now - ConfigRequest.MAX_SKEW && sent <= now + ConfigRequest.MAX_SKEW
+                    && accepted.size() < 256
+                    && accepted.putIfAbsent(request.id(), sent + ConfigRequest.MAX_SKEW) == null;
         }
     }
 
@@ -141,6 +140,7 @@ public final class ConfigAuthority implements AutoCloseable {
             String signature = exchange.getRequestHeaders().getFirst(LinkAuthentication.SIGNATURE);
             String remote = exchange.getRemoteAddress().getAddress().getHostAddress();
             String rejection = !LinkAuthentication.isBackendId(backend) || request == null || (poll && body.length != 0)
+                    || (!poll && !request.report().equals(ConfigRequest.revision(body)))
                     ? "it sent a malformed request. Check that the backend runs the same Moonbase version"
                     : !LinkAuthentication.verify(secret, poll ? "poll" : "request", backend, nonce, body, signature)
                     ? "its signature does not match. Check that MOONBASE_LINK_SECRET is identical on Velocity and the backend"
@@ -159,11 +159,14 @@ public final class ConfigAuthority implements AutoCloseable {
             Peer peer = peers.computeIfAbsent(key, ignored -> new Peer());
             Encoded current;
             synchronized (peer) {
-                if (!peer.accept(request, System.currentTimeMillis())
-                        || (!poll && !request.report().equals(ConfigRequest.revision(body)))) {
+                long now = System.currentTimeMillis();
+                if (!peer.accept(request, now)) {
                     log.warnLimited("config-replay-" + key, "Moonbase rejected a repeated or stale configuration "
-                            + "request from " + backend + ". Synchronize the proxy and backend clocks.");
-                    exchange.sendResponseHeaders(403, -1);
+                            + "request from " + backend + ", sent " + (request.timestamp() - now) + " ms from this "
+                            + "proxy's clock. Keep the proxy and backend clocks within "
+                            + ConfigRequest.MAX_SKEW / 1000 + " seconds, and give each backend its own server name.");
+                    reply(exchange, backend, nonce, ConfigRequest.STALE, "stale",
+                            Long.toString(now).getBytes(java.nio.charset.StandardCharsets.US_ASCII));
                     return;
                 }
                 if (poll && !request.report().equals(peer.report)) {

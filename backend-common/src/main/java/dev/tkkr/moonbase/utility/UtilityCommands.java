@@ -52,7 +52,7 @@ public final class UtilityCommands<P> {
             "warp", "setwarp", "createwarp", "delwarp", "remwarp", "rmwarp", "warps", "warpinfo",
             "spawn", "setspawn", "back", "return", "world", "sudo", "invsee", "vanish", "v", "unlimited", "ul", "unl",
             "fly", "flyspeed", "fspeed", "walkspeed", "wspeed", "speed", "heal", "feed", "eat", "repair", "fix",
-            "extinguish", "ext", "invuln", "god", "godmode", "tgm",
+            "extinguish", "ext", "lightning", "smite", "shock", "strike", "thor", "invuln", "god", "godmode", "tgm",
             "enderchest", "ec", "echest", "workbench", "wb", "craft", "wbench", "anvil", "grindstone", "stonecutter",
             "cartographytable", "carttable", "smithingtable", "smithtable", "loom", "wastebin", "disposal", "trash",
             "top", "near", "nearby", "bed", "rules", "motd", "suicide",
@@ -127,6 +127,8 @@ public final class UtilityCommands<P> {
          * Applies a player effect: toggles {@code fly} and {@code invuln}, sets {@code flyspeed} and {@code walkspeed},
          * and runs {@code heal}, {@code feed}, {@code repair}, {@code extinguish}, the menus, {@code hover}, which
          * starts a player who may fly flying, and {@code suicide}, which kills the player as {@code /kill} does.
+         * {@code lightning} strikes the player with lightning, and {@code lightning-sight} strikes the block the player
+         * is looking at, returning false when no block is in range.
          * Returns false when the effect did not apply.
          */
         boolean gameplay(P player, String command, float value);
@@ -218,6 +220,7 @@ public final class UtilityCommands<P> {
             Map.entry("invuln-enabled-received", "<green>Your god mode was enabled.</green>"),
             Map.entry("invuln-disabled-received", "<yellow>Your god mode was disabled.</yellow>"),
             Map.entry("extinguish-received", "<green>You were extinguished.</green>"),
+            Map.entry("lightning-received", "<yellow>You have been smitten.</yellow>"),
             Map.entry("exp-given-received", "<green>You received <amount> levels and are now level <new>.</green>"),
             Map.entry("exp-set-received", "<green>Your level was set to <new>.</green>"),
             Map.entry("exp-reset-received", "<green>Your level was reset to 0.</green>"));
@@ -1324,7 +1327,7 @@ public final class UtilityCommands<P> {
     }
 
     private static final Set<String> TARGETED = Set.of("gamemode", "heal", "feed", "rest", "extinguish", "fly",
-            "invuln", "clearinventory", "walkspeed", "flyspeed", "speed");
+            "invuln", "clearinventory", "walkspeed", "flyspeed", "speed", "lightning");
 
     /**
      * Runs a command that accepts an optional target after its own arguments: a player name or
@@ -1338,6 +1341,15 @@ public final class UtilityCommands<P> {
         };
         String token = args.length == arity + 1 ? args[arity] : null;
         String[] own = token == null ? args : Arrays.copyOf(args, arity);
+        if (command.equals("lightning") && token == null) {
+            if (args.length > 0) {
+                respond(sender, "lightning-usage", "<red>Usage: "
+                        + ClickArguments.suggest("/lightning ", "/lightning [player]") + "</red>");
+            } else if (!platform.gameplay(sender, "lightning-sight", 0)) {
+                respond(sender, "lightning-missing", "<red>There is no block in your line of sight to strike.</red>");
+            }
+            return;
+        }
         List<P> subjects = token == null ? List.of(sender) : targets(sender, command, token, true);
         if (subjects == null) {
             return;
@@ -1921,6 +1933,7 @@ public final class UtilityCommands<P> {
                 case "feed" -> "<red><player>'s hunger could not be restored.</red>";
                 case "repair" -> "<red>This item cannot be repaired, or it does not need repairing.</red>";
                 case "extinguish" -> "<red>The fire on <player> could not be put out.</red>";
+                case "lightning" -> "<red>Lightning could not strike <player>.</red>";
                 default -> "<red>Invulnerability could not be toggled for <player>.</red>";
             }, named);
             return;
@@ -1949,6 +1962,12 @@ public final class UtilityCommands<P> {
                 outcomes.report(player, "feed-other", "<green>You satiated the appetite of <player>.</green>", named);
             }
             case "repair" -> respond(player, "repair-complete", "<green>You have successfully repaired your: <item>.</green>", named);
+            case "lightning" -> {
+                if (outcomes.tells(player)) {
+                    respond(player, "lightning-received", RECEIVED.get("lightning-received"), named);
+                }
+                outcomes.report(player, "lightning-other", "<green>Struck <player> with lightning.</green>", named);
+            }
             default -> {
                 if (other) {
                     respond(player, "extinguish-received", RECEIVED.get("extinguish-received"), named);
@@ -2062,6 +2081,7 @@ public final class UtilityCommands<P> {
             case "fix" -> "repair";
             case "ci", "clean", "clear", "clearinvent" -> "clearinventory";
             case "ext" -> "extinguish";
+            case "smite", "shock", "strike", "thor" -> "lightning";
             case "ec", "echest" -> "enderchest";
             case "wb", "craft", "wbench" -> "workbench";
             case "carttable" -> "cartographytable";

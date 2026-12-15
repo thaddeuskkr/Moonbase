@@ -371,6 +371,25 @@ class UtilityCommandsFeedbackTest {
     }
 
     @Test
+    void lightningStrikesTheBlockInSightOrTargetedPlayers() throws Exception {
+        var commands = commands();
+
+        commands.execute(alice, "lightning", new String[0]);
+        denied.add("gameplay.lightning-sight");
+        commands.execute(alice, "smite", new String[0]);
+        commands.execute(alice, "smite", new String[]{"bo", "5"});
+        addressed.clear();
+        commands.execute(alice, "thor", new String[]{"bo"});
+        commands.execute(alice, "strike", new String[]{"*"});
+
+        assertEquals(List.of("lightning-sight", "lightning-sight", "lightning", "lightning", "lightning"), gameplay);
+        assertEquals(List.of("There is no block in your line of sight to strike.",
+                "Usage: /lightning [player]"), output.subList(0, 2));
+        assertEquals(List.of("Bob: You have been smitten.", "Alice: Struck Bob with lightning.",
+                "Bob: You have been smitten.", "Alice: Struck 2 players with lightning."), addressed);
+    }
+
+    @Test
     void shortAliasesImplyTheirArgument() throws Exception {
         var commands = commands();
 

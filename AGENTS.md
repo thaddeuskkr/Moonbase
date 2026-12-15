@@ -79,9 +79,9 @@ Fabric, Forge, and NeoForge build one target per minor version (26.1 through 26.
 ## Implementation notes
 
 - Proxy teleports to another server switch the moving player to the destination backend first, then teleport on arrival. Cross-server `/back` lasts for the proxy session. Offline teleports use positions saved on the player's last backend.
-- Velocity checkpoints network playtime every 30 seconds. The activity worker retries the same batch before draining more time. Each writer commits its batch ID alongside the increments so a lost acknowledgement cannot double-count them. The public offline view freezes when a player vanishes. Joining vanished retains the last public logout. Tracking starts when a version with activity tracking is installed; earlier time is not backfilled.
+- Velocity checkpoints network playtime every 30 seconds. The activity worker retries the same batch before draining more time, and lookups count that unconfirmed batch so a failing write never blocks them. Each writer commits its batch ID alongside the increments so a lost acknowledgement cannot double-count them. The public offline view freezes when a player vanishes. Joining vanished retains the last public logout. Tracking starts when a version with activity tracking is installed; earlier time is not backfilled.
 - The cross-server compatibility check:
-  - Each linked backend posts what a client needs to join it. Later signed GETs carry settings and report revisions in the timestamped nonce. Velocity returns a signed 304 for unchanged settings and a signed 409 to request the full report again after a restart. That covers modded blocks, items, entities, menus, particles, effects, data components, and command argument types, each with the version of the mod that adds it.
+  - Each linked backend posts what a client needs to join it. Later signed GETs carry settings and report revisions in the timestamped nonce. Velocity returns a signed 304 for unchanged settings and a signed 409 to request the full report again after a restart. It accepts each request ID once within the 10-second clock window, in any order, and answers a stale or repeated request with a signed 425 carrying its clock so the backend can report skew. That covers modded blocks, items, entities, menus, particles, effects, data components, and command argument types, each with the version of the mod that adds it.
   - Velocity allows a teleport only when the destination needs nothing the origin lacks.
   - It then pings the destination as the player's protocol version and refuses if the reported version differs. Servers with ViaVersion that accept the version pass.
   - Paper and Purpur report no modded content. A backend without a report (starting, older Moonbase, or unlinked) is refused.
@@ -140,6 +140,8 @@ Command restrictions were checked with an offline-mode test client:
 Command aliases (`CommandAliases`) passed unit tests and the full build, but have not run on a server.
 
 Server broadcasts (`/serverbroadcast`) passed unit tests and the full build, but have not run on a server.
+
+`/lightning` passed unit tests and the full build but has not run on a server.
 
 Clickable command replies (`ClickArguments`) passed unit tests and the full build but have not been checked in a real client.
 

@@ -704,6 +704,15 @@ final class PaperUtilities implements UtilityCommands.Platform<Player>, Listener
                 item.setItemMeta(damaged);
             }
             case "extinguish" -> player.setFireTicks(0);
+            case "lightning" -> player.getWorld().strikeLightning(player.getLocation());
+            case "lightning-sight" -> {
+                Location eye = player.getEyeLocation();
+                var hit = eye.getWorld().rayTraceBlocks(eye, eye.getDirection(), 128, FluidCollisionMode.NEVER, true);
+                if (hit == null || hit.getHitBlock() == null) {
+                    return false;
+                }
+                eye.getWorld().strikeLightning(hit.getHitPosition().toLocation(eye.getWorld()));
+            }
             case "hover" -> {
                 if (!player.getAllowFlight()) {
                     return false;

@@ -813,6 +813,17 @@ public final class MinecraftUtilities implements UtilityCommands.Platform<Server
         }
     }
 
+    private static boolean strike(net.minecraft.server.level.ServerLevel level, net.minecraft.world.phys.Vec3 at) {
+        // Looked up by ID because 26.4 moved the LIGHTNING_BOLT constant from EntityType to EntityTypes.
+        var bolt = BuiltInRegistries.ENTITY_TYPE.getValue(Identifier.withDefaultNamespace("lightning_bolt"))
+                .create(level, net.minecraft.world.entity.EntitySpawnReason.COMMAND);
+        if (bolt == null) {
+            return false;
+        }
+        bolt.snapTo(at);
+        return level.addFreshEntity(bolt);
+    }
+
     @Override
     public boolean gameplay(ServerPlayer player, String command, float value) {
         switch (command) {
@@ -846,6 +857,15 @@ public final class MinecraftUtilities implements UtilityCommands.Platform<Server
                 item.setDamageValue(0);
             }
             case "extinguish" -> player.clearFire();
+            case "lightning" -> {
+                return strike(player.level(), player.position());
+            }
+            case "lightning-sight" -> {
+                var eye = player.getEyePosition();
+                var hit = player.level().clip(new ClipContext(eye, eye.add(player.getLookAngle().scale(128)),
+                        ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player));
+                return hit.getType() == HitResult.Type.BLOCK && strike(player.level(), hit.getLocation());
+            }
             case "hover" -> {
                 var abilities = player.getAbilities();
                 if (!abilities.mayfly) {

@@ -195,6 +195,34 @@ class BackendLinkTest {
     }
 
     @Test
+    void explainsAClockRejectionFromItsSignedReply() throws Exception {
+        String secret = "local-config-test-secret-at-least-32-bytes";
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext(LinkAuthentication.CONFIG_PATH, exchange -> {
+            try (exchange) {
+                String nonce = exchange.getRequestHeaders().getFirst(LinkAuthentication.NONCE);
+                byte[] clock = Long.toString(System.currentTimeMillis() + 60_000).getBytes();
+                exchange.getResponseHeaders().set(LinkAuthentication.SIGNATURE,
+                        LinkAuthentication.sign(LinkAuthentication.secret(secret), "stale", "lobby", nonce, clock));
+                exchange.sendResponseHeaders(ConfigRequest.STALE, clock.length);
+                exchange.getResponseBody().write(clock);
+            }
+        });
+        server.start();
+        var warned = new java.util.concurrent.LinkedBlockingQueue<String>();
+        try (var link = new BackendLink(Map.of(
+                "MOONBASE_PROXY_URL", "http://127.0.0.1:" + server.getAddress().getPort(),
+                "MOONBASE_BACKEND_ID", "lobby",
+                "MOONBASE_LINK_SECRET", secret), BackendSettings.UNAVAILABLE,
+                new MoonbaseLog(message -> {}, warned::add))) {
+            String warning = warned.poll(10, TimeUnit.SECONDS);
+            assertTrue(warning != null && warning.contains("behind Velocity's") && warning.contains("NTP"), warning);
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
     void carriesVanillaOverridesAndTreatsTeleportAsTp() throws Exception {
         var settings = new BackendSettings("", true, Map.of(), java.util.Set.of("tp", "gamemode"), dev.tkkr.moonbase.utility.UtilitySettings.DEFAULTS);
         var decoded = BackendSettings.decode(settings.encode());

@@ -81,6 +81,7 @@ public final class CommandSyntax {
             Map.entry("feed", List.of(TARGET)),
             Map.entry("rest", List.of(TARGET)),
             Map.entry("extinguish", List.of(TARGET)),
+            Map.entry("lightning", List.of(TARGET)),
             Map.entry("fly", List.of(TARGET)),
             Map.entry("invuln", List.of(TARGET)),
             Map.entry("clearinventory", List.of(TARGET)),

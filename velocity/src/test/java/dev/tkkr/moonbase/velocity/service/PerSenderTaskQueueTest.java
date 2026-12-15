@@ -136,8 +136,8 @@ class PerSenderTaskQueueTest {
         UUID sender = UUID.randomUUID();
         var gate = new CompletableFuture<String>();
         var delivered = new AtomicBoolean();
-        var first = queue.submit(sender, active -> gate.thenApply(value -> {
-            delivered.set(active.getAsBoolean());
+        var first = queue.submit(sender, lease -> gate.thenApply(value -> {
+            delivered.set(lease.commit());
             return value;
         })).toCompletableFuture();
         queue.reconfigure(2, Duration.ofSeconds(5));
@@ -158,6 +158,27 @@ class PerSenderTaskQueueTest {
         secondGate.complete("second");
         assertEquals("second", second.toCompletableFuture().join());
         assertEquals("third", third.toCompletableFuture().join());
+    }
+
+    @Test
+    void committedWorkRunsPastTheDeadline() throws Exception {
+        var queue = new PerSenderTaskQueue(2, Duration.ofMillis(100), Clock.systemUTC());
+        UUID sender = UUID.randomUUID();
+        var publish = new CompletableFuture<String>();
+        var committed = new CompletableFuture<Boolean>();
+        var first = queue.submit(sender, lease -> {
+            committed.complete(lease.commit());
+            return publish;
+        }).toCompletableFuture();
+        assertTrue(committed.get(1, java.util.concurrent.TimeUnit.SECONDS));
+        Thread.sleep(300);
+        assertFalse(first.isDone());
+        // Committed work still holds the sender's place in line.
+        var second = queue.submit(sender, () -> CompletableFuture.completedFuture("second")).toCompletableFuture();
+        assertFalse(second.isDone());
+        publish.complete("delivered");
+        assertEquals("delivered", first.join());
+        assertEquals("second", second.join());
     }
 
     private static final class MutableClock extends Clock {

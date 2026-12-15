@@ -8,6 +8,8 @@ import com.rabbitmq.client.Connection;
 import com.rabbitmq.client.ConnectionFactory;
 import com.rabbitmq.client.DeliverCallback;
 import com.rabbitmq.client.ShutdownSignalException;
+import com.rabbitmq.client.impl.recovery.TopologyRecoveryRetryHandlerBuilder;
+import com.rabbitmq.client.impl.recovery.TopologyRecoveryRetryLogic;
 import dev.tkkr.moonbase.core.model.ApprovedMessage;
 import dev.tkkr.moonbase.core.service.MessageTransport;
 import dev.tkkr.moonbase.velocity.config.AppConfig;
@@ -23,6 +25,13 @@ import java.util.concurrent.TimeoutException;
 import java.util.function.Consumer;
 
 public final class RabbitMessageTransport implements MessageTransport {
+    /**
+     * After a network failure, RabbitMQ keeps the old exclusive consumer until it notices the dead connection, which
+     * takes up to two missed heartbeats. Recovery retries the consumer for longer than that.
+     */
+    static final int CONSUMER_RECOVERY_ATTEMPTS = 24;
+    static final long CONSUMER_RECOVERY_BACKOFF_MILLIS = 5_000;
+
     public static final class ConsumerConflict extends IOException {
         ConsumerConflict(String queue, IOException cause) {
             super("RabbitMQ refused exclusive consumption of " + queue
@@ -53,6 +62,13 @@ public final class RabbitMessageTransport implements MessageTransport {
         factory.setTopologyRecoveryEnabled(true);
         factory.setConnectionTimeout(10_000);
         factory.setRequestedHeartbeat(30);
+        factory.setTopologyRecoveryRetryHandler(TopologyRecoveryRetryHandlerBuilder.builder()
+                .consumerRecoveryRetryCondition((consumer, failure) -> accessRefused(failure))
+                .consumerRecoveryRetryOperation(TopologyRecoveryRetryLogic.RECOVER_CHANNEL
+                        .andThen(TopologyRecoveryRetryLogic.RECOVER_CONSUMER))
+                .retryAttempts(CONSUMER_RECOVERY_ATTEMPTS)
+                .backoffPolicy(attempt -> Thread.sleep(CONSUMER_RECOVERY_BACKOFF_MILLIS))
+                .build());
         start(factory.newConnection("Moonbase-" + instanceId), listener);
     }
 
@@ -94,13 +110,26 @@ public final class RabbitMessageTransport implements MessageTransport {
         try {
             consumer.basicConsume(queue, false, "", false, true, Map.of(), callback, tag -> {});
         } catch (IOException failure) {
-            if (failure.getCause() instanceof ShutdownSignalException shutdown
-                    && shutdown.getReason() instanceof AMQP.Channel.Close close
-                    && close.getReplyCode() == AMQP.ACCESS_REFUSED) {
+            if (accessRefused(failure)) {
                 throw new ConsumerConflict(queue, failure);
             }
             throw failure;
         }
+    }
+
+    /** Reports whether RabbitMQ closed the channel with ACCESS_REFUSED, as it does for a second exclusive consumer. */
+    static boolean accessRefused(Throwable failure) {
+        for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
+            if (cause instanceof ShutdownSignalException shutdown
+                    && shutdown.getReason() instanceof AMQP.Channel.Close close
+                    && close.getReplyCode() == AMQP.ACCESS_REFUSED) {
+                return true;
+            }
+            if (cause.getCause() == cause) {
+                break;
+            }
+        }
+        return false;
     }
 
     /** Confirm delivery tags are scoped to one channel. Callbacks must never wait on the publishing lock. */
@@ -193,8 +222,10 @@ public final class RabbitMessageTransport implements MessageTransport {
                         .timestamp(java.util.Date.from(message.createdAt()))
                         .build();
                 synchronized (this) {
-                    // A failed confirm can close just this channel. Never replay an uncertain publish.
-                    if (!publisher.channel.isOpen()) {
+                    // A failed confirm can close just this channel. Never replay an uncertain publish. While the
+                    // connection recovers, the channel is closed too, but recovery reopens it.
+                    if (!publisher.channel.isOpen() && connection.isOpen()) {
+                        closeQuietly(publisher.channel);
                         publisher = openPublisher();
                     }
                     return publisher.send(config, routingKey, properties, body);

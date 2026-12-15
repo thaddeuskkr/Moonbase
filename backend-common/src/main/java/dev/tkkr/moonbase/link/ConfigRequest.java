@@ -8,6 +8,11 @@ import java.util.UUID;
 /** The signed nonce binds a poll to its timestamp and the two payloads already held by the peers. */
 public record ConfigRequest(long timestamp, UUID id, String settings, String report) {
     public static final long MAX_SKEW = 10_000;
+    /**
+     * Velocity's reply to an authentic request that is outside the clock window or repeated. The signed body is
+     * Velocity's clock in epoch milliseconds, so the backend can report the skew.
+     */
+    public static final int STALE = 425;
 
     public static ConfigRequest parse(String value) {
         if (value == null || value.length() > 150) {

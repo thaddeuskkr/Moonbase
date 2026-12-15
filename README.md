@@ -86,9 +86,10 @@ Use `/moonbase help` to see the commands available to you.
 - `/seen <player>` shows whether a player is online, or their last server and logout time. Offline replies show both a relative time such as “3 days ago” and the exact UTC time. Custom `seen-offline` and `whois-offline` replies can use `<relative>`, `<time>` (UTC), or `<date>` (ISO 8601). For players who cannot see a vanished player, `/seen` and `/whois` show the time they vanished as their last logout. Joining already vanished preserves the previous public logout.
 
 **Utilities**
-- `/ping`, `/whois`, `/getpos`, `/near`, `/compass`, `/depth`, `/serverinfo`, `/motd`, `/rules`, `/fly`, `/god`, `/speed`, `/walkspeed`, `/flyspeed`, `/heal`, `/feed`, `/rest`, `/repair`, `/extinguish`, `/gamemode`, `/time`, `/weather`, `/item`, `/give`, `/itemdb`, `/itemname`, `/itemlore`, `/exp`, `/enchant`, `/more`, `/hat`, `/clearinventory`, workstations, `/invsee` (read-only), `/unlimited`, and `/suicide`.
+- `/ping`, `/whois`, `/getpos`, `/near`, `/compass`, `/depth`, `/serverinfo`, `/motd`, `/rules`, `/fly`, `/god`, `/speed`, `/walkspeed`, `/flyspeed`, `/heal`, `/feed`, `/rest`, `/repair`, `/extinguish`, `/lightning`, `/gamemode`, `/time`, `/weather`, `/item`, `/give`, `/itemdb`, `/itemname`, `/itemlore`, `/exp`, `/enchant`, `/more`, `/hat`, `/clearinventory`, workstations, `/invsee` (read-only), `/unlimited`, and `/suicide`.
 - `/vanish [on|off]` hides you across the network; without an argument it toggles, and asking for the state you are already in changes nothing. Other players see your leave message when you vanish and your join message when you reappear. `moonbase.vanish.see` lets staff see vanished players. Advancements you earn while vanished are announced only to you, to staff who can see you, and to the console. Players with `moonbase.vanish.join` join vanished, without a join message; grant it without a server context on Velocity, because it is checked before the player reaches a server. On Fabric, Forge, and NeoForge, both permissions need LuckPerms. Operators don't get either one by default.
 - On a linked network, a player who arrives on a server stays hidden from the players there until Velocity confirms whether they are vanished, which normally takes a few milliseconds. Upgrade Velocity and the backends together: with an older Velocity, arriving players appear after 5 seconds.
+- `/lightning [player]` (or `/smite`, `/shock`, `/strike`, `/thor`) strikes lightning at the block you are looking at, up to 128 blocks away, or at the targeted players, who are told they were smitten.
 - `/sudo` runs a command as another player. Players with `moonbase.sudo.exempt` can't be targeted.
 - Short aliases include `/gm`, `/gmc`, `/gms`, `/gma`, `/gmsp`, `/gmt` (toggle survival and creative), `/v`, `/xp`, `/i`, `/ci`, `/fix`, `/s`, `/otp`, `/m`, `/sun`, and `/rain`.
 
@@ -96,7 +97,7 @@ LibertyBans handles bans and mutes. Moonbase applies its mutes to chat.
 
 ### Targets
 
-Many commands take a target after their own arguments, such as `/heal Steve`, `/gamemode creative St`, `/fly *`, or `/give * diamond 5`. A target is a name, a name prefix that matches one visible player, `@s` or `@p` for yourself, or `*` for everyone online. When you target several players, you get one summary reply, such as "Healed 3 players." The `target-count` key in `messages.yml` words the count. These commands take targets: `gamemode`, `heal`, `feed`, `rest`, `extinguish`, `fly`, `god`, `clearinventory`, `speed`, `walkspeed`, `flyspeed`, `exp`, and `give`.
+Many commands take a target after their own arguments, such as `/heal Steve`, `/gamemode creative St`, `/fly *`, or `/give * diamond 5`. A target is a name, a name prefix that matches one visible player, `@s` or `@p` for yourself, or `*` for everyone online. When you target several players, you get one summary reply, such as "Healed 3 players." The `target-count` key in `messages.yml` words the count. These commands take targets: `gamemode`, `heal`, `feed`, `rest`, `extinguish`, `lightning`, `fly`, `god`, `clearinventory`, `speed`, `walkspeed`, `flyspeed`, `exp`, and `give`.
 
 ### Permissions
 

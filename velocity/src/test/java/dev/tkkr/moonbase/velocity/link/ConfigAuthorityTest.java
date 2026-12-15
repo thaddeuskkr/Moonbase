@@ -49,9 +49,19 @@ class ConfigAuthorityTest {
             var initial = client.send(first, bytes);
             assertEquals(200, initial.statusCode());
             assertEquals(report, authority.compatibility("lobby"));
-            assertEquals(403, client.send(first, bytes).statusCode());
+            var replay = client.send(first, bytes);
+            assertEquals(ConfigRequest.STALE, replay.statusCode());
+            assertTrue(LinkAuthentication.verify(secret, "stale", "lobby", first.headers()
+                    .firstValue(LinkAuthentication.NONCE).orElseThrow(), replay.body(),
+                    replay.headers().firstValue(LinkAuthentication.SIGNATURE).orElseThrow()));
             var stale = new ConfigRequest(System.currentTimeMillis() - 20000, UUID.randomUUID(), "", revision);
-            assertEquals(403, client.send(request(stale, body, secret), bytes).statusCode());
+            assertEquals(ConfigRequest.STALE, client.send(request(stale, body, secret), bytes).statusCode());
+            // A backend clock that steps back inside the window is still accepted.
+            var earlier = new ConfigRequest(System.currentTimeMillis() - 5000, UUID.randomUUID(), "", revision);
+            assertEquals(200, client.send(request(earlier, body, secret), bytes).statusCode());
+            var mismatched = new ConfigRequest(System.currentTimeMillis(), UUID.randomUUID(), "",
+                    ConfigRequest.revision(new byte[0]));
+            assertEquals(403, client.send(request(mismatched, body, secret), bytes).statusCode());
             String settings = ConfigRequest.revision(initial.body());
             var poll = new ConfigRequest(System.currentTimeMillis(), UUID.randomUUID(), settings, revision);
             assertEquals(403, client.send(request(poll, null, new byte[32]), bytes).statusCode());

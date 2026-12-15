@@ -112,6 +112,8 @@ public final class MariaDbActivityStore implements ActivityStore {
     private final String checkpointTable;
     // Only the single storage worker advances this writer, always resolving a failed commit before the next one.
     private final UUID writer = UUID.randomUUID();
+    // A batch whose commit is unconfirmed. Lookups run on the same worker and count it as unsaved, so a batch that
+    // keeps failing delays saving but never blocks reading.
     private Batch retry;
     private final ThreadPoolExecutor executor;
     private final AtomicBoolean queued = new AtomicBoolean();
@@ -343,11 +345,13 @@ public final class MariaDbActivityStore implements ActivityStore {
     private Map<UUID, Long> pending(String key) {
         Instant now = clock.instant();
         Map<UUID, Long> pending = new HashMap<>();
-        unsaved.forEach((id, totals) -> totals.forEach((server, millis) -> {
-            if (key == null || server.toLowerCase(Locale.ROOT).equals(key)) {
-                pending.merge(id, millis, Long::sum);
-            }
-        }));
+        for (Map<UUID, Map<String, Long>> source : List.of(unconfirmedPlaytime(), unsaved)) {
+            source.forEach((id, totals) -> totals.forEach((server, millis) -> {
+                if (key == null || server.toLowerCase(Locale.ROOT).equals(key)) {
+                    pending.merge(id, millis, Long::sum);
+                }
+            }));
+        }
         sessions.forEach((id, session) -> {
             if (key == null || session.server.toLowerCase(Locale.ROOT).equals(key)) {
                 pending.merge(id, elapsed(session, now), Long::sum);
@@ -356,9 +360,28 @@ public final class MariaDbActivityStore implements ActivityStore {
         return pending;
     }
 
+    private Map<UUID, Map<String, Long>> unconfirmedPlaytime() {
+        return retry == null ? Map.of() : retry.playtime();
+    }
+
+    /** The unconfirmed end of {@code id}'s last session, which lookups treat like a departure not yet written. */
+    private Row unconfirmedDeparture(UUID id) {
+        if (retry != null) {
+            for (Row row : retry.rows()) {
+                if (row.id().equals(id) && !row.online()) {
+                    return row;
+                }
+            }
+        }
+        return null;
+    }
+
     /** The current names of players this proxy knows about, which may be newer than the stored ones. */
     private Map<UUID, String> localNames() {
         Map<UUID, String> names = new HashMap<>();
+        if (retry != null) {
+            retry.rows().forEach(row -> names.put(row.id(), row.name()));
+        }
         departures.forEach((id, row) -> names.put(id, row.name()));
         sessions.forEach((id, session) -> names.put(id, session.name));
         return names;
@@ -370,7 +393,8 @@ public final class MariaDbActivityStore implements ActivityStore {
                 return session.server;
             }
         }
-        for (Map<String, Long> totals : unsaved.values()) {
+        for (Map<String, Long> totals : java.util.stream.Stream.concat(unconfirmedPlaytime().values().stream(),
+                unsaved.values().stream()).toList()) {
             for (String server : totals.keySet()) {
                 if (server.toLowerCase(Locale.ROOT).equals(key)) {
                     return server;
@@ -779,6 +803,13 @@ public final class MariaDbActivityStore implements ActivityStore {
                 return departure.id();
             }
         }
+        if (retry != null) {
+            for (Row row : retry.rows()) {
+                if (row.name().toLowerCase(Locale.ROOT).equals(key)) {
+                    return row.id();
+                }
+            }
+        }
         return null;
     }
 
@@ -835,21 +866,30 @@ public final class MariaDbActivityStore implements ActivityStore {
         return new View(id, name, server, seen, online, Map.copyOf(totals), hidden, visible);
     }
 
-    /** Adds this proxy's unsaved time and live sessions to a stored record. */
+    /** Adds this proxy's unsaved and unconfirmed time and live sessions to a stored record. */
     private synchronized Lookup merge(UUID id, View record) {
         Session session = sessions.get(id);
         Row departure = departures.get(id);
         if (session == null && departure == null) {
-            return record == null ? null : new Lookup(record);
+            departure = unconfirmedDeparture(id);
+        }
+        Map<String, Long> merged = new HashMap<>(record == null ? Map.of() : record.serverMillis());
+        unconfirmedPlaytime().getOrDefault(id, Map.of())
+                .forEach((server, millis) -> merged.merge(server, millis, Long::sum));
+        unsaved.getOrDefault(id, Map.of()).forEach((server, millis) -> merged.merge(server, millis, Long::sum));
+        if (session == null && departure == null) {
+            return record == null ? null : new Lookup(new View(id, record.name(), record.server(), record.lastSeen(),
+                    record.online(), Map.copyOf(merged), record.hidden(), record.lastVisible()));
         }
         Instant now = clock.instant();
-        Map<String, Long> merged = new HashMap<>(record == null ? Map.of() : record.serverMillis());
-        unsaved.getOrDefault(id, Map.of()).forEach((server, millis) -> merged.merge(server, millis, Long::sum));
         boolean hidden = session != null ? session.hidden : departure.hidden();
         View visible = null;
         if (hidden) {
+            // A newer freeze replaces an unconfirmed one, except a hidden join, which keeps the earlier public record.
             Freeze pending = freezes.get(id);
-            visible = pending != null ? pending.resolve(record) : record == null ? null : record.lastVisible();
+            Freeze earlier = retry == null ? null : retry.freezes().get(id);
+            Freeze effective = pending != null && (pending.delta() != null || earlier == null) ? pending : earlier;
+            visible = effective != null ? effective.resolve(record) : record == null ? null : record.lastVisible();
         }
         if (session != null) {
             merged.merge(session.server, elapsed(session, now), Long::sum);
@@ -864,7 +904,6 @@ public final class MariaDbActivityStore implements ActivityStore {
         try {
             return CompletableFuture.supplyAsync(() -> {
                 try {
-                    retryPending();
                     return supplier.get();
                 } catch (SQLException failure) {
                     throw new CompletionException(failure);

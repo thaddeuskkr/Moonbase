@@ -30,6 +30,7 @@ class RabbitMessageTransportTest {
     private final List<String> events = new ArrayList<>();
     private final Connection connection = stub(Connection.class, (proxy, method, args) -> switch (method.getName()) {
         case "createChannel" -> channels.remove();
+        case "isOpen" -> true;
         case "close" -> events.add("closed");
         default -> null;
     });
@@ -100,6 +101,22 @@ class RabbitMessageTransportTest {
         assertTrue(error.getMessage().contains("instance-id"));
         assertTrue(error.getMessage().contains("velocity-1"));
         assertEquals("closed", events.getLast());
+    }
+
+    @Test
+    void retriesConsumerRecoveryOnlyWhileTheOldExclusiveConsumerLingers() {
+        var refused = new AMQP.Channel.Close.Builder().replyCode(AMQP.ACCESS_REFUSED)
+                .replyText("queue in exclusive use").classId(60).methodId(20).build();
+        var missing = new AMQP.Channel.Close.Builder().replyCode(AMQP.NOT_FOUND)
+                .replyText("no queue").classId(60).methodId(20).build();
+        assertTrue(RabbitMessageTransport.accessRefused(
+                new IOException(new ShutdownSignalException(false, false, refused, null))));
+        assertFalse(RabbitMessageTransport.accessRefused(
+                new IOException(new ShutdownSignalException(false, false, missing, null))));
+        assertFalse(RabbitMessageTransport.accessRefused(new IOException("connection reset")));
+        // Recovery must outlast the broker's detection of the dead connection: two missed 30-second heartbeats.
+        assertTrue(RabbitMessageTransport.CONSUMER_RECOVERY_ATTEMPTS
+                * RabbitMessageTransport.CONSUMER_RECOVERY_BACKOFF_MILLIS > 60_000);
     }
 
     private Channel publisher(String name, boolean close) {

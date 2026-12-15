@@ -159,8 +159,9 @@ public final class BackendLink implements AutoCloseable {
             throws IOException, InterruptedException {
         Report report = compatibility;
         boolean poll = report.revision().equals(acknowledgedReport);
-        String nonce = new ConfigRequest(System.currentTimeMillis(), UUID.randomUUID(), settingsRevision,
-                report.revision()).nonce();
+        var sent = new ConfigRequest(System.currentTimeMillis(), UUID.randomUUID(), settingsRevision,
+                report.revision());
+        String nonce = sent.nonce();
         byte[] body = poll ? new byte[0] : report.bytes();
         var builder = HttpRequest.newBuilder(endpoint).timeout(REQUEST_TIMEOUT)
                 .header(LinkAuthentication.BACKEND, backend)
@@ -188,6 +189,9 @@ public final class BackendLink implements AutoCloseable {
             throw new IOException("Velocity rejected this backend (HTTP 403). Check that MOONBASE_LINK_SECRET matches "
                     + "Velocity and MOONBASE_BACKEND_ID is \"" + backend + "\", a server name in Velocity's [servers]");
         }
+        if (response.statusCode() == ConfigRequest.STALE) {
+            throw stale(secret, backend, nonce, sent.timestamp(), response);
+        }
         if (poll && (response.statusCode() == 304 || response.statusCode() == 409)) {
             String direction = response.statusCode() == 304 ? "unchanged" : "report-required";
             if (!LinkAuthentication.verify(secret, direction, backend, nonce, new byte[0],
@@ -213,6 +217,30 @@ public final class BackendLink implements AutoCloseable {
         settingsRevision = ConfigRequest.revision(payload);
         acknowledgedReport = report.revision();
         return decoded;
+    }
+
+    private static IOException stale(byte[] secret, String backend, String nonce, long sent,
+                                     HttpResponse<byte[]> response) {
+        byte[] payload = response.body() == null ? new byte[0] : response.body();
+        long velocity;
+        try {
+            velocity = Long.parseLong(new String(payload, java.nio.charset.StandardCharsets.US_ASCII));
+        } catch (NumberFormatException malformed) {
+            return new IOException("Velocity returned an invalid configuration signature");
+        }
+        if (!LinkAuthentication.verify(secret, "stale", backend, nonce, payload,
+                response.headers().firstValue(LinkAuthentication.SIGNATURE).orElse(null))) {
+            return new IOException("Velocity returned an invalid configuration signature");
+        }
+        long skew = sent - velocity;
+        if (Math.abs(skew) > ConfigRequest.MAX_SKEW) {
+            // Keep the text stable so the link logs it once rather than on every poll.
+            return new IOException("Velocity refused a configuration request because this server's clock is more "
+                    + "than " + ConfigRequest.MAX_SKEW / 1000 + " seconds " + (skew > 0 ? "ahead of" : "behind")
+                    + " Velocity's. Synchronize the clocks, for example with NTP");
+        }
+        return new IOException("Velocity refused a repeated configuration request. Check that no other server uses "
+                + "MOONBASE_BACKEND_ID \"" + backend + "\"");
     }
 
     @Override

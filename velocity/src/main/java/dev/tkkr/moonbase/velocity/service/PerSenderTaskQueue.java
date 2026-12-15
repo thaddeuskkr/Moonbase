@@ -11,8 +11,7 @@ import java.util.concurrent.CompletionException;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
-import java.util.function.BooleanSupplier;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
@@ -35,6 +34,22 @@ final class PerSenderTaskQueue {
             return reason;
         }
     }
+
+    /** The running operation's hold on its sender's queue. */
+    interface Lease {
+        /** Returns false once the operation has expired and the queue has moved on. */
+        boolean active();
+
+        /**
+         * Stops the expiry timer before an irreversible step such as publishing. Returns false if the operation has
+         * already expired, in which case the step must not run.
+         */
+        boolean commit();
+    }
+
+    private static final int RUNNING = 0;
+    private static final int COMMITTED = 1;
+    private static final int EXPIRED = 2;
 
     private enum Admission {
         START, WAIT, FULL, RETIRED
@@ -110,10 +125,10 @@ final class PerSenderTaskQueue {
     }
 
     <T> CompletionStage<T> submit(UUID senderId, Supplier<? extends CompletionStage<T>> operation) {
-        return submit(senderId, active -> operation.get());
+        return submit(senderId, lease -> operation.get());
     }
 
-    <T> CompletionStage<T> submit(UUID senderId, Function<BooleanSupplier, ? extends CompletionStage<T>> operation) {
+    <T> CompletionStage<T> submit(UUID senderId, Function<Lease, ? extends CompletionStage<T>> operation) {
         CompletableFuture<T> result = new CompletableFuture<>();
         Instant submittedAt = clock.instant();
         while (true) {
@@ -133,7 +148,7 @@ final class PerSenderTaskQueue {
         }
     }
 
-    private <T> void run(UUID senderId, SerialQueue queue, Function<BooleanSupplier, ? extends CompletionStage<T>> operation,
+    private <T> void run(UUID senderId, SerialQueue queue, Function<Lease, ? extends CompletionStage<T>> operation,
                          Instant submittedAt, CompletableFuture<T> result) {
         Duration remaining = Duration.between(clock.instant(), submittedAt.plus(maxAge));
         if (!remaining.isPositive()) {
@@ -142,18 +157,36 @@ final class PerSenderTaskQueue {
             return;
         }
         // Own the timeout independently of both the caller and the upstream stage. Only the winner advances
-        // the queue, even if a timed-out lookup eventually completes.
+        // the queue, even if a timed-out lookup eventually completes. Once the operation commits, for example by
+        // publishing, it runs to completion so the sender is never told a delivered message failed.
         CompletableFuture<T> running = new CompletableFuture<>();
-        running.orTimeout(remaining.toNanos(), TimeUnit.NANOSECONDS).whenComplete((value, error) -> {
+        AtomicInteger state = new AtomicInteger(RUNNING);
+        Lease lease = new Lease() {
+            @Override
+            public boolean active() {
+                return state.get() != EXPIRED;
+            }
+
+            @Override
+            public boolean commit() {
+                return state.compareAndSet(RUNNING, COMMITTED) || state.get() == COMMITTED;
+            }
+        };
+        running.whenComplete((value, error) -> {
             if (error == null) {
                 result.complete(value);
             } else {
-                result.completeExceptionally(error instanceof TimeoutException ? expired() : unwrap(error));
+                result.completeExceptionally(unwrap(error));
             }
             finish(senderId, queue);
         });
+        CompletableFuture.delayedExecutor(remaining.toNanos(), TimeUnit.NANOSECONDS).execute(() -> {
+            if (state.compareAndSet(RUNNING, EXPIRED)) {
+                running.completeExceptionally(expired());
+            }
+        });
         try {
-            operation.apply(() -> !running.isDone()).whenComplete((value, error) -> {
+            operation.apply(lease).whenComplete((value, error) -> {
                 if (error == null) {
                     running.complete(value);
                 } else {
