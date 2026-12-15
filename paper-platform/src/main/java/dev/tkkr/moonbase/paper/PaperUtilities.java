@@ -209,6 +209,11 @@ final class PaperUtilities implements UtilityCommands.Platform<Player>, Listener
                 case ENCHANTMENT -> org.bukkit.Registry.ENCHANTMENT.forEach(enchantment ->
                         values.add(enchantment.getKey().toString()));
                 case WORLD -> Bukkit.getWorlds().forEach(world -> values.add(world.getName()));
+                case GROUP -> {
+                    if (chat != null) {
+                        values.addAll(chat.groupNames(player));
+                    }
+                }
                 default -> {
                 }
             }
@@ -301,6 +306,7 @@ final class PaperUtilities implements UtilityCommands.Platform<Player>, Listener
         return !(sender instanceof Player player) || overrides(player, alias)
                 || allowed(player, PaperUtilities.permission(alias))
                 || player.hasPermission("minecraft.command." + alias)
+                || alias.equals("help") && player.hasPermission("bukkit.command.help")
                 || player.hasPermission("minecraft.command." + switch (alias) {
                     case "tp" -> "teleport";
                     case "xp" -> "experience";
@@ -312,8 +318,14 @@ final class PaperUtilities implements UtilityCommands.Platform<Player>, Listener
         return link.settings().overrides(alias) && allowed(player, PaperUtilities.permission(alias));
     }
 
+    /**
+     * The command a bare vanilla name runs when Moonbase does not. Paper's {@code /help} is Bukkit's, so players keep
+     * it rather than the vanilla command list.
+     */
     private static String vanillaCommand(String alias, String[] args) {
-        return "minecraft:" + alias + (args.length == 0 ? "" : " " + String.join(" ", args));
+        String command = alias.equals("help") && Bukkit.getCommandMap().getCommand("bukkit:help") != null
+                ? "bukkit:help" : "minecraft:" + alias;
+        return command + (args.length == 0 ? "" : " " + String.join(" ", args));
     }
 
     private void registerPermission(String permission, PermissionDefault defaultValue) {

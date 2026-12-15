@@ -12,7 +12,7 @@ public final class ChatCommandNames {
             Map.entry("gc", "groupchat"), Map.entry("pc", "groupchat"), Map.entry("block", "ignore"),
             Map.entry("msgtoggle", "dmtoggle"), Map.entry("bc", "broadcast"), Map.entry("bcast", "broadcast"),
             Map.entry("shout", "broadcast"), Map.entry("spy", "socialspy"), Map.entry("g", "global"),
-            Map.entry("l", "local"));
+            Map.entry("l", "local"), Map.entry("sbc", "serverbroadcast"), Map.entry("sbcast", "serverbroadcast"));
 
     public static final Set<String> COMMANDS = Set.of(
             "channel", "ch", "message", "msg", "tell", "w", "m", "t", "pm", "whisper", "reply", "r",

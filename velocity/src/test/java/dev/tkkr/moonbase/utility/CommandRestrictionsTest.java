@@ -111,7 +111,7 @@ class CommandRestrictionsTest {
     @Test
     void moonbaseDisabledCommandsStayAMoonbaseSetting() {
         Properties values = new Properties();
-        values.setProperty("disabled-commands", "help");
+        values.setProperty("disabled-commands", "seed");
         assertThrows(IllegalArgumentException.class, () -> UtilitySettings.read(values));
     }
 }

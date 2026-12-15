@@ -112,6 +112,20 @@ public final class MoonbaseCommand implements SimpleCommand {
     }
 
     @Override
+    public java.util.concurrent.CompletableFuture<List<String>> suggestAsync(Invocation invocation) {
+        String[] arguments = invocation.arguments();
+        if (arguments.length <= 1 || HELP_NAME.equals(normalize(arguments[0]))) {
+            return java.util.concurrent.CompletableFuture.completedFuture(suggest(invocation));
+        }
+        Child child = children.get(normalize(arguments[0]));
+        if (child == null || !canUse(invocation.source(), child)) {
+            return java.util.concurrent.CompletableFuture.completedFuture(List.of());
+        }
+        return child.command().suggestAsync(childInvocation(invocation, child.name(),
+                Arrays.copyOfRange(arguments, 1, arguments.length)));
+    }
+
+    @Override
     public List<String> suggest(Invocation invocation) {
         String[] arguments = invocation.arguments();
         if (arguments.length <= 1) {

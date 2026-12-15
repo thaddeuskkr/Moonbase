@@ -445,6 +445,16 @@ public final class StandaloneChat<P> {
         }
     }
 
+    /** Returns the names of the groups {@code sender} can see, for {@code /group join} suggestions. */
+    public java.util.List<String> groupNames(P sender) {
+        try {
+            return done(state.listGroups(platform.allowed(sender, "moonbase.bypass.private_groups"))).stream()
+                    .map(Group::name).sorted(String.CASE_INSENSITIVE_ORDER).toList();
+        } catch (RuntimeException unavailable) {
+            return java.util.List.of();
+        }
+    }
+
     private void groupChat(P sender, String text) {
         Group group = groupOf(sender);
         if (group == null) {

@@ -14,8 +14,8 @@ utilities:
   disabled-commands: []
   # Vanilla commands that Moonbase replaces for players. Vanilla stays available as /minecraft:<command>,
   # and the console, command blocks, and datapack functions keep using vanilla.
-  # Remove a name to keep the vanilla command. tp also covers /teleport.
-  vanilla-overrides: [gamemode, give, time, weather, clear, xp, enchant, tp, list]
+  # Remove a name to keep the vanilla command. tp also covers /teleport, and help shows backend.help from messages.yml.
+  vanilla-overrides: [gamemode, give, time, weather, clear, xp, enchant, tp, list, help]
   # Per-server replacements for vanilla-overrides, keyed by the server name in velocity.toml, for example:
   #   creative: [gamemode, give]
   #   minigames: []

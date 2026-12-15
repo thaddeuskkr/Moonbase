@@ -13,11 +13,15 @@ public final class IgnoreCommand implements SimpleCommand {
     private final ProxyServer proxy;
     private final PlayerStateService states;
     private final ResponseService responses;
+    private final java.util.function.BiPredicate<Player, Player> visible;
 
-    public IgnoreCommand(ProxyServer proxy, PlayerStateService states, ResponseService responses) {
+    /** {@code visible} decides which players a viewer is offered, so vanished players stay hidden. */
+    public IgnoreCommand(ProxyServer proxy, PlayerStateService states, ResponseService responses,
+                         java.util.function.BiPredicate<Player, Player> visible) {
         this.proxy = proxy;
         this.states = states;
         this.responses = responses;
+        this.visible = visible;
     }
 
     @Override
@@ -49,8 +53,12 @@ public final class IgnoreCommand implements SimpleCommand {
 
     @Override
     public List<String> suggest(Invocation invocation) {
+        if (invocation.arguments().length > 1 || !(invocation.source() instanceof Player viewer)) {
+            return List.of();
+        }
         String prefix = invocation.arguments().length == 0 ? "" : invocation.arguments()[0].toLowerCase();
-        return proxy.getAllPlayers().stream().map(Player::getUsername)
-                .filter(name -> name.toLowerCase().startsWith(prefix)).toList();
+        return proxy.getAllPlayers().stream().filter(target -> target != viewer && visible.test(viewer, target))
+                .map(Player::getUsername).filter(name -> name.toLowerCase().startsWith(prefix))
+                .sorted(String.CASE_INSENSITIVE_ORDER).toList();
     }
 }

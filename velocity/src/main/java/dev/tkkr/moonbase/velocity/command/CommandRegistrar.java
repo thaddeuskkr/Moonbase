@@ -4,6 +4,7 @@ import com.velocitypowered.api.command.BrigadierCommand;
 import com.velocitypowered.api.command.Command;
 import com.velocitypowered.api.command.CommandManager;
 import com.velocitypowered.api.command.CommandMeta;
+import com.velocitypowered.api.command.CommandSource;
 import com.velocitypowered.api.command.SimpleCommand;
 import com.velocitypowered.api.proxy.ProxyServer;
 import dev.tkkr.moonbase.core.service.ChannelRegistry;
@@ -26,18 +27,29 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
+import java.util.function.BiFunction;
 import java.util.function.Supplier;
 
 public final class CommandRegistrar {
-    /** A command, its aliases, and the {@link dev.tkkr.moonbase.utility.CommandSyntax} alias naming its arguments. */
+    /**
+     * A command, its aliases, and the {@link dev.tkkr.moonbase.utility.CommandSyntax} alias naming its arguments.
+     * {@code subcommands}, when not empty, replaces {@code syntax} with a literal per subcommand and the syntax of its
+     * arguments, shown to players with the subcommand's permission in {@code permissions}.
+     */
     private record CommandSpec(
             String name,
             String permission,
             SimpleCommand command,
             List<String> aliases,
-            String syntax
+            String syntax,
+            Map<String, String> subcommands,
+            Map<String, String> permissions
     ) {
+        CommandSpec(String name, String permission, SimpleCommand command, List<String> aliases, String syntax) {
+            this(name, permission, command, aliases, syntax, Map.of(), Map.of());
+        }
     }
 
     private record RegisteredCommand(CommandMeta meta, Command command) {
@@ -46,12 +58,16 @@ public final class CommandRegistrar {
     private final Object plugin;
     private final CommandManager commands;
     private final String version;
+    private final BiFunction<CommandSource, String, List<String>> mentions;
     private List<RegisteredCommand> registered = List.of();
 
-    public CommandRegistrar(Object plugin, ProxyServer proxy, String version) {
+    /** {@code mentions} completes the word being typed in a chat command's message, such as {@code @Al}. */
+    public CommandRegistrar(Object plugin, ProxyServer proxy, String version,
+                            BiFunction<CommandSource, String, List<String>> mentions) {
         this.plugin = plugin;
         this.commands = proxy.getCommandManager();
         this.version = Objects.requireNonNull(version, "version");
+        this.mentions = Objects.requireNonNull(mentions, "mentions");
     }
 
     public synchronized void register(
@@ -80,7 +96,12 @@ public final class CommandRegistrar {
                 SimpleCommand command = permission(spec.permission(), spec.command(), responses);
                 // Each label is its own Brigadier command so the command still learns which alias was used.
                 for (String label : labels(spec)) {
-                    BrigadierCommand brigadier = SyntaxCommands.brigadier(label, spec.syntax(), command);
+                    BrigadierCommand brigadier = spec.subcommands().isEmpty()
+                            ? SyntaxCommands.brigadier(label, spec.syntax(), command, mentions)
+                            : SyntaxCommands.brigadier(label, spec.subcommands(), name -> {
+                                String required = spec.permissions().getOrDefault(name, "");
+                                return required.isBlank() ? null : source -> source.hasPermission(required);
+                            }, command, mentions);
                     CommandMeta meta = commands.metaBuilder(brigadier).plugin(plugin).build();
                     commands.register(meta, brigadier);
                     replacement.add(new RegisteredCommand(meta, brigadier));
@@ -122,32 +143,34 @@ public final class CommandRegistrar {
             AppConfig config,
             Supplier<CompletionStage<ConfigReloadResult>> reload
     ) {
-        ChannelCommand channelCommand = new ChannelCommand(proxy, channels, states, access, responses);
+        ChannelCommand channelCommand = new ChannelCommand(proxy, channels, states, access, responses, chat::canSee);
         LinkedHashMap<String, MoonbaseCommand.Child> rootChildren = new LinkedHashMap<>();
+        LinkedHashMap<String, String> rootSyntax = new LinkedHashMap<>();
+        rootSyntax.put("help", dev.tkkr.moonbase.utility.CommandSyntax.MOONBASE_HELP);
         ArrayList<CommandSpec> specs = new ArrayList<>();
 
-        add(specs, rootChildren, "channel", "channel", Permissions.command("channel"),
+        add(specs, rootChildren, rootSyntax, "channel", "channel", Permissions.command("channel"),
                 channelCommand,
                 "/moonbase channel [channel] [player]",
                 "View or choose an active channel; targeting another player requires "
                         + Permissions.CHANNEL_OTHERS + ".",
                 "ch");
-        add(specs, rootChildren, "msg", "message", Permissions.command("message"),
+        add(specs, rootChildren, rootSyntax, "msg", "message", Permissions.command("message"),
                 new MessageCommand(proxy, chat, responses),
                 "/moonbase message <player> <message>",
                 "Send a private message to an online player.",
                 "tell", "w", "message", "m", "t", "pm", "whisper");
-        add(specs, rootChildren, "reply", "reply", Permissions.command("reply"),
+        add(specs, rootChildren, rootSyntax, "reply", "reply", Permissions.command("reply"),
                 new ReplyCommand(chat, responses),
                 "/moonbase reply <message>",
                 "Reply to the last player you privately messaged.",
                 "r");
-        add(specs, rootChildren, "me", "me", Permissions.command("me"),
+        add(specs, rootChildren, rootSyntax, "me", "me", Permissions.command("me"),
                 new MeCommand(chat, states, responses, config.chat),
                 "/moonbase me <action>",
                 "Send an action to your active chat channel.",
                 "action", "describe");
-        add(specs, rootChildren, "group", "group", Permissions.command("group"),
+        add(specs, rootChildren, rootSyntax, "group", "group", Permissions.command("group"),
                 new GroupCommand(proxy, repository, chat, states, channels, access, responses),
                 "/moonbase group <create|list|join|invite|accept|leave|chat>",
                 "Create, browse, join, and manage chat groups.",
@@ -178,40 +201,40 @@ public final class CommandRegistrar {
                 chat.group(player, String.join(" ", invocation.arguments()));
             }
         };
-        add(specs, rootChildren, "groupchat", "groupchat", Permissions.command("groupchat"),
+        add(specs, rootChildren, rootSyntax, "groupchat", "groupchat", Permissions.command("groupchat"),
                 groupChat,
                 "/moonbase groupchat [message]",
                 "Switch to your group channel or send one group message.",
                 "gc", "pc");
-        add(specs, rootChildren, "ignore", "ignore", Permissions.command("ignore"),
-                new IgnoreCommand(proxy, states, responses),
+        add(specs, rootChildren, rootSyntax, "ignore", "ignore", Permissions.command("ignore"),
+                new IgnoreCommand(proxy, states, responses, chat::canSee),
                 "/moonbase ignore <player>",
                 "Toggle whether you ignore messages from a player.",
                 "block");
-        add(specs, rootChildren, "dmtoggle", "dmtoggle", Permissions.command("dmtoggle"),
+        add(specs, rootChildren, rootSyntax, "dmtoggle", "dmtoggle", Permissions.command("dmtoggle"),
                 new DirectMessagesToggleCommand(states, responses),
                 "/moonbase dmtoggle",
                 "Toggle whether you accept private messages.",
                 "msgtoggle");
-        add(specs, rootChildren, "mail", "mail", Permissions.command("mail"),
+        add(specs, rootChildren, rootSyntax, "mail", "mail", Permissions.command("mail"),
                 mail.command(),
                 "/moonbase mail [read [page]|send <player> <message>|clear [all|read|number]]",
                 "Read your mail, send mail to any player who has joined before, or delete mail.");
-        add(specs, rootChildren, "broadcast", "broadcast", Permissions.command("broadcast"),
+        add(specs, rootChildren, rootSyntax, "broadcast", "broadcast", Permissions.command("broadcast"),
                 new BroadcastCommand(networkMessages, config.chat, responses),
                 "/moonbase broadcast <message>",
                 "Broadcast a message across the network.",
                 "bc", "bcast", "shout");
-        add(specs, rootChildren, "serverbroadcast", "serverbroadcast", Permissions.command("serverbroadcast"),
+        add(specs, rootChildren, rootSyntax, "serverbroadcast", "serverbroadcast", Permissions.command("serverbroadcast"),
                 new ServerBroadcastCommand(proxy, networkMessages, config.chat, responses),
                 "/moonbase serverbroadcast <server[,server...]> <message>",
                 "Broadcast a message to the players on one or more servers.",
                 "sbc", "sbcast");
-        add(specs, rootChildren, "clearchat", "clearchat", Permissions.command("clearchat"),
+        add(specs, rootChildren, rootSyntax, "clearchat", "clearchat", Permissions.command("clearchat"),
                 new ClearChatCommand(networkMessages, channels, access, responses),
                 "/moonbase clearchat <channel>",
                 "Clear chat on your server or across the network.");
-        add(specs, rootChildren, "socialspy", "socialspy", Permissions.command("socialspy"),
+        add(specs, rootChildren, rootSyntax, "socialspy", "socialspy", Permissions.command("socialspy"),
                 new SocialSpyCommand(spies, responses),
                 "/moonbase socialspy [on|off]",
                 "Toggle social spy to view eligible messages you would otherwise miss. Use on or off to set it explicitly.",
@@ -223,7 +246,7 @@ public final class CommandRegistrar {
                 throw new IllegalArgumentException("Configured channel " + channel.id()
                         + " conflicts with an Moonbase utility command");
             }
-            add(specs, rootChildren, "global", channel.id(), channel.id(), Permissions.command("channel"),
+            add(specs, rootChildren, rootSyntax, "global", channel.id(), channel.id(), Permissions.command("channel"),
                     new QuickChannelCommand(channel, channelCommand, chat, responses),
                     "/moonbase " + channel.id() + " [message]",
                     "Switch to the " + channel.displayName()
@@ -231,6 +254,7 @@ public final class CommandRegistrar {
                     channel.aliases().toArray(String[]::new));
         }
 
+        rootSyntax.put("reload", "reload");
         putRoot(rootChildren, new MoonbaseCommand.Child(
                 "reload",
                 Permissions.command("reload"),
@@ -239,8 +263,11 @@ public final class CommandRegistrar {
                         "/moonbase reload",
                         "Reload Moonbase's runtime configuration.",
                         List.of())));
+        LinkedHashMap<String, String> rootPermissions = new LinkedHashMap<>();
+        rootChildren.values().forEach(child -> rootPermissions.put(child.name(), child.permission()));
         specs.add(new CommandSpec("moonbase", "", new MoonbaseCommand(
-                List.copyOf(rootChildren.values()), version, responses), List.of(), "moonbase"));
+                List.copyOf(rootChildren.values()), version, responses), List.of(), "moonbase",
+                java.util.Collections.unmodifiableMap(rootSyntax), Map.copyOf(rootPermissions)));
         return List.copyOf(specs);
     }
 
@@ -256,6 +283,7 @@ public final class CommandRegistrar {
     private static void add(
             List<CommandSpec> specs,
             Map<String, MoonbaseCommand.Child> rootChildren,
+            Map<String, String> rootSyntax,
             String standaloneName,
             String rootName,
             String permission,
@@ -264,13 +292,14 @@ public final class CommandRegistrar {
             String description,
             String... aliases
     ) {
-        add(specs, rootChildren, standaloneName, standaloneName, rootName, permission, command, usage, description,
-                aliases);
+        add(specs, rootChildren, rootSyntax, standaloneName, standaloneName, rootName, permission, command, usage,
+                description, aliases);
     }
 
     private static void add(
             List<CommandSpec> specs,
             Map<String, MoonbaseCommand.Child> rootChildren,
+            Map<String, String> rootSyntax,
             String syntax,
             String standaloneName,
             String rootName,
@@ -281,6 +310,7 @@ public final class CommandRegistrar {
             String... aliases
     ) {
         specs.add(new CommandSpec(standaloneName, permission, command, List.of(aliases), syntax));
+        rootSyntax.put(rootName.toLowerCase(java.util.Locale.ROOT), syntax);
         ArrayList<String> helpAliases = new ArrayList<>();
         helpAliases.add(standaloneName);
         helpAliases.addAll(List.of(aliases));
@@ -325,6 +355,13 @@ public final class CommandRegistrar {
                 return invocation.source().hasPermission(permission)
                         ? command.suggest(invocation)
                         : List.of();
+            }
+
+            @Override
+            public CompletableFuture<List<String>> suggestAsync(Invocation invocation) {
+                return invocation.source().hasPermission(permission)
+                        ? command.suggestAsync(invocation)
+                        : CompletableFuture.completedFuture(List.of());
             }
         };
     }

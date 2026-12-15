@@ -514,6 +514,23 @@ backend:
   server-memory: '<gray>Java heap in use: <used> MiB, max: <max> MiB.</gray>'
   motd: '<gray>No message of the day has been configured.</gray>'
   rules: '<gray>No rules have been configured.</gray>'
+  # /help, one chat line per line. The first line gets the response prefix.
+  help: |-
+    <gray>Basic commands</gray>
+    <click:suggest_command:"/msg "><hover:show_text:"Click to fill in /msg"><green>/msg <player> <message></green></hover></click> <gray>Message a player</gray>
+    <click:suggest_command:"/r "><hover:show_text:"Click to fill in /r"><green>/r <message></green></hover></click> <gray>Reply to your last message</gray>
+    <click:suggest_command:"/mail send "><hover:show_text:"Click to fill in /mail send"><green>/mail send <player> <message></green></hover></click> <gray>Mail an offline player</gray>
+    <click:run_command:"/mail read"><hover:show_text:"Click to run /mail read"><green>/mail read</green></hover></click> <gray>Read your mail</gray>
+    <click:suggest_command:"/tpa "><hover:show_text:"Click to fill in /tpa"><green>/tpa <player></green></hover></click> <gray>Ask to teleport to a player</gray>
+    <click:suggest_command:"/tpahere "><hover:show_text:"Click to fill in /tpahere"><green>/tpahere <player></green></hover></click> <gray>Ask a player to come to you</gray>
+    <click:run_command:/tpaccept><hover:show_text:"Click to run /tpaccept"><green>/tpaccept</green></hover></click> <gray>/</gray> <click:run_command:/tpdeny><hover:show_text:"Click to run /tpdeny"><green>/tpdeny</green></hover></click> <gray>Answer a teleport request</gray>
+    <click:run_command:/spawn><hover:show_text:"Click to run /spawn"><green>/spawn</green></hover></click> <gray>/</gray> <click:run_command:/back><hover:show_text:"Click to run /back"><green>/back</green></hover></click> <gray>Go to spawn, or back to where you were</gray>
+    <click:suggest_command:"/sethome "><hover:show_text:"Click to fill in /sethome"><green>/sethome [name]</green></hover></click> <gray>/</gray> <click:run_command:/homes><hover:show_text:"Click to run /homes"><green>/homes</green></hover></click> <gray>Save a home, then list them</gray>
+    <click:suggest_command:"/home "><hover:show_text:"Click to fill in /home"><green>/home [name]</green></hover></click> <gray>Teleport to a home</gray>
+    <click:run_command:/warps><hover:show_text:"Click to run /warps"><green>/warps</green></hover></click> <gray>List the server's warps</gray>
+    <click:run_command:/list><hover:show_text:"Click to run /list"><green>/list</green></hover></click> <gray>/</gray> <click:suggest_command:"/seen "><hover:show_text:"Click to fill in /seen"><green>/seen <player></green></hover></click> <gray>See who is online, or when someone was</gray>
+    <click:run_command:/playtime><hover:show_text:"Click to run /playtime"><green>/playtime</green></hover></click> <gray>See how long you have played</gray>
+    <click:run_command:/rules><hover:show_text:"Click to run /rules"><green>/rules</green></hover></click> <gray>Read the server rules</gray>
 
   # /suicide
   suicide: '<gray>You took your own life.</gray>'

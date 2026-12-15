@@ -2,6 +2,7 @@ package dev.tkkr.moonbase.utility;
 
 import com.mojang.brigadier.arguments.ArgumentType;
 import com.mojang.brigadier.builder.ArgumentBuilder;
+import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.builder.RequiredArgumentBuilder;
 import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.context.ParsedCommandNode;
@@ -14,15 +15,17 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.BiFunction;
+import java.util.function.Function;
 import java.util.function.Predicate;
 
 /**
  * Builds the named Brigadier argument nodes for a command from {@link CommandSyntax}, for any platform's command
  * source type. Every slot but the last reads one word; the last reads the rest of the line, so the command still
  * receives and validates any extra arguments. A platform that cannot read a slot as one word ends the chain there with
- * a rest-of-line node. Every node asks the server for suggestions.
+ * a rest-of-line node named after the slots it covers. Every node asks the server for suggestions.
  */
 public final class CommandTree {
     /** A platform's argument types and suggestion wrapper. */
@@ -44,6 +47,11 @@ public final class CommandTree {
          * caller keeps only candidates that match it.
          */
         List<String> values(S source, List<String> typed, String partial);
+
+        /** Returns the same candidates later, for platforms whose suggestions need storage or the network. */
+        default CompletableFuture<List<String>> valuesAsync(S source, List<String> typed, String partial) {
+            return CompletableFuture.completedFuture(values(source, typed, partial));
+        }
     }
 
     @FunctionalInterface
@@ -56,21 +64,102 @@ public final class CommandTree {
 
     /**
      * Adds the argument chain for {@code syntax}, an alias {@link CommandSyntax} knows, under {@code parent}.
-     * {@code requirement}, when not null, guards the first argument node. Adds nothing for a command without
-     * arguments.
+     * {@code requirement}, when not null, guards the first argument node, or each subcommand literal of a command with
+     * {@link CommandSyntax#branches(String) branches}. Adds nothing for a command without arguments. A subcommand
+     * reaches {@code executor} as the first argument, as if it had been typed as one.
      */
     public static <S> void attach(ArgumentBuilder<S, ?> parent, String syntax, Arguments<S> arguments,
                                   Predicate<S> requirement, Values<S> values, Executor<S> executor) {
-        List<CommandSyntax.Slot> slots = CommandSyntax.slots(syntax);
+        Map<String, String> subcommands = CommandSyntax.subcommands(syntax);
+        if (!subcommands.isEmpty()) {
+            attachSubcommands(parent, subcommands, arguments, name -> requirement, values, executor);
+            return;
+        }
+        Map<String, List<CommandSyntax.Slot>> branches = CommandSyntax.branches(syntax);
+        if (branches.isEmpty()) {
+            RequiredArgumentBuilder<S, ?> chain = chain(CommandSyntax.slots(syntax), 0, arguments, values, executor);
+            if (chain != null) {
+                if (requirement != null) {
+                    chain.requires(requirement);
+                }
+                parent.then(chain);
+            }
+            return;
+        }
+        branches.forEach((name, slots) -> {
+            Executor<S> branch = (context, args) -> executor.run(context, prepend(name, args));
+            LiteralArgumentBuilder<S> literal = LiteralArgumentBuilder.<S>literal(name)
+                    .executes(context -> branch.run(context, arguments(context)));
+            if (requirement != null) {
+                literal.requires(requirement);
+            }
+            RequiredArgumentBuilder<S, ?> chain = chain(slots, 1, arguments, values, branch);
+            if (chain != null) {
+                literal.then(chain);
+            }
+            parent.then(literal);
+        });
+    }
+
+    /**
+     * Adds a literal under {@code parent} for each of {@code subcommands}, followed by the arguments of the syntax it
+     * maps to, as {@link #attach} builds them. {@code requirement} gives each literal's requirement, or null for none.
+     * The subcommand reaches {@code values} and {@code executor} as the first argument.
+     */
+    public static <S> void attachSubcommands(ArgumentBuilder<S, ?> parent, Map<String, String> subcommands,
+                                             Arguments<S> arguments, Function<String, Predicate<S>> requirement,
+                                             Values<S> values, Executor<S> executor) {
+        subcommands.forEach((name, syntax) -> {
+            Executor<S> run = (context, args) -> executor.run(context, prepend(name, args));
+            LiteralArgumentBuilder<S> literal = LiteralArgumentBuilder.<S>literal(name)
+                    .executes(context -> run.run(context, arguments(context)));
+            Predicate<S> required = requirement.apply(name);
+            if (required != null) {
+                literal.requires(required);
+            }
+            attach(literal, syntax, arguments, null, prefixed(name, values), run);
+            parent.then(literal);
+        });
+    }
+
+    private static <S> Values<S> prefixed(String name, Values<S> values) {
+        return new Values<>() {
+            @Override
+            public List<String> values(S source, List<String> typed, String partial) {
+                return values.values(source, with(name, typed), partial);
+            }
+
+            @Override
+            public CompletableFuture<List<String>> valuesAsync(S source, List<String> typed, String partial) {
+                return values.valuesAsync(source, with(name, typed), partial);
+            }
+        };
+    }
+
+    private static List<String> with(String first, List<String> rest) {
+        List<String> typed = new ArrayList<>(rest.size() + 1);
+        typed.add(first);
+        typed.addAll(rest);
+        return List.copyOf(typed);
+    }
+
+    /**
+     * Builds the argument nodes for {@code slots}, which follow {@code offset} words after the command literal, and
+     * returns the first, or null when there are none.
+     */
+    private static <S> RequiredArgumentBuilder<S, ?> chain(List<CommandSyntax.Slot> slots, int offset,
+                                                          Arguments<S> arguments, Values<S> values,
+                                                          Executor<S> executor) {
         int end = 0;
         while (end < slots.size() - 1 && arguments.word(slots.get(end)) != null) {
             end++;
         }
         RequiredArgumentBuilder<S, ?> next = null;
         for (int index = Math.min(end, slots.size() - 1); index >= 0; index--) {
-            int depth = index;
+            int depth = offset + index;
             ArgumentType<?> type = index == end ? arguments.greedy() : arguments.word(slots.get(index));
-            RequiredArgumentBuilder<S, ?> node = RequiredArgumentBuilder.<S, Object>argument(slots.get(index).name(),
+            RequiredArgumentBuilder<S, ?> node = RequiredArgumentBuilder.<S, Object>argument(
+                            index == end ? restName(slots.subList(index, slots.size())) : slots.get(index).name(),
                             cast(type))
                     .suggests(arguments.suggestions((source, builder) -> suggest(source, builder, depth, values)))
                     .executes(context -> executor.run(context, arguments(context)));
@@ -79,12 +168,22 @@ public final class CommandTree {
             }
             next = node;
         }
-        if (next != null) {
-            if (requirement != null) {
-                next.requires(requirement);
-            }
-            parent.then(next);
-        }
+        return next;
+    }
+
+    /**
+     * Names a rest-of-line node after every slot it reads. Clients wrap a node's name in angle brackets, so a node that
+     * ends the chain early still shows each argument, such as {@code <servers> <message>}.
+     */
+    private static String restName(List<CommandSyntax.Slot> slots) {
+        return String.join("> <", slots.stream().map(CommandSyntax.Slot::name).toList());
+    }
+
+    private static String[] prepend(String first, String[] rest) {
+        String[] args = new String[rest.length + 1];
+        args[0] = first;
+        System.arraycopy(rest, 0, args, 1, rest.length);
+        return args;
     }
 
     @SuppressWarnings("unchecked")
@@ -143,12 +242,13 @@ public final class CommandTree {
         String partial = remaining[remaining.length - 1];
         SuggestionsBuilder offset = builder.createOffset(input.length() - partial.length());
         String lower = partial.toLowerCase(Locale.ROOT);
-        List<String> candidates = values.values(source, List.copyOf(typed), partial);
-        if (candidates != null) {
-            candidates.stream().distinct().filter(value -> matches(value.toLowerCase(Locale.ROOT), lower))
-                    .forEach(offset::suggest);
-        }
-        return offset.buildFuture();
+        return values.valuesAsync(source, List.copyOf(typed), partial).thenApply(candidates -> {
+            if (candidates != null) {
+                candidates.stream().distinct().filter(value -> matches(value.toLowerCase(Locale.ROOT), lower))
+                        .forEach(offset::suggest);
+            }
+            return offset.build();
+        });
     }
 
     /** Matches by prefix, and also by the path of a namespaced ID, so {@code dia} offers {@code minecraft:diamond}. */

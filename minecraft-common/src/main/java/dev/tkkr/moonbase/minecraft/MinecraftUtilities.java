@@ -347,6 +347,11 @@ public final class MinecraftUtilities implements UtilityCommands.Platform<Server
             case ENCHANTMENT -> game.server.registryAccess().lookupOrThrow(Registries.ENCHANTMENT).keySet().stream()
                     .map(Identifier::toString).sorted().forEach(values::add);
             case WORLD -> game.server.getAllLevels().forEach(level -> values.add(level.dimension().identifier().toString()));
+            case GROUP -> {
+                if (game.chat != null) {
+                    values.addAll(game.chat.groupNames(player));
+                }
+            }
             default -> {
             }
         }

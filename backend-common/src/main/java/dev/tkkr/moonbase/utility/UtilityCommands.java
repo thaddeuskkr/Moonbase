@@ -40,7 +40,7 @@ public final class UtilityCommands<P> {
      * The vanilla command stays available as {@code /minecraft:<name>}.
      */
     public static final List<String> VANILLA_OVERRIDES = List.of(
-            "gamemode", "give", "time", "weather", "clear", "xp", "enchant", "tp", "list");
+            "gamemode", "give", "time", "weather", "clear", "xp", "enchant", "tp", "list", "help");
     public static final Set<String> NETWORK_ACTIVITY_COMMANDS = Set.of(
             "playtime", "playtimetop", "ptop", "seen", "list", "online", "playerlist", "plist", "who", "ping", "pong",
             "whois");
@@ -54,8 +54,8 @@ public final class UtilityCommands<P> {
             "fly", "flyspeed", "fspeed", "walkspeed", "wspeed", "speed", "heal", "feed", "eat", "repair", "fix",
             "extinguish", "ext", "lightning", "smite", "shock", "strike", "thor", "invuln", "god", "godmode", "tgm",
             "enderchest", "ec", "echest", "workbench", "wb", "craft", "wbench", "anvil", "grindstone", "stonecutter",
-            "cartographytable", "carttable", "smithingtable", "smithtable", "loom", "wastebin", "disposal", "trash",
-            "top", "near", "nearby", "bed", "rules", "motd", "suicide",
+            "cartographytable", "carttable", "smithingtable", "smithtable", "loom", "wastebin", "disposal", "trash", "bin",
+            "top", "near", "nearby", "bed", "rules", "motd", "help", "suicide",
             "playtime", "playtimetop", "ptop", "seen", "list", "online", "playerlist", "plist", "who", "ping", "pong",
             "whois",
             "depth", "height", "compass", "direction",
@@ -177,6 +177,33 @@ public final class UtilityCommands<P> {
         private Feedback(String key, String fallback) {
             this(key, fallback, Map.of());
         }
+    }
+
+    /** The standalone fallback for {@code help}: one line per message, so each line closes its own tags. */
+    public static final String HELP = String.join("\n",
+            "<gray>Basic commands</gray>",
+            help(ClickArguments.suggest("/msg ", "/msg <player> <message>", "green"), "Message a player"),
+            help(ClickArguments.suggest("/r ", "/r <message>", "green"), "Reply to your last message"),
+            help(ClickArguments.suggest("/mail send ", "/mail send <player> <message>", "green"),
+                    "Mail an offline player"),
+            help(ClickArguments.run("/mail read", "green"), "Read your mail"),
+            help(ClickArguments.suggest("/tpa ", "/tpa <player>", "green"), "Ask to teleport to a player"),
+            help(ClickArguments.suggest("/tpahere ", "/tpahere <player>", "green"), "Ask a player to come to you"),
+            help(ClickArguments.run("/tpaccept", "green") + " <gray>/</gray> " + ClickArguments.run("/tpdeny", "green"),
+                    "Answer a teleport request"),
+            help(ClickArguments.run("/spawn", "green") + " <gray>/</gray> " + ClickArguments.run("/back", "green"),
+                    "Go to spawn, or back to where you were"),
+            help(ClickArguments.suggest("/sethome ", "/sethome [name]", "green") + " <gray>/</gray> "
+                    + ClickArguments.run("/homes", "green"), "Save a home, then list them"),
+            help(ClickArguments.suggest("/home ", "/home [name]", "green"), "Teleport to a home"),
+            help(ClickArguments.run("/warps", "green"), "List the server's warps"),
+            help(ClickArguments.run("/list", "green") + " <gray>/</gray> " + ClickArguments.suggest("/seen ",
+                    "/seen <player>", "green"), "See who is online, or when someone was"),
+            help(ClickArguments.run("/playtime", "green"), "See how long you have played"),
+            help(ClickArguments.run("/rules", "green"), "Read the server rules"));
+
+    private static String help(String command, String description) {
+        return command + " <gray>" + description + "</gray>";
     }
 
     private static final Feedback BED_MISSING = new Feedback("bed-missing",
@@ -368,6 +395,7 @@ public final class UtilityCommands<P> {
                 case "motd" -> lines(player, utilities().motd(), "motd",
                         "<gray>No message of the day has been configured.</gray>");
                 case "rules" -> lines(player, utilities().rules(), "rules", "<gray>No rules have been configured.</gray>");
+                case "help" -> help(player);
                 case "repair" -> gameplay(player, player, command, new Outcomes(player, 1));
                 case "enderchest", "workbench", "anvil", "grindstone", "stonecutter", "cartographytable",
                         "smithingtable", "loom", "wastebin" -> openMenu(player, command);
@@ -1173,6 +1201,16 @@ public final class UtilityCommands<P> {
         double x = from.x() - to.x();
         double z = from.z() - to.z();
         return !from.world().equals(to.world()) || x * x + z * z > 0.25 || Math.abs(from.y() - to.y()) > 1.5;
+    }
+
+    /** Sends each line of the {@code help} template, with the response prefix on the first. */
+    private void help(P player) {
+        BackendSettings current = settings.get();
+        String[] lines = current.messages().getOrDefault("help", HELP).split("\n", -1);
+        Map<String, String> values = Map.of("name", platform.name(player));
+        for (int index = 0; index < lines.length; index++) {
+            platform.message(player, index == 0 ? current.prefix() : "", lines[index], values);
+        }
     }
 
     private void lines(P player, List<String> lines, String key, String fallback) {
@@ -2086,7 +2124,7 @@ public final class UtilityCommands<P> {
             case "wb", "craft", "wbench" -> "workbench";
             case "carttable" -> "cartographytable";
             case "smithtable" -> "smithingtable";
-            case "disposal", "trash" -> "wastebin";
+            case "disposal", "trash", "bin" -> "wastebin";
             case "nearby" -> "near";
             case "online", "playerlist", "plist", "who" -> "list";
             case "pong" -> "ping";

@@ -10,6 +10,7 @@ import org.yaml.snakeyaml.nodes.MappingNode;
 import org.yaml.snakeyaml.nodes.Node;
 import org.yaml.snakeyaml.nodes.NodeTuple;
 import org.yaml.snakeyaml.nodes.ScalarNode;
+import org.yaml.snakeyaml.nodes.SequenceNode;
 import org.yaml.snakeyaml.representer.Representer;
 
 import java.io.IOException;
@@ -25,11 +26,13 @@ import java.util.Map;
 record YamlDefaults(Path path, String contents, boolean changed) {
     /**
      * Earlier bundled values, by file and dotted key. A value still equal to its earlier default was never
-     * customised, so it is replaced with the current default.
+     * customised, so it is replaced with the current default. A list of plain values is written as
+     * {@code [a, b, c]}.
      */
     private static final Map<String, Map<String, String>> SUPERSEDED = Map.of("config.yml", Map.of(
             "formats.social-spy", "<color:#767676><bold>SS</bold> [<target> @ <server>]</color> "
-                    + "<prefix><name><suffix><color:#767676><bold>»</bold></color> <message>"),
+                    + "<prefix><name><suffix><color:#767676><bold>»</bold></color> <message>",
+            "utilities.vanilla-overrides", "[gamemode, give, time, weather, clear, xp, enchant, tp, list]"),
             "messages.yml", Map.ofEntries(
             Map.entry("root.status-help",
                     "<gray>Use <green>/moonbase help</green> to view available commands.</gray>"),
@@ -306,9 +309,25 @@ record YamlDefaults(Path path, String contents, boolean changed) {
                     && scalar.getValue().equals(superseded.get(path))) {
                 tuples.set(index, new NodeTuple(tuple.getKeyNode(), replacement));
                 changed = true;
+            } else if (tuple.getValueNode() instanceof SequenceNode sequence && replacement instanceof SequenceNode
+                    && superseded.containsKey(path) && superseded.get(path).equals(plainList(sequence))) {
+                tuples.set(index, new NodeTuple(tuple.getKeyNode(), replacement));
+                changed = true;
             }
         }
         return changed;
+    }
+
+    /** Writes a list of plain values as {@code [a, b, c]}, or returns null when it holds anything else. */
+    private static String plainList(SequenceNode sequence) {
+        var values = new java.util.ArrayList<String>();
+        for (Node item : sequence.getValue()) {
+            if (!(item instanceof ScalarNode scalar)) {
+                return null;
+            }
+            values.add(scalar.getValue());
+        }
+        return "[" + String.join(", ", values) + "]";
     }
 
     private static boolean addMissing(MappingNode current, MappingNode defaults) throws IOException {

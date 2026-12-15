@@ -546,17 +546,41 @@ public final class GroupCommand implements SimpleCommand {
 
     @Override
     public List<String> suggest(Invocation invocation) {
+        return suggestAsync(invocation).join();
+    }
+
+    /**
+     * Suggests the action, then visible players for {@code invite} and the groups the player may see for
+     * {@code join}. Pending invitations have no lookup by player, so {@code accept} offers nothing.
+     */
+    @Override
+    public CompletableFuture<List<String>> suggestAsync(Invocation invocation) {
         String[] args = invocation.arguments();
         if (args.length <= 1) {
             String prefix = args.length == 0 ? "" : args[0].toLowerCase(Locale.ROOT);
-            return List.of("create", "list", "join", "invite", "accept", "leave", "chat").stream()
-                    .filter(value -> value.startsWith(prefix)).toList();
+            return CompletableFuture.completedFuture(
+                    List.of("create", "list", "join", "invite", "accept", "leave", "chat").stream()
+                            .filter(value -> value.startsWith(prefix)).toList());
         }
-        if (args.length == 2 && args[0].equalsIgnoreCase("invite")) {
-            String prefix = args[1].toLowerCase(Locale.ROOT);
-            return proxy.getAllPlayers().stream().map(Player::getUsername)
-                    .filter(name -> name.toLowerCase(Locale.ROOT).startsWith(prefix)).toList();
+        if (args.length != 2 || !(invocation.source() instanceof Player player)) {
+            return CompletableFuture.completedFuture(List.of());
         }
-        return List.of();
+        String prefix = args[1].toLowerCase(Locale.ROOT);
+        return switch (args[0].toLowerCase(Locale.ROOT)) {
+            case "invite" -> CompletableFuture.completedFuture(proxy.getAllPlayers().stream()
+                    .filter(target -> target != player && chat.canSee(player, target))
+                    .map(Player::getUsername)
+                    .filter(name -> name.toLowerCase(Locale.ROOT).startsWith(prefix))
+                    .sorted(String.CASE_INSENSITIVE_ORDER)
+                    .toList());
+            case "join" -> repository.listGroups(isGroupAdmin(player))
+                    .thenApply(groups -> groups.stream().map(Group::name)
+                            .filter(name -> name.toLowerCase(Locale.ROOT).startsWith(prefix))
+                            .sorted(String.CASE_INSENSITIVE_ORDER)
+                            .toList())
+                    .exceptionally(error -> List.of())
+                    .toCompletableFuture();
+            default -> CompletableFuture.completedFuture(List.of());
+        };
     }
 }

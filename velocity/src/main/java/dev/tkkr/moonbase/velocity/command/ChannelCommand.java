@@ -24,15 +24,18 @@ public final class ChannelCommand implements SimpleCommand {
     private final PlayerStateService states;
     private final BiPredicate<Player, String> hasPermission;
     private final ResponseService responses;
+    private final BiPredicate<Player, Player> visible;
 
+    /** {@code visible} decides which players a viewer is offered, so vanished players stay hidden. */
     public ChannelCommand(
             ProxyServer proxy,
             ChannelRegistry channels,
             PlayerStateService states,
             VelocityAccessController access,
-            ResponseService responses
+            ResponseService responses,
+            BiPredicate<Player, Player> visible
     ) {
-        this(proxy, channels, states, access::hasPermission, responses);
+        this(proxy, channels, states, access::hasPermission, responses, visible);
     }
 
     ChannelCommand(
@@ -42,11 +45,23 @@ public final class ChannelCommand implements SimpleCommand {
             BiPredicate<Player, String> hasPermission,
             ResponseService responses
     ) {
+        this(proxy, channels, states, hasPermission, responses, (viewer, target) -> true);
+    }
+
+    private ChannelCommand(
+            ProxyServer proxy,
+            ChannelRegistry channels,
+            PlayerStateService states,
+            BiPredicate<Player, String> hasPermission,
+            ResponseService responses,
+            BiPredicate<Player, Player> visible
+    ) {
         this.proxy = proxy;
         this.channels = channels;
         this.states = states;
         this.hasPermission = hasPermission;
         this.responses = responses;
+        this.visible = visible;
     }
 
     @Override
@@ -145,6 +160,7 @@ public final class ChannelCommand implements SimpleCommand {
                 && invocation.source().hasPermission(Permissions.CHANNEL_OTHERS)) {
             String prefix = arguments[1].toLowerCase(Locale.ROOT);
             return proxy.getAllPlayers().stream()
+                    .filter(target -> !(invocation.source() instanceof Player viewer) || visible.test(viewer, target))
                     .map(Player::getUsername)
                     .filter(name -> name.toLowerCase(Locale.ROOT).startsWith(prefix))
                     .sorted(String.CASE_INSENSITIVE_ORDER)

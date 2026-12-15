@@ -36,7 +36,14 @@ public final class CommandSyntax {
         /** A loaded world. */
         WORLD,
         /** One or more proxy server names separated by commas, which Brigadier's plain word cannot hold. */
-        SERVERS
+        SERVERS,
+        /** A chat group the sender can see. Group names fit a plain word. */
+        GROUP,
+        /**
+         * A chat channel. Standalone servers offer the slot's choices, their fixed channels; Velocity offers the
+         * channels it has configured that the sender may use.
+         */
+        CHANNEL
     }
 
     public record Slot(String name, Kind kind, List<String> choices) {
@@ -55,11 +62,14 @@ public final class CommandSyntax {
          */
         public boolean plainWord() {
             return switch (kind) {
-                case CHOICE, PLAYER, TARGET, VALUE -> !COORDINATES.contains(name);
+                case CHOICE, PLAYER, TARGET, VALUE, GROUP, CHANNEL -> !COORDINATES.contains(name);
                 default -> false;
             };
         }
     }
+
+    /** The syntax of {@code /moonbase help [command]} on Velocity. */
+    public static final String MOONBASE_HELP = "moonbase-help";
 
     private static final Set<String> COORDINATES = Set.of("x", "y", "z", "yaw|world", "pitch", "player|x", "player|y",
             "player:");
@@ -103,8 +113,6 @@ public final class CommandSyntax {
                     Slot.of("player|levels", Kind.TARGET), Slot.of("levels", Kind.VALUE))),
             Map.entry("enchant", List.of(Slot.of("enchantment", Kind.ENCHANTMENT), Slot.of("level", Kind.VALUE))),
             Map.entry("itemname", List.of(Slot.of("name", Kind.TEXT))),
-            Map.entry("itemlore", List.of(Slot.choice("add|set|clear", "add", "set", "clear"),
-                    Slot.of("line|text", Kind.VALUE), Slot.of("text", Kind.TEXT))),
             Map.entry("home", List.of(Slot.of("home", Kind.HOME))),
             Map.entry("delhome", List.of(Slot.of("home", Kind.HOME))),
             Map.entry("sethome", List.of(Slot.of("name", Kind.VALUE))),
@@ -155,34 +163,88 @@ public final class CommandSyntax {
             Map.entry("ignore", List.of(PLAYER)),
             Map.entry("socialspy", List.of(new Slot("on|off", Kind.CHOICE, TOGGLE))),
             Map.entry("vanish", List.of(new Slot("on|off", Kind.CHOICE, TOGGLE))),
-            Map.entry("channel", List.of(Slot.of("channel", Kind.VALUE), TARGET)),
-            Map.entry("clearchat", List.of(Slot.of("channel", Kind.VALUE))),
-            Map.entry("group", List.of(Slot.choice("action", "create", "list", "join", "invite", "accept", "leave", "chat"),
-                    Slot.of("name|player", Kind.VALUE), Slot.of("password", Kind.VALUE))),
-            Map.entry("mail", List.of(Slot.choice("read|send|clear", "read", "send", "clear"),
-                    Slot.of("page|player|number", Kind.VALUE), Slot.of("message", Kind.TEXT))),
-            Map.entry("moonbase", List.of(Slot.choice("command", "help", "reload"), Slot.of("args", Kind.TEXT))));
+            Map.entry("channel", List.of(new Slot("channel", Kind.CHANNEL, List.of("local", "global", "group")), TARGET)),
+            Map.entry("clearchat", List.of(new Slot("channel", Kind.CHANNEL, List.of("local", "global")))),
+            Map.entry("moonbase", List.of(Slot.choice("command", "help", "reload"), Slot.of("args", Kind.TEXT))),
+            Map.entry(MOONBASE_HELP, List.of(Slot.of("command", Kind.VALUE))));
+
+    /**
+     * Commands whose first argument chooses a subcommand with its own arguments. Platforms register each subcommand as
+     * a literal, so clients show {@code /group invite <player>} rather than one argument list shared by every action.
+     */
+    private static final Map<String, Map<String, List<Slot>>> BRANCHES = Map.of(
+            "mail", ordered(
+                    Map.entry("read", List.of(Slot.of("page", Kind.VALUE))),
+                    Map.entry("send", List.of(PLAYER, Slot.of("message", Kind.TEXT))),
+                    Map.entry("clear", List.of(Slot.choice("all|read|number", "all", "read")))),
+            "itemlore", ordered(
+                    Map.entry("add", List.of(Slot.of("text", Kind.TEXT))),
+                    Map.entry("set", List.of(Slot.of("line", Kind.VALUE), Slot.of("text", Kind.TEXT))),
+                    Map.entry("clear", List.of())),
+            "group", ordered(
+            Map.entry("create", List.of(Slot.of("name", Kind.VALUE), Slot.of("password", Kind.VALUE))),
+            Map.entry("list", List.of()),
+            Map.entry("join", List.of(Slot.of("group", Kind.GROUP), Slot.of("password", Kind.VALUE))),
+            Map.entry("invite", List.of(PLAYER)),
+            Map.entry("accept", List.of(Slot.of("group", Kind.GROUP))),
+            Map.entry("leave", List.of()),
+            Map.entry("chat", List.of(Slot.of("message", Kind.TEXT)))));
+
+    /**
+     * Commands whose first argument names another command, which takes that command's own arguments. Velocity builds
+     * its {@code /moonbase} subcommands from the commands it registers instead.
+     */
+    private static final Map<String, Map<String, String>> SUBCOMMANDS = Map.of("moonbase", ordered(
+            Map.entry("help", "help"), Map.entry("reload", "reload"), Map.entry("channel", "channel"),
+            Map.entry("message", "message"), Map.entry("reply", "reply"), Map.entry("me", "me"),
+            Map.entry("group", "group"), Map.entry("groupchat", "groupchat"), Map.entry("ignore", "ignore"),
+            Map.entry("dmtoggle", "dmtoggle"), Map.entry("broadcast", "broadcast"), Map.entry("clearchat", "clearchat"),
+            Map.entry("socialspy", "socialspy"), Map.entry("global", "global"), Map.entry("local", "local"),
+            Map.entry("mail", "mail")));
 
     /** Commands that take no arguments at all. Anything not listed here or in {@link #SLOTS} keeps a free-form tail. */
-    private static final Set<String> NO_ARGUMENTS = Set.of("back", "bed", "top", "bottom", "jump", "list",
-            "near", "motd", "rules", "repair", "more", "hat", "serverinfo", "compass", "depth", "dmtoggle",
+    private static final Set<String> NO_ARGUMENTS = Set.of("reload", "back", "bed", "top", "bottom", "jump", "list",
+            "near", "motd", "rules", "help", "repair", "more", "hat", "serverinfo", "compass", "depth", "dmtoggle",
             "enderchest", "workbench", "anvil", "grindstone", "stonecutter", "cartographytable", "smithingtable", "loom",
             "wastebin", "suicide");
 
     private CommandSyntax() {
     }
 
-    /** Returns the argument slots shown for {@code alias}, in order. */
+    /**
+     * Returns the argument slots shown for {@code alias}, in order, or none for a command with
+     * {@link #branches(String) branches}, whose slots depend on the subcommand.
+     */
     public static List<Slot> slots(String alias) {
         String command = command(alias);
+        if (BRANCHES.containsKey(command)) {
+            return List.of();
+        }
         List<Slot> slots = NO_ARGUMENTS.contains(command) ? List.of() : SLOTS.getOrDefault(command, List.of(GENERIC));
         return IMPLIED.contains(alias) && !slots.isEmpty() ? slots.subList(1, slots.size()) : slots;
     }
 
+    /**
+     * Returns the subcommands of {@code alias} in display order, each with the slots that follow it, or an empty map
+     * when its arguments are one list from {@link #slots(String)}. {@link #slot(String, List)} still describes every
+     * argument, counting the subcommand as the first.
+     */
+    public static Map<String, List<Slot>> branches(String alias) {
+        return BRANCHES.getOrDefault(command(alias), Map.of());
+    }
+
+    /**
+     * Returns the subcommands of {@code alias} that name other commands, each with the syntax of its arguments, or an
+     * empty map. {@link #slot(String, List)} describes their arguments too.
+     */
+    public static Map<String, String> subcommands(String alias) {
+        return SUBCOMMANDS.getOrDefault(command(alias), Map.of());
+    }
+
     /** Returns the command that implements {@code alias}, utility or chat. */
     public static String command(String alias) {
-        return ChatCommandNames.COMMANDS.contains(alias) ? ChatCommandNames.canonical(alias)
-                : UtilityCommands.canonical(alias);
+        return ChatCommandNames.COMMANDS.contains(alias) || ChatCommandNames.PROXY_COMMANDS.contains(alias)
+                ? ChatCommandNames.canonical(alias) : UtilityCommands.canonical(alias);
     }
 
     /**
@@ -194,6 +256,23 @@ public final class CommandSyntax {
         List<String> args = IMPLIED.contains(alias) ? prepend("", typed) : typed;
         int index = args.size();
         String first = args.isEmpty() ? "" : args.getFirst().toLowerCase(Locale.ROOT);
+        Map<String, String> subcommands = SUBCOMMANDS.get(command);
+        if (subcommands != null && index > 0) {
+            String syntax = subcommands.get(first);
+            return syntax == null ? null : slot(syntax, args.subList(1, args.size()));
+        }
+        Map<String, List<Slot>> branches = BRANCHES.get(command);
+        if (branches != null) {
+            if (index == 0) {
+                return new Slot(String.join("|", branches.keySet()), Kind.CHOICE, List.copyOf(branches.keySet()));
+            }
+            List<Slot> slots = branches.get(first);
+            if (slots == null || slots.isEmpty()) {
+                return null;
+            }
+            return index - 1 < slots.size() ? slots.get(index - 1)
+                    : slots.getLast().kind() == Kind.TEXT ? slots.getLast() : null;
+        }
         switch (command) {
             case "speed" -> {
                 boolean typedKind = first.equals("walk") || first.equals("fly");
@@ -205,17 +284,6 @@ public final class CommandSyntax {
                 }
                 return index == (typedKind ? 2 : 1) ? TARGET : null;
             }
-            case "mail" -> {
-                if (index == 0) {
-                    return SLOTS.get("mail").getFirst();
-                }
-                return switch (first) {
-                    case "send" -> index == 1 ? PLAYER : index == 2 ? SLOTS.get("mail").get(2) : null;
-                    case "read" -> index == 1 ? Slot.of("page", Kind.VALUE) : null;
-                    case "clear" -> index == 1 ? Slot.choice("all|read|number", "all", "read") : null;
-                    default -> null;
-                };
-            }
             case "time" -> {
                 return index == 1 && first.equals("set") ? SLOTS.get("time").get(1) : index == 0 ? SLOTS.get("time").get(0) : null;
             }
@@ -225,29 +293,6 @@ public final class CommandSyntax {
                     return amount ? Slot.of("player|levels", Kind.TARGET) : TARGET;
                 }
                 return index == 2 && amount ? Slot.of("levels", Kind.VALUE) : index == 0 ? SLOTS.get("exp").getFirst() : null;
-            }
-            case "itemlore" -> {
-                if (index == 0) {
-                    return SLOTS.get("itemlore").getFirst();
-                }
-                return switch (first) {
-                    case "add" -> Slot.of("text", Kind.TEXT);
-                    case "set" -> index == 1 ? Slot.of("line", Kind.VALUE) : Slot.of("text", Kind.TEXT);
-                    default -> null;
-                };
-            }
-            case "group" -> {
-                if (index == 0) {
-                    return SLOTS.get("group").getFirst();
-                }
-                return switch (first) {
-                    case "create", "join" -> index == 1 ? Slot.of("name", Kind.VALUE)
-                            : index == 2 ? Slot.of("password", Kind.VALUE) : null;
-                    case "accept" -> index == 1 ? Slot.of("name", Kind.VALUE) : null;
-                    case "invite" -> index == 1 ? PLAYER : null;
-                    case "chat" -> Slot.of("message", Kind.TEXT);
-                    default -> null;
-                };
             }
             case "unlimited" -> {
                 return index == 0 ? new Slot("item|list|clear", Kind.ITEM, List.of("list", "clear")) : null;
@@ -294,6 +339,15 @@ public final class CommandSyntax {
 
     private static boolean isNumber(String value) {
         return value.matches("[~^]?-?\\d*(\\.\\d+)?") && !value.isEmpty();
+    }
+
+    @SafeVarargs
+    private static <V> Map<String, V> ordered(Map.Entry<String, V>... entries) {
+        var map = new java.util.LinkedHashMap<String, V>();
+        for (Map.Entry<String, V> entry : entries) {
+            map.put(entry.getKey(), entry.getValue());
+        }
+        return java.util.Collections.unmodifiableMap(map);
     }
 
     private static List<String> prepend(String value, List<String> values) {

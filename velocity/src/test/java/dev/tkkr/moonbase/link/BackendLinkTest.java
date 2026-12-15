@@ -11,6 +11,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -308,5 +309,19 @@ class BackendLinkTest {
         java.nio.file.Files.writeString(directory.resolve("config.properties"),
                 written.replace("teleport.delay-seconds=0", "teleport.delay-seconds=4"));
         assertEquals(4, dev.tkkr.moonbase.utility.UtilityDefaults.standalone(directory).utilities().teleport().delaySeconds());
+    }
+
+    @Test
+    void standaloneVanillaOverridesGainHelpOnlyWhenUnchanged(@org.junit.jupiter.api.io.TempDir java.nio.file.Path directory)
+            throws Exception {
+        var path = directory.resolve("config.properties");
+        java.nio.file.Files.writeString(path, "vanilla-overrides=gamemode,give,time,weather,clear,xp,enchant,tp,list\n");
+        assertTrue(dev.tkkr.moonbase.utility.UtilityDefaults.standalone(directory).overrides("help"));
+        assertTrue(java.nio.file.Files.readString(path).contains("vanilla-overrides=gamemode,give,time,weather,clear,xp,"
+                + "enchant,tp,list,help\n"));
+
+        java.nio.file.Files.writeString(path, "vanilla-overrides=gamemode,tp\n");
+        assertFalse(dev.tkkr.moonbase.utility.UtilityDefaults.standalone(directory).overrides("help"));
+        assertTrue(java.nio.file.Files.readString(path).startsWith("vanilla-overrides=gamemode,tp\n"));
     }
 }

@@ -114,6 +114,7 @@ class ConfigLoaderTest {
         assertEquals(fallback.formats.leave, bundled.formats.leave);
         assertEquals(fallback.formats.serverSwitch, bundled.formats.serverSwitch);
         assertEquals(fallback.announcements.settings(), bundled.announcements.settings());
+        assertEquals(dev.tkkr.moonbase.utility.UtilityCommands.HELP, bundled.messages.templates().get("backend.help"));
     }
 
     @Test
@@ -251,7 +252,8 @@ class ConfigLoaderTest {
         AppConfig configured = new ConfigLoader().load(directory);
         assertEquals(java.util.Set.of("gamemode"), configured.utilities.vanillaOverrides("creative"));
         assertTrue(configured.utilities.vanillaOverrides("minigames").isEmpty());
-        assertEquals(9, configured.utilities.vanillaOverrides("survival").size());
+        assertEquals(dev.tkkr.moonbase.utility.UtilityCommands.VANILLA_OVERRIDES.size(),
+                configured.utilities.vanillaOverrides("survival").size());
 
         Files.writeString(configPath, Files.readString(configPath).replace("creative: [gamemode]", "creative: [kill]"));
         assertThrows(IllegalArgumentException.class, () -> new ConfigLoader().load(directory));
@@ -447,6 +449,26 @@ class ConfigLoaderTest {
 
         assertEquals(new AppConfig.Formats().socialSpy, upgraded.formats.socialSpy);
         assertTrue(Files.readString(configPath).contains("<suffix> <color:#767676><bold>»</bold></color>"));
+    }
+
+    @Test
+    void unchangedEarlierVanillaOverridesGainHelpAndCustomListsAreKept() throws Exception {
+        new ConfigLoader().load(directory);
+        Path configPath = directory.resolve("config.yml");
+        String current = Files.readString(configPath);
+        Files.writeString(configPath, current.replaceFirst("(?m)^  vanilla-overrides: .*$",
+                "  vanilla-overrides: [gamemode, give, time, weather, clear, xp, enchant, tp, list]"));
+
+        AppConfig upgraded = new ConfigLoader().load(directory);
+
+        assertTrue(upgraded.utilities.vanillaOverrides("lobby").contains("help"));
+        assertTrue(Files.readString(configPath).contains("vanilla-overrides: [gamemode, give, time, weather, clear, "
+                + "xp, enchant, tp, list, help]"), Files.readString(configPath));
+
+        Files.writeString(configPath, Files.readString(configPath).replaceFirst("(?m)^  vanilla-overrides: .*$",
+                "  vanilla-overrides: [gamemode, tp]"));
+        assertEquals(java.util.Set.of("gamemode", "tp"),
+                new ConfigLoader().load(directory).utilities.vanillaOverrides("lobby"));
     }
 
     @Test

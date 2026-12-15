@@ -14,6 +14,7 @@ import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class UtilityCommandsFeedbackTest {
@@ -190,6 +191,33 @@ class UtilityCommandsFeedbackTest {
 
         assertEquals(List.of("Hello Alice", "Second line", "No rules have been configured.", "Hello Bob",
                 "Second line"), output);
+    }
+
+    @Test
+    void helpSendsEachLineOfItsTemplate() throws Exception {
+        var commands = commands();
+
+        commands.execute(alice, "help", new String[0]);
+
+        assertEquals(UtilityCommands.HELP.split("\n").length, output.size());
+        assertEquals("Basic commands", output.getFirst());
+        assertTrue(output.contains("/msg <player> <message> Message a player"), output.toString());
+        assertTrue(clicks.contains("Alice: /tpaccept") && clicks.contains("Alice: /mail read"), clicks.toString());
+
+        output.clear();
+        settings.set(new BackendSettings("", true, Map.of("help", "Hi <name>\nSecond")));
+        commands.execute(alice, "help", new String[0]);
+        assertEquals(List.of("Hi Alice", "Second"), output);
+    }
+
+    @Test
+    void binOpensTheWastebin() throws Exception {
+        var commands = commands();
+
+        commands.execute(alice, "bin", new String[0]);
+
+        assertEquals(List.of("wastebin"), gameplay);
+        assertEquals("wastebin", UtilityCommands.canonical("bin"));
     }
 
     @Test
@@ -436,6 +464,29 @@ class UtilityCommandsFeedbackTest {
         assertEquals(CommandSyntax.Kind.WORLD, CommandSyntax.slot("tppos", List.of("1", "2", "3")).kind());
         assertEquals(CommandSyntax.Kind.PLAYER, CommandSyntax.slot("tp", List.of("Bob")).kind());
         assertEquals("y", CommandSyntax.slot("tp", List.of("10")).name());
+    }
+
+    @Test
+    void subcommandsDescribeTheirOwnArguments() {
+        assertEquals(List.of("read", "send", "clear"), List.copyOf(CommandSyntax.branches("mail").keySet()));
+        assertEquals(List.of(), CommandSyntax.slots("mail"));
+        assertEquals(CommandSyntax.Kind.PLAYER, CommandSyntax.slot("mail", List.of("send")).kind());
+        assertEquals(CommandSyntax.Kind.TEXT, CommandSyntax.slot("mail", List.of("send", "Bob", "hi")).kind());
+        assertEquals(List.of("all", "read"), CommandSyntax.slot("mail", List.of("clear")).choices());
+        assertNull(CommandSyntax.slot("mail", List.of("clear", "all")));
+        assertEquals(CommandSyntax.Kind.TEXT, CommandSyntax.slot("lore", List.of("set", "1", "a")).kind());
+        assertNull(CommandSyntax.slot("itemlore", List.of("clear")));
+        assertEquals(CommandSyntax.Kind.GROUP, CommandSyntax.slot("party", List.of("join")).kind());
+
+        assertEquals("group", CommandSyntax.subcommands("moonbase").get("group"));
+        assertEquals(CommandSyntax.Kind.GROUP, CommandSyntax.slot("moonbase", List.of("group", "accept")).kind());
+        assertEquals(CommandSyntax.Kind.CHANNEL, CommandSyntax.slot("moonbase", List.of("channel")).kind());
+        assertNull(CommandSyntax.slot("moonbase", List.of("reload")));
+        assertNull(CommandSyntax.slot("moonbase", List.of("unknown")));
+
+        assertEquals("serverbroadcast", CommandSyntax.command("sbc"));
+        assertEquals(CommandSyntax.Kind.TEXT, CommandSyntax.slot("sbcast", List.of("lobby")).kind());
+        assertEquals(List.of("local", "global"), CommandSyntax.slot("clearchat", List.of()).choices());
     }
 
     @Test

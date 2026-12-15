@@ -15,8 +15,11 @@ public final class UtilityDefaults {
     private static final Set<String> PLAYER_COMMANDS = Set.of(
             "tpa", "tpahere", "tpaccept", "tpdeny", "tpacancel", "tpcancel", "tpauto", "tptoggle",
             "home", "sethome", "delhome", "renamehome", "homes", "warp", "warps", "spawn", "back", "bed",
-            "rules", "motd", "near", "playtime", "playtimetop", "seen", "ping", "list", "getpos", "depth", "compass",
+            "rules", "motd", "help", "near", "playtime", "playtimetop", "seen", "ping", "list", "getpos", "depth", "compass",
             "warpinfo", "itemdb", "suicide");
+
+    /** The bundled {@code vanilla-overrides} before {@code help} was added. */
+    private static final String SUPERSEDED_OVERRIDES = "gamemode,give,time,weather,clear,xp,enchant,tp,list";
 
     /** Explanations written above a setting when it is first added to {@code config.properties}. */
     private static final Map<String, String> COMMENTS = Map.ofEntries(
@@ -86,6 +89,15 @@ public final class UtilityDefaults {
         defaults.putAll(CommandRestrictions.defaultProperties());
         defaults.putAll(Announcements.defaultProperties());
         StringBuilder updated = new StringBuilder(current);
+        if (SUPERSEDED_OVERRIDES.equals(parsed.getProperty("vanilla-overrides"))) {
+            // Never customised, so it takes the current default, which adds help.
+            var line = java.util.regex.Pattern.compile("(?m)^(vanilla-overrides\\s*[=:]\\s*)"
+                    + java.util.regex.Pattern.quote(SUPERSEDED_OVERRIDES) + "[ \\t]*$").matcher(updated);
+            if (line.find()) {
+                updated.replace(line.start(), line.end(),
+                        line.group(1) + String.join(",", UtilityCommands.VANILLA_OVERRIDES));
+            }
+        }
         defaults.forEach((key, value) -> {
             if (!parsed.containsKey(key)) {
                 if (!updated.isEmpty() && updated.charAt(updated.length() - 1) != '\n') {

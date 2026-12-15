@@ -39,6 +39,7 @@ import dev.tkkr.moonbase.velocity.storage.MariaDbActivityStore;
 import dev.tkkr.moonbase.velocity.storage.MariaDbTeleportPreferenceStore;
 import dev.tkkr.moonbase.velocity.storage.MariaDbMailStore;
 import dev.tkkr.moonbase.velocity.service.MailService;
+import dev.tkkr.moonbase.velocity.service.MentionCompletions;
 import dev.tkkr.moonbase.velocity.service.AnnouncementService;
 import dev.tkkr.moonbase.utility.FileMailStore;
 import dev.tkkr.moonbase.utility.MailStore;
@@ -210,6 +211,8 @@ public final class MoonbasePlugin {
     private PlayerStateService states;
     private VelocityDeliveryService delivery;
     private ScheduledTask globalChatFlush;
+    private MentionCompletions mentionCompletions;
+    private ScheduledTask mentionFlush;
     private Runnable unregisterTab;
     private Runnable unregisterChatWarningSuppression;
     private volatile boolean suppressUnsecuredChatWarning;
@@ -292,7 +295,12 @@ public final class MoonbasePlugin {
                     config.utilities.settings().mail());
             registerRuntimeListener(mail);
 
-            commandRegistrar = new CommandRegistrar(this, proxy, version);
+            mentionCompletions = new MentionCompletions(proxy::getAllPlayers, chat::canSee, config.mentions);
+            registerRuntimeListener(mentionCompletions);
+            mentionFlush = proxy.getScheduler().buildTask(this, mentionCompletions::flush)
+                    .repeat(java.time.Duration.ofMillis(250)).schedule();
+
+            commandRegistrar = new CommandRegistrar(this, proxy, version, mentionCompletions::suggest);
             commandRegistrar.register(
                     proxy, channels, states, repository, chat, access, networkMessages, spies,
                     responses, mail, config, this::reloadConfig);
@@ -329,7 +337,11 @@ public final class MoonbasePlugin {
                     networkMessages, responses, player -> networkUtilities != null && networkUtilities.hidden(player));
             registerRuntimeListener(lifecycle);
             if (networkUtilities != null) {
-                networkUtilities.onVisibilityChange(lifecycle::visibilityChanged);
+                MentionCompletions completions = mentionCompletions;
+                networkUtilities.onVisibilityChange((player, vanished) -> {
+                    lifecycle.visibilityChanged(player, vanished);
+                    completions.visibilityChanged();
+                });
             }
             registerRuntimeListener(new VanillaCommandBypassListener(
                     proxy, chat, states, responses));
@@ -337,6 +349,7 @@ public final class MoonbasePlugin {
                     access::hasPermission, config.commandRestrictions.settings());
             registerRuntimeListener(commandRestrictions);
             proxy.getAllPlayers().forEach(lifecycle::loadExisting);
+            proxy.getAllPlayers().forEach(mentionCompletions::loadExisting);
 
             if (proxy.getPluginManager().isLoaded("packetevents")) {
                 try {
@@ -419,6 +432,7 @@ public final class MoonbasePlugin {
                     replacementChannels, config.formats, config.notifications, config.mentions,
                     config.itemLinks, config.coordinates, config.chat.clearLines,
                     java.time.Duration.ofMillis(config.chat.maxDeliveryAgeMillis));
+            mentionCompletions.reconfigure(config.mentions);
             chat.reconfigure(
                     replacementRouter,
                     config.chat.maxPendingMessagesPerSender,
@@ -525,6 +539,10 @@ public final class MoonbasePlugin {
         if (globalChatFlush != null) {
             globalChatFlush.cancel();
             globalChatFlush = null;
+        }
+        if (mentionFlush != null) {
+            mentionFlush.cancel();
+            mentionFlush = null;
         }
         if (configAuthority != null) {
             configAuthority.close();

@@ -47,8 +47,68 @@ class SyntaxCommandsTest {
     void endsTheChainWhereAPlainWordCannotHoldTheArgument() {
         var tp = SyntaxCommands.brigadier("tp", "tp", command).getNode();
 
-        assertNotNull(tp.getChild("player|x"));
-        assertNull(tp.getChild("player|x").getChild("player|y"));
+        String rest = "player|x> <player|y> <z> <yaw|world> <pitch> <world";
+        assertNotNull(tp.getChild(rest));
+        assertEquals(List.of(), List.copyOf(tp.getChild(rest).getChildren()));
+        assertNotNull(SyntaxCommands.brigadier("sbc", "sbc", command).getNode().getChild("servers> <message"));
+    }
+
+    @Test
+    void givesEachGroupActionItsOwnArguments() throws Exception {
+        var dispatcher = new CommandDispatcher<CommandSource>();
+        dispatcher.getRoot().addChild(SyntaxCommands.brigadier("party", "party", command,
+                (source, partial) -> partial.startsWith("@") ? List.of("@Alice", "@Bob") : List.of()).getNode());
+        CommandSource source = source();
+        var party = dispatcher.getRoot().getChild("party");
+
+        assertNotNull(party.getChild("create").getChild("name").getChild("password"));
+        assertNotNull(party.getChild("join").getChild("group").getChild("password"));
+        assertNotNull(party.getChild("invite").getChild("player"));
+        assertNull(party.getChild("invite").getChild("player").getChild("password"));
+        assertNotNull(party.getChild("chat").getChild("message"));
+        assertEquals(List.of(), List.copyOf(party.getChild("leave").getChildren()));
+
+        dispatcher.execute("party create crew secret", source);
+        dispatcher.execute("party leave", source);
+        dispatcher.execute("party chat hello  there", source);
+        var invite = dispatcher.getCompletionSuggestions(dispatcher.parse("party invite b", source)).join();
+        var mention = dispatcher.getCompletionSuggestions(dispatcher.parse("party chat hi @b", source)).join();
+        var plain = dispatcher.getCompletionSuggestions(dispatcher.parse("party chat hi b", source)).join();
+
+        assertEquals(List.of("party [create, crew, secret]", "party [leave]", "party [chat, hello, there]",
+                "suggest [invite, b]", "suggest [chat, hi, @b]", "suggest [chat, hi, b]"), calls);
+        assertEquals(List.of("Bob"), invite.getList().stream().map(suggestion -> suggestion.getText()).toList());
+        assertEquals(List.of("@Bob"), mention.getList().stream().map(suggestion -> suggestion.getText()).toList());
+        assertEquals("party chat hi ".length(), mention.getRange().getStart());
+        assertEquals(List.of("Bob"), plain.getList().stream().map(suggestion -> suggestion.getText()).toList());
+    }
+
+    @Test
+    void buildsEachSubcommandFromItsOwnSyntaxAndHidesTheOnesASourceCannotUse() throws Exception {
+        SimpleCommand quiet = new SimpleCommand() {
+            @Override
+            public void execute(Invocation invocation) {
+                calls.add(invocation.alias() + " " + List.of(invocation.arguments()));
+            }
+        };
+        var root = SyntaxCommands.brigadier("moonbase",
+                new java.util.LinkedHashMap<>(java.util.Map.of("spy", "socialspy", "msg", "msg", "mail", "mail")),
+                name -> name.equals("mail") ? source -> false : null, quiet, null).getNode();
+        var dispatcher = new CommandDispatcher<CommandSource>();
+        dispatcher.getRoot().addChild(root);
+        CommandSource source = source();
+
+        assertNotNull(root.getChild("msg").getChild("player").getChild("message"));
+        assertNotNull(root.getChild("mail").getChild("send").getChild("player"));
+        assertEquals(false, root.getChild("mail").canUse(source));
+        assertEquals(true, root.getChild("msg").canUse(source));
+
+        dispatcher.execute("moonbase msg Bob hi", source);
+        var toggle = dispatcher.getCompletionSuggestions(dispatcher.parse("moonbase spy o", source)).join();
+
+        assertEquals(List.of("moonbase [msg, Bob, hi]"), calls);
+        assertEquals(List.of("off", "on"), toggle.getList().stream().map(suggestion -> suggestion.getText()).sorted()
+                .toList());
     }
 
     private static CommandSource source() {
