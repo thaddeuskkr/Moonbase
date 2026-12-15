@@ -39,8 +39,7 @@ public final class SignedInput {
             return false;
         }
         if (decision.replacement() != null) {
-            player.level().getServer().getCommands()
-                    .performPrefixedCommand(player.createCommandSourceStack(), decision.replacement());
+            MinecraftUtilities.runAsTyped(player, decision.replacement());
         }
         return true;
     }

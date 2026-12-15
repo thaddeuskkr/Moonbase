@@ -6,7 +6,6 @@ import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.context.CommandContext;
 import com.velocitypowered.api.command.BrigadierCommand;
 import com.velocitypowered.api.command.CommandSource;
-import com.velocitypowered.api.event.command.CommandExecuteEvent;
 import com.velocitypowered.api.proxy.Player;
 import com.velocitypowered.api.proxy.ProxyServer;
 import dev.tkkr.moonbase.utility.ClickArguments;
@@ -68,32 +67,17 @@ final class AliasCommands {
         dispatch(proxy, player, command);
     }
 
-    /**
-     * Runs {@code command} as Velocity runs one a player typed: the command listeners may deny, rewrite, or forward
-     * it, then Velocity runs it, or the backend does when Velocity has no such command for this player.
-     */
-    static CompletableFuture<Void> dispatch(ProxyServer proxy, Player player, String command) {
-        return proxy.getEventManager().fire(new CommandExecuteEvent(player, command)).thenCompose(event -> {
-            CommandExecuteEvent.CommandResult result = event.getResult();
-            String effective = result.getCommand().orElse(command);
-            if (result.isForwardToServer()) {
-                forward(player, effective);
-                return CompletableFuture.completedFuture(null);
-            }
-            if (!result.isAllowed()) {
-                return CompletableFuture.completedFuture(null);
-            }
-            return proxy.getCommandManager().executeImmediatelyAsync(player, effective).thenAccept(ran -> {
-                if (!ran) {
-                    forward(player, effective);
-                }
-            });
-        });
+    /** Runs {@code command} as {@code player} typed it, sending it to the backend as an unsigned command. */
+    static CompletableFuture<Boolean> dispatch(ProxyServer proxy, Player player, String command) {
+        return PlayerCommandDispatch.run(proxy, player, command, effective -> CompletableFuture.completedFuture(
+                forward(player, effective)));
     }
 
-    private static void forward(Player player, String command) {
+    private static boolean forward(Player player, String command) {
         if (player.isActive() && player.getCurrentServer().isPresent()) {
             player.spoofChatInput("/" + command);
+            return true;
         }
+        return false;
     }
 }

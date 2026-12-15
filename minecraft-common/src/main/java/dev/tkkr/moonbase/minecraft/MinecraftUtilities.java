@@ -68,6 +68,8 @@ import java.util.UUID;
 
 public final class MinecraftUtilities implements UtilityCommands.Platform<ServerPlayer>, AutoCloseable {
     private static MinecraftUtilities runtime;
+    /** Whether parse contexts carry the command source, as Moonbase's command mixins arrange on Forge and NeoForge. */
+    private static volatile boolean sourceContexts;
     private java.util.function.Function<Class<?>, java.util.Collection<String>> modsOf;
     private final MinecraftServer server;
     private final BackendLink link;
@@ -108,6 +110,7 @@ public final class MinecraftUtilities implements UtilityCommands.Platform<Server
                              java.util.function.Function<String, String> modVersion,
                              java.util.function.Function<Class<?>, java.util.Collection<String>> modsOf) {
         Path directory = Path.of("config", "moonbase");
+        sourceContexts = !platform.equals("fabric");
         BackendLink link = null;
         try {
             link = BackendLink.start(UtilityDefaults.standalone(directory), new MoonbaseLog(logger::info, logger::warn));
@@ -946,8 +949,13 @@ public final class MinecraftUtilities implements UtilityCommands.Platform<Server
 
     @Override
     public boolean command(ServerPlayer player, String command) {
-        server.getCommands().performPrefixedCommand(player.createCommandSourceStack(), command);
+        runAsTyped(player, command);
         return true;
+    }
+
+    /** Runs {@code command} as {@code player}, parsed the way the server parses a command the player typed. */
+    static void runAsTyped(ServerPlayer player, String command) {
+        PlayerCommands.run(player, command, sourceContexts);
     }
 
     @Override

@@ -103,6 +103,8 @@ Fabric, Forge, and NeoForge build one target per minor version (26.1 through 26.
   - Advancement announcements for a vanished player go only to the console and players who can see them: `MinecraftVanish.hideAdvancement` in the mod loaders' system-message hooks, and `PlayerAdvancementDoneEvent` at `HIGHEST` on Paper. Velocity does not relay advancements.
   - Linked backends hold every arriving player hidden (`PENDING` in `MinecraftVanish`, `pending` in `PaperUtilities`) until Velocity's `VANISH` action says whether they are vanished. Velocity sends it on every `ServerPostConnectEvent` to servers with a compatibility report. The backend shows the player after 5 seconds without an answer.
   - Mod loaders recheck entity tracking on every visibility change through `ChunkMapAccessor` and `VanishTracker`, because vanilla mostly rechecks only for players who move.
+- `/sudo` on Velocity runs the command as the target typed it (`PlayerCommandDispatch`, shared with command aliases): Moonbase's command listeners decide it, Velocity runs its own commands, and the rest reach the backend as a `COMMAND` action rather than spoofed chat, so signed arguments such as `/say` still work.
+  - Backends run sudo and signed-command replacements through `PlayerCommands`. Since 26.4 it parses with `ParseContext.of(player)`, the context the server uses for typed commands, because loaders and mods extend `ParseContext.of(source)` from `performPrefixedCommand` separately. Forge and NeoForge also wrap it in `SourceParseContext`, as `PlayerCommandMixin` does.
 - `/serverbroadcast` is a Velocity-only chat command (`ChatCommandNames.PROXY_COMMANDS`, which `CommandAliases.RESERVED` includes). It publishes `RouteKind.SERVER_BROADCAST` with the target servers comma-joined in the route ID (`ApprovedMessage.targetServers`). Proxies that predate the route cannot read it and drop the message instead of showing it network-wide. Delivery uses `formats.broadcast` and fills `<target_server>` with the viewer's own server.
 - `YamlDefaults.SUPERSEDED` lists earlier bundled defaults from `config.yml` and `messages.yml`. On load, a value still equal to an earlier default is replaced with the current one; operator-edited values are kept. Add the old value there whenever you change a bundled template.
 
@@ -142,6 +144,8 @@ Command aliases (`CommandAliases`) passed unit tests and the full build, but hav
 Server broadcasts (`/serverbroadcast`) passed unit tests and the full build, but have not run on a server.
 
 `/lightning` passed unit tests and the full build but has not run on a server.
+
+On a Fabric 26.4 network with LuckPerms, `/sudo` reached the backend but every command failed to parse at its first word, while the same commands typed by that player worked. A local Fabric 26.4 server without LuckPerms parsed them either way, so the cause was not reproduced. Backend sudo now parses like a typed command; that run checked it with a fake player on a local Fabric 26.4 game-test server. It has not run on that network.
 
 Clickable command replies (`ClickArguments`) passed unit tests and the full build but have not been checked in a real client.
 

@@ -28,6 +28,7 @@ import dev.tkkr.moonbase.utility.TeleportRequests;
 import dev.tkkr.moonbase.utility.UtilityCommands.Position;
 import dev.tkkr.moonbase.utility.UtilityCommands;
 import dev.tkkr.moonbase.utility.UtilityDefaults;
+import dev.tkkr.moonbase.velocity.command.PlayerCommandDispatch;
 import dev.tkkr.moonbase.velocity.command.SyntaxCommands;
 import dev.tkkr.moonbase.velocity.config.AppConfig;
 import dev.tkkr.moonbase.velocity.integration.VelocityAccessController;
@@ -832,7 +833,10 @@ public final class NetworkUtilities implements AutoCloseable {
             return;
         }
         String dispatched = command;
-        send(target, new Action(Type.COMMAND, command)).whenComplete((success, error) -> {
+        // The target runs it as if they typed it: Velocity's own commands run on the proxy, the rest on their backend.
+        var ran = PlayerCommandDispatch.run(proxy, target, command,
+                effective -> send(target, new Action(Type.COMMAND, effective)));
+        ran.whenComplete((success, error) -> {
             if (error == null && Boolean.TRUE.equals(success)) {
                 tell(player, "sudo-dispatched", "<green>Forcing <player> to run: /<command></green>",
                         ResponseService.text("player", target.getUsername()), ResponseService.text("command", dispatched));
