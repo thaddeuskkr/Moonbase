@@ -273,6 +273,9 @@ public final class VelocityDeliveryService {
         if (message.routeKind() == RouteKind.BROADCAST) {
             return true;
         }
+        if (message.routeKind() == RouteKind.SERVER_BROADCAST) {
+            return !targetServer(player, message).isEmpty();
+        }
         if (message.routeKind() == RouteKind.CHAT_CLEAR) {
             return message.channelScope() == ChannelScope.GLOBAL || isOnServer(player, message.senderServerId());
         }
@@ -310,6 +313,7 @@ public final class VelocityDeliveryService {
     private boolean shouldSpy(Player player, ApprovedMessage message) {
         if (isLifecycleMessage(message)
                 || message.routeKind() == RouteKind.BROADCAST
+                || message.routeKind() == RouteKind.SERVER_BROADCAST
                 || message.routeKind() == RouteKind.CHAT_CLEAR
                 || player.getUniqueId().equals(message.senderId())) {
             return false;
@@ -335,7 +339,7 @@ public final class VelocityDeliveryService {
         if (message.routeKind() == RouteKind.DIRECT) {
             templates.add(current.directIncoming);
         }
-        if (message.routeKind() != RouteKind.BROADCAST) {
+        if (message.routeKind() != RouteKind.BROADCAST && message.routeKind() != RouteKind.SERVER_BROADCAST) {
             templates.add(current.socialSpy);
         }
         return templates;
@@ -362,7 +366,7 @@ public final class VelocityDeliveryService {
         if (message.routeKind() == RouteKind.GROUP) {
             return formats.group;
         }
-        if (message.routeKind() == RouteKind.BROADCAST) {
+        if (message.routeKind() == RouteKind.BROADCAST || message.routeKind() == RouteKind.SERVER_BROADCAST) {
             return formats.broadcast;
         }
         if (message.routeKind() == RouteKind.CHAT_CLEAR) {
@@ -409,18 +413,35 @@ public final class VelocityDeliveryService {
         Component content = !prepared.mentionNameStarts().isEmpty()
                 ? mention(message, viewer, prepared)
                 : baseContent;
+        String targetServer = targetServer(viewer, message);
         if (content == baseContent) {
-            return rendered.computeIfAbsent(template,
-                    ignored -> deserializeTemplate(template, message, baseContent, prepared));
+            return rendered.computeIfAbsent(template + '\0' + targetServer,
+                    ignored -> deserializeTemplate(template, message, baseContent, prepared, targetServer));
         }
-        return deserializeTemplate(template, message, content, prepared);
+        return deserializeTemplate(template, message, content, prepared, targetServer);
+    }
+
+    /**
+     * Returns the server through which {@code viewer} receives a server broadcast: their own server when the broadcast
+     * names it, otherwise an empty string. A viewer on another server, or any network-wide message, gets none.
+     */
+    private static String targetServer(Player viewer, ApprovedMessage message) {
+        if (message.routeKind() != RouteKind.SERVER_BROADCAST) {
+            return "";
+        }
+        List<String> targets = message.targetServers();
+        return viewer.getCurrentServer()
+                .map(connection -> connection.getServerInfo().getName())
+                .filter(targets::contains)
+                .orElse("");
     }
 
     private Component deserializeTemplate(
             String template,
             ApprovedMessage message,
             Component content,
-            PreparedMessage prepared
+            PreparedMessage prepared,
+            String targetServer
     ) {
         TagResolver.Builder placeholders = TagResolver.builder()
                 .resolver(Placeholder.component("moonbase_prefix", moonbasePrefix))
@@ -433,6 +454,7 @@ public final class VelocityDeliveryService {
                 .resolver(Placeholder.unparsed("server", message.senderServerId()))
                 .resolver(Placeholder.unparsed("old_server", message.routeId()))
                 .resolver(Placeholder.unparsed("new_server", message.routeDisplayName()))
+                .resolver(Placeholder.unparsed("target_server", targetServer))
                 .resolver(Placeholder.component("message", content));
         try {
             String resolved = prepared.placeholders().insertInTemplate(template, placeholders);

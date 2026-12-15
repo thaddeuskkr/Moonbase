@@ -109,6 +109,8 @@ public enum ResponseKey {
 
     BROADCAST_USAGE("broadcast.usage"),
     BROADCAST_FAILED("broadcast.failed"),
+    SERVER_BROADCAST_USAGE("server-broadcast.usage"),
+    SERVER_BROADCAST_UNKNOWN_SERVER("server-broadcast.unknown-server"),
     CLEAR_USAGE("clear-chat.usage"),
     CLEAR_UNKNOWN("clear-chat.unknown"),
     CLEAR_PLAYER_REQUIRED("clear-chat.player-required"),

@@ -202,6 +202,11 @@ public final class CommandRegistrar {
                 "/moonbase broadcast <message>",
                 "Broadcast a message across the network.",
                 "bc", "bcast", "shout");
+        add(specs, rootChildren, "serverbroadcast", "serverbroadcast", Permissions.command("serverbroadcast"),
+                new ServerBroadcastCommand(proxy, networkMessages, config.chat, responses),
+                "/moonbase serverbroadcast <server[,server...]> <message>",
+                "Broadcast a message to the players on one or more servers.",
+                "sbc", "sbcast");
         add(specs, rootChildren, "clearchat", "clearchat", Permissions.command("clearchat"),
                 new ClearChatCommand(networkMessages, channels, access, responses),
                 "/moonbase clearchat <channel>",

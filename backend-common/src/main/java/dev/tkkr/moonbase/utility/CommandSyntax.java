@@ -34,7 +34,9 @@ public final class CommandSyntax {
         /** An enchantment ID from the platform registry. */
         ENCHANTMENT,
         /** A loaded world. */
-        WORLD
+        WORLD,
+        /** One or more proxy server names separated by commas, which Brigadier's plain word cannot hold. */
+        SERVERS
     }
 
     public record Slot(String name, Kind kind, List<String> choices) {
@@ -145,6 +147,7 @@ public final class CommandSyntax {
             Map.entry("reply", List.of(Slot.of("message", Kind.TEXT))),
             Map.entry("me", List.of(Slot.of("action", Kind.TEXT))),
             Map.entry("broadcast", List.of(Slot.of("message", Kind.TEXT))),
+            Map.entry("serverbroadcast", List.of(Slot.of("servers", Kind.SERVERS), Slot.of("message", Kind.TEXT))),
             Map.entry("global", List.of(Slot.of("message", Kind.TEXT))),
             Map.entry("local", List.of(Slot.of("message", Kind.TEXT))),
             Map.entry("groupchat", List.of(Slot.of("message", Kind.TEXT))),

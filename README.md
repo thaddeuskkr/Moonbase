@@ -64,6 +64,7 @@ Use `/moonbase help` to see the commands available to you.
 
 **Chat**
 - Local and global channels, `/msg` and replies, groups (`/gc` for group chat), invites, `/ignore`, `/dmtoggle`, broadcasts, mentions, and item and coordinate links.
+- `/serverbroadcast <server[,server...]> <message>` (or `/sbc`) broadcasts only to the players on the listed servers, in the same format as `/broadcast`. It needs `moonbase.command.serverbroadcast` and works on a Velocity network only. The `formats.broadcast` template can show `<target_server>`, the server each player received it on; it is empty for `/broadcast`.
 - `/socialspy` (or `/spy`) toggles social spy. Add `on` or `off` to set it.
 - `/clearchat <channel>` clears a channel on your server, or everywhere for a global channel. Players with `moonbase.bypass.chat_clear` keep their history, and `chat.clear-lines` sets how many lines it sends.
 - `/mail send <player> <message>` leaves a letter for anyone who has played before. `/mail` or `/mail read [page]` shows your letters. `/mail clear` deletes them all, `/mail clear read` deletes the ones you've read, and `/mail clear <number>` deletes one. Mail follows the private message rules, including mutes, `/ignore`, and `/dmtoggle`.

@@ -54,6 +54,17 @@ public final class NetworkMessageService {
         return broadcastEnricher.enrich(source, origin, message).thenCompose(transport::publish);
     }
 
+    /** Broadcasts {@code content} to the players on {@code servers}, which must be non-empty and free of commas. */
+    public CompletionStage<Void> broadcast(CommandSource source, java.util.List<String> servers, String content) {
+        if (servers.isEmpty() || servers.stream().anyMatch(server -> server.isEmpty() || server.contains(","))) {
+            throw new IllegalArgumentException("Server broadcasts need named servers without commas");
+        }
+        ServerConnection origin = origin(source);
+        ApprovedMessage message = message(source, RouteKind.SERVER_BROADCAST,
+                String.join(",", servers), "Broadcast", "broadcast", ChannelScope.SERVER, "", "", content, origin);
+        return broadcastEnricher.enrich(source, origin, message).thenCompose(transport::publish);
+    }
+
     public CompletionStage<Void> clearChat(
             CommandSource source,
             ChannelDefinition channel,

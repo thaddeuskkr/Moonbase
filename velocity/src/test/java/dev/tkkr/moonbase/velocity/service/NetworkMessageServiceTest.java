@@ -42,6 +42,22 @@ class NetworkMessageServiceTest {
     }
 
     @Test
+    void serverBroadcastNamesItsTargetsInTheRoute() {
+        CapturingTransport transport = new CapturingTransport();
+        NetworkMessageService messages = new NetworkMessageService(
+                transport, (player, origin, message) -> CompletableFuture.completedFuture(message));
+
+        messages.broadcast(player(), List.of("lobby", "survival"), "Restarting").toCompletableFuture().join();
+
+        assertEquals(RouteKind.SERVER_BROADCAST, transport.published.routeKind());
+        assertEquals(List.of("lobby", "survival"), transport.published.targetServers());
+        assertEquals("Broadcast", transport.published.routeDisplayName());
+        assertEquals("Restarting", transport.published.content());
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+                () -> messages.broadcast(player(), List.of("a,b"), "x"));
+    }
+
+    @Test
     void lifecycleMessagesPublishGlobalAndServerScopedVariants() {
         CapturingTransport transport = new CapturingTransport();
         NetworkMessageService messages = new NetworkMessageService(

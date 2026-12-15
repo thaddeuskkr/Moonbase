@@ -253,6 +253,8 @@ formats:
   direct-incoming: '<color:#6197fa>[<color:#cccccc>You</color> <bold>←</bold></color> <color:#cccccc><name></color><color:#6197fa>]</color> <color:#767676><bold>»</bold></color> <message>'
   direct-outgoing: '<color:#6197fa>[<color:#cccccc>You</color> <bold>→</bold></color> <color:#cccccc><target></color><color:#6197fa>]</color> <color:#767676><bold>»</bold></color> <message>'
   group: '<color:#767676>[</color><color:#eebebe><target></color><color:#767676>]</color> <prefix><name><suffix> <color:#767676><bold>»</bold></color> <message>'
+  # Used by /broadcast and /serverbroadcast. <target_server> is the server a /serverbroadcast
+  # reached the viewer on, and is empty for /broadcast.
   broadcast: '<color:#767676>[</color><color:#ef9f76><bold>Broadcast</bold></color><color:#767676>]</color> <message>'
   chat-clear: '<gray><target> chat was cleared by <prefix><name><suffix>.</gray>'
   # <target> is the channel, group, or DM recipient. <server> is the sender's backend name.

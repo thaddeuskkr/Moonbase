@@ -601,6 +601,70 @@ class VelocityDeliveryServiceTest {
                 + "minecraft:overworld -12/64/345 on alpha", plain(received.get()));
     }
 
+    @Test
+    void serverBroadcastReachesOnlyTargetServersAndNamesEachViewersServer() {
+        AtomicReference<Component> alpha = new AtomicReference<>();
+        AtomicReference<Component> beta = new AtomicReference<>();
+        AtomicReference<Component> gamma = new AtomicReference<>();
+        List<Player> players = List.of(
+                playerOnServer(UUID.randomUUID(), "alpha", alpha),
+                playerOnServer(UUID.randomUUID(), "beta", beta),
+                playerOnServer(UUID.randomUUID(), "gamma", gamma));
+        ProxyServer proxy = (ProxyServer) Proxy.newProxyInstance(
+                ProxyServer.class.getClassLoader(), new Class<?>[]{ProxyServer.class},
+                (ignored, method, arguments) -> method.getName().equals("getAllPlayers")
+                        ? players : defaultValue(method.getReturnType()));
+        AppConfig.Formats formats = new AppConfig.Formats();
+        formats.broadcast = "[<target_server>] <message> from <server>";
+        AppConfig.Mentions mentions = new AppConfig.Mentions();
+        mentions.enabled = false;
+        VelocityDeliveryService delivery = new VelocityDeliveryService(
+                proxy, new ChannelRegistry(List.of(new ChannelDefinition(
+                        "global", "Global", ChannelScope.GLOBAL,
+                        "send", "receive", "bypass", List.of("g"), "<message>"))), null, formats, new AppConfig.Notifications(), mentions,
+                new AppConfig.ItemLinks(), new AppConfig.Coordinates(), new PlayerFormattingService(),
+                null, null, 50, Duration.ofSeconds(30));
+        ApprovedMessage message = new ApprovedMessage(
+                UUID.randomUUID(), Instant.now(), RouteKind.SERVER_BROADCAST,
+                "alpha,gamma", "Broadcast", "broadcast", ChannelScope.SERVER,
+                UUID.randomUUID(), "Console", "proxy", "", "", "Restarting soon", Set.of(), null, Set.of());
+
+        assertEquals("[<target_server>] <message> from <server>",
+                VelocityDeliveryService.selectTemplate(message, UUID.randomUUID(), null, formats));
+        delivery.deliver(message);
+
+        assertEquals("[alpha] Restarting soon from proxy", plain(alpha.get()));
+        assertNull(beta.get());
+        assertEquals("[gamma] Restarting soon from proxy", plain(gamma.get()));
+    }
+
+    @Test
+    void networkBroadcastLeavesTargetServerEmpty() {
+        AtomicReference<Component> received = new AtomicReference<>();
+        Player viewer = playerOnServer(UUID.randomUUID(), "alpha", received);
+        ProxyServer proxy = (ProxyServer) Proxy.newProxyInstance(
+                ProxyServer.class.getClassLoader(), new Class<?>[]{ProxyServer.class},
+                (ignored, method, arguments) -> method.getName().equals("getAllPlayers")
+                        ? List.of(viewer) : defaultValue(method.getReturnType()));
+        AppConfig.Formats formats = new AppConfig.Formats();
+        formats.broadcast = "[<target_server>] <message>";
+        AppConfig.Mentions mentions = new AppConfig.Mentions();
+        mentions.enabled = false;
+        VelocityDeliveryService delivery = new VelocityDeliveryService(
+                proxy, new ChannelRegistry(List.of(new ChannelDefinition(
+                        "global", "Global", ChannelScope.GLOBAL,
+                        "send", "receive", "bypass", List.of("g"), "<message>"))), null, formats, new AppConfig.Notifications(), mentions,
+                new AppConfig.ItemLinks(), new AppConfig.Coordinates(), new PlayerFormattingService(),
+                null, null, 50, Duration.ofSeconds(30));
+
+        delivery.deliver(new ApprovedMessage(
+                UUID.randomUUID(), Instant.now(), RouteKind.BROADCAST,
+                "broadcast", "Broadcast", "broadcast", ChannelScope.GLOBAL,
+                UUID.randomUUID(), "Console", "proxy", "", "", "Hello", Set.of(), null, Set.of()));
+
+        assertEquals("[] Hello", plain(received.get()));
+    }
+
     private static void deliverBroadcast(MentionViewer sender, String content, MentionViewer... viewers) {
         deliverBroadcast(new AppConfig(), sender, content, viewers);
     }

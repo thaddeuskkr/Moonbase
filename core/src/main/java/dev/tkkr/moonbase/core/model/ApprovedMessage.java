@@ -178,6 +178,19 @@ public record ApprovedMessage(
         return formatting.contains(SERVER_SWITCH_MARKER);
     }
 
+    /**
+     * Returns the servers a {@link RouteKind#SERVER_BROADCAST} reaches, which its route ID lists separated by commas,
+     * or an empty list for any other route.
+     */
+    public List<String> targetServers() {
+        if (routeKind != RouteKind.SERVER_BROADCAST) {
+            return List.of();
+        }
+        return java.util.Arrays.stream(routeId.split(","))
+                .filter(server -> !server.isEmpty())
+                .toList();
+    }
+
     private ApprovedMessage withMarker(String marker) {
         if (formatting.contains(marker)) {
             return this;

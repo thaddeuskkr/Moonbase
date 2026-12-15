@@ -20,6 +20,9 @@ public final class ChatCommandNames {
             "dmtoggle", "msgtoggle", "broadcast", "bc", "bcast", "shout", "clearchat", "socialspy", "spy",
             "global", "g", "local", "l", "mail", "moonbase");
 
+    /** Chat commands that only Velocity registers, because they address the proxy's servers. */
+    public static final Set<String> PROXY_COMMANDS = Set.of("serverbroadcast", "sbc", "sbcast");
+
     private ChatCommandNames() {
     }
 

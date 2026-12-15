@@ -46,7 +46,8 @@ public final class CommandAliases {
     public static final int MAX_COMMAND_LENGTH = 255;
     /** Moonbase's own command names, which an alias cannot replace. */
     public static final Set<String> RESERVED = Stream.of(UtilityCommands.COMMANDS.stream(),
-                    ChatCommandNames.COMMANDS.stream(), Stream.of("moonbase"))
+                    ChatCommandNames.COMMANDS.stream(), ChatCommandNames.PROXY_COMMANDS.stream(),
+                    Stream.of("moonbase"))
             .flatMap(names -> names).collect(Collectors.toUnmodifiableSet());
 
     private static final String PREFIX = "command-alias.";

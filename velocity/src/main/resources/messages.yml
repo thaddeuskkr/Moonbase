@@ -125,6 +125,10 @@ broadcast:
   usage: '<red>Usage: <click:suggest_command:"/broadcast "><hover:show_text:"Click to fill in /broadcast">/broadcast <message></hover></click> (maximum <max_length> characters)</red>'
   failed: '<red>Your broadcast could not be delivered. Please try again.</red>'
 
+server-broadcast:
+  usage: '<red>Usage: <click:suggest_command:"/serverbroadcast "><hover:show_text:"Click to fill in /serverbroadcast">/serverbroadcast <server[,server...]> <message></hover></click> (maximum <max_length> characters)</red>'
+  unknown-server: '<red>There is no server named <white><server></white>.</red>'
+
 clear-chat:
   usage: '<red>Usage: <click:suggest_command:"/clearchat "><hover:show_text:"Click to fill in /clearchat">/clearchat <channel></hover></click></red>'
   unknown: '<red>That channel does not exist. Use <click:suggest_command:"/clearchat "><hover:show_text:"Click to fill in /clearchat"><white>/clearchat</white></hover></click> followed by a channel name.</red>'

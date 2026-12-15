@@ -102,6 +102,7 @@ Fabric, Forge, and NeoForge build one target per minor version (26.1 through 26.
   - Advancement announcements for a vanished player go only to the console and players who can see them: `MinecraftVanish.hideAdvancement` in the mod loaders' system-message hooks, and `PlayerAdvancementDoneEvent` at `HIGHEST` on Paper. Velocity does not relay advancements.
   - Linked backends hold every arriving player hidden (`PENDING` in `MinecraftVanish`, `pending` in `PaperUtilities`) until Velocity's `VANISH` action says whether they are vanished. Velocity sends it on every `ServerPostConnectEvent` to servers with a compatibility report. The backend shows the player after 5 seconds without an answer.
   - Mod loaders recheck entity tracking on every visibility change through `ChunkMapAccessor` and `VanishTracker`, because vanilla mostly rechecks only for players who move.
+- `/serverbroadcast` is a Velocity-only chat command (`ChatCommandNames.PROXY_COMMANDS`, which `CommandAliases.RESERVED` includes). It publishes `RouteKind.SERVER_BROADCAST` with the target servers comma-joined in the route ID (`ApprovedMessage.targetServers`). Proxies that predate the route cannot read it and drop the message instead of showing it network-wide. Delivery uses `formats.broadcast` and fills `<target_server>` with the viewer's own server.
 - `YamlDefaults.SUPERSEDED` lists earlier bundled `messages.yml` defaults. On load, a value still equal to an earlier default is replaced with the current one; operator-edited values are kept. Add the old value there whenever you change a bundled template.
 
 ## Verification record
@@ -136,6 +137,8 @@ Command restrictions were checked with an offline-mode test client:
 - WorldEdit itself was not installed. Forge and NeoForge owner lookup compiles but has not run on a server.
 
 Command aliases (`CommandAliases`) passed unit tests and the full build, but have not run on a server.
+
+Server broadcasts (`/serverbroadcast`) passed unit tests and the full build, but have not run on a server.
 
 Clickable command replies (`ClickArguments`) passed unit tests and the full build but have not been checked in a real client.
 

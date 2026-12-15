@@ -212,7 +212,8 @@ public final class ExternalPlaceholderService implements AutoCloseable {
             return false;
         }
         String tag = token.name().toLowerCase(Locale.ROOT);
-        return StandardTags.defaults().has(tag) || tag.equals("old_server") || tag.equals("new_server");
+        return StandardTags.defaults().has(tag) || tag.equals("old_server") || tag.equals("new_server")
+                || tag.equals("target_server");
     }
 
     private static boolean allowed(CommandSource sender, PlaceholderToken token) {
