@@ -102,6 +102,7 @@ class ConfigLoaderTest {
         assertEquals(fallback.formats.group, bundled.formats.group);
         assertEquals(fallback.formats.broadcast, bundled.formats.broadcast);
         assertEquals(fallback.formats.socialSpy, bundled.formats.socialSpy);
+        assertEquals(fallback.formats.socialSpyDirect, bundled.formats.socialSpyDirect);
         assertEquals(fallback.formats.globalJoin, bundled.formats.globalJoin);
         assertEquals(fallback.formats.globalLeave, bundled.formats.globalLeave);
         assertEquals(fallback.formats.join, bundled.formats.join);

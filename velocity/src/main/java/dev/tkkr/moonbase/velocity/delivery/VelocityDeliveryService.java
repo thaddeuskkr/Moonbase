@@ -340,7 +340,7 @@ public final class VelocityDeliveryService {
             templates.add(current.directIncoming);
         }
         if (message.routeKind() != RouteKind.BROADCAST && message.routeKind() != RouteKind.SERVER_BROADCAST) {
-            templates.add(current.socialSpy);
+            templates.add(spyTemplate(message, current));
         }
         return templates;
     }
@@ -383,7 +383,11 @@ public final class VelocityDeliveryService {
             PreparedMessage prepared,
             Map<String, Component> rendered
     ) {
-        return renderTemplate(formats.socialSpy, message, viewer, prepared, rendered);
+        return renderTemplate(spyTemplate(message, formats), message, viewer, prepared, rendered);
+    }
+
+    static String spyTemplate(ApprovedMessage message, AppConfig.Formats formats) {
+        return message.routeKind() == RouteKind.DIRECT ? formats.socialSpyDirect : formats.socialSpy;
     }
 
     private PreparedMessage prepare(ApprovedMessage message) {

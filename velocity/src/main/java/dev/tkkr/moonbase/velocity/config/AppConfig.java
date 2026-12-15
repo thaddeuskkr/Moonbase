@@ -562,6 +562,9 @@ public final class AppConfig {
                 + "<bold>Broadcast</bold></color><color:#767676>]</color> <message>";
         public String socialSpy = "<color:#767676><bold>SS</bold> [<target> @ <server>]</color> "
                 + "<prefix><name><suffix><color:#767676><bold>»</bold></color> <message>";
+        public String socialSpyDirect = "<color:#767676><bold>SS</bold> [<color:#cccccc><name></color> "
+                + "<bold>→</bold> <color:#cccccc><target></color>]</color> "
+                + "<color:#767676><bold>»</bold></color> <message>";
         public String globalJoin = "<yellow><name> joined <server></yellow>";
         public String globalLeave = "<yellow><name> left <server></yellow>";
         public String join = "<yellow><name> joined the game</yellow>";

@@ -164,6 +164,45 @@ class VelocityDeliveryServiceTest {
     }
 
     @Test
+    void socialSpyUsesTheDirectFormatForPrivateMessages() {
+        AtomicReference<Component> recipientReceived = new AtomicReference<>();
+        AtomicReference<Component> spyReceived = new AtomicReference<>();
+        UUID recipientId = UUID.randomUUID();
+        Player recipient = playerOnServer(recipientId, "survival", recipientReceived);
+        Player spy = playerOnServer(UUID.randomUUID(), "lobby", spyReceived);
+        ProxyServer proxy = (ProxyServer) Proxy.newProxyInstance(
+                ProxyServer.class.getClassLoader(), new Class<?>[]{ProxyServer.class},
+                (ignored, method, arguments) -> method.getName().equals("getPlayer")
+                        ? Optional.of(arguments[0].equals(recipientId) ? recipient : spy)
+                        : defaultValue(method.getReturnType()));
+        ChannelRegistry channels = new ChannelRegistry(List.of(new ChannelDefinition(
+                "global", "Global", ChannelScope.GLOBAL, "send", "receive", "bypass", List.of(), "<message>")));
+        PlayerStateService states = new PlayerStateService(new InMemorySocialRepository(), channels, "global");
+        for (Player player : List.of(recipient, spy)) {
+            states.activate(player.getUniqueId());
+            states.load(player.getUniqueId()).toCompletableFuture().join();
+        }
+        SocialSpyService spies = new SocialSpyService();
+        spies.set(spy.getUniqueId(), true);
+        AppConfig config = new AppConfig();
+        config.mentions.enabled = false;
+        VelocityDeliveryService delivery = new VelocityDeliveryService(
+                proxy, channels, (player, permission) -> permission.equals(Permissions.command("socialspy")),
+                config.formats, config.notifications, config.mentions, config.itemLinks, config.coordinates,
+                new PlayerFormattingService(), states, spies, 50, Duration.ofSeconds(30));
+        ApprovedMessage message = new ApprovedMessage(
+                UUID.randomUUID(), Instant.now(), RouteKind.DIRECT,
+                recipientId.toString(), "Bob", "global", ChannelScope.GLOBAL,
+                UUID.randomUUID(), "Alice", "survival", "", "", "psst", Set.of(), null, Set.of(recipientId));
+
+        delivery.deliver(message);
+
+        assertEquals("SS [Alice → Bob] » psst", plain(spyReceived.get()));
+        assertTrue(delivery.placeholderTemplates(message).contains(config.formats.socialSpyDirect));
+        assertFalse(delivery.placeholderTemplates(message).contains(config.formats.socialSpy));
+    }
+
+    @Test
     void serverChatClearBlanksOnlyTheSenderServerAndSparesBypassViewers() {
         List<Component> cleared = new ArrayList<>();
         List<Component> bypassing = new ArrayList<>();

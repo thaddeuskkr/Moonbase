@@ -257,8 +257,11 @@ formats:
   # reached the viewer on, and is empty for /broadcast.
   broadcast: '<color:#767676>[</color><color:#ef9f76><bold>Broadcast</bold></color><color:#767676>]</color> <message>'
   chat-clear: '<gray><target> chat was cleared by <prefix><name><suffix>.</gray>'
-  # <target> is the channel, group, or DM recipient. <server> is the sender's backend name.
+  # Social spy for channel and group messages. <target> is the channel or group.
+  # <server> is the sender's backend name.
   social-spy: '<color:#767676><bold>SS</bold> [<target> @ <server>]</color> <prefix><name><suffix><color:#767676><bold>»</bold></color> <message>'
+  # Social spy for private messages. <name> is the sender and <target> the recipient.
+  social-spy-direct: '<color:#767676><bold>SS</bold> [<color:#cccccc><name></color> <bold>→</bold> <color:#cccccc><target></color>]</color> <color:#767676><bold>»</bold></color> <message>'
   # Join/leave announcements. Available placeholders are <name> and <server>.
   # Global messages reach the rest of the network; local messages replace them on the
   # player's current server and also fire on server switches. Join messages are not sent
