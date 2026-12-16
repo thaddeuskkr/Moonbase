@@ -22,6 +22,7 @@ public final class AppConfig {
     public String instanceId = "velocity-1";
     public String defaultChannel = "local";
     public BackendLink backendLink = new BackendLink();
+    public DiscordSettings discord = new DiscordSettings();
     public Utilities utilities = new Utilities();
     public CommandRestrictions commandRestrictions = new CommandRestrictions();
     /** Each entry is the command to run, or a mapping with {@code run} and any of {@code usage} and {@code permission}. */
@@ -334,6 +335,10 @@ public final class AppConfig {
             throw new IllegalArgumentException("At least one channel must be configured");
         }
         ChannelRegistry registry = new ChannelRegistry(channelDefinitions());
+        formats.discordByChannel = channels.stream().collect(Collectors.toUnmodifiableMap(
+                channel -> channel.id.toLowerCase(Locale.ROOT), Channel::checkedDiscordFormat));
+        discord.setWebhookFormats(channels);
+        discord.validate(registry, System::getenv);
         ChannelDefinition configuredDefault = registry.find(defaultChannel)
                 .orElseThrow(() -> new IllegalArgumentException(
                         "default-channel must name a configured channel or alias"));
@@ -546,6 +551,13 @@ public final class AppConfig {
     }
 
     public static final class Formats {
+        @JsonIgnore
+        private Map<String, String> discordByChannel = Map.of();
+
+        public String discordFormat(String channelId) {
+            return discordByChannel.get(channelId);
+        }
+
         public String chatClear = "<gray><target> chat was cleared by <prefix><name><suffix>.</gray>";
         /** Read from {@code response-prefix} at the top of {@code messages.yml}. */
         @JsonIgnore
@@ -581,5 +593,25 @@ public final class AppConfig {
         public String displayName;
         public String scope;
         public String format;
+        public String discordFormat;
+        public String discordUsernameFormat;
+        public String discordMessageFormat;
+
+        static String defaultDiscordFormat(String id) {
+            String marker = switch (id.toLowerCase(Locale.ROOT)) {
+                case "global" -> "<green><bold>G</bold></green> ";
+                case "local" -> "";
+                default -> "<channel> ";
+            };
+            return "<color:#5865f2>[Discord]</color> " + marker
+                    + "<name> <color:#767676><bold>»</bold></color> <message>";
+        }
+
+        private String checkedDiscordFormat() {
+            if (discordFormat == null || discordFormat.isBlank()) {
+                throw new IllegalArgumentException("Channel " + id + " requires a nonblank discord-format");
+            }
+            return discordFormat;
+        }
     }
 }

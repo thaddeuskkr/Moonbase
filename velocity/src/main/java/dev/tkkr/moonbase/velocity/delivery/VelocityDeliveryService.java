@@ -16,6 +16,7 @@ import dev.tkkr.moonbase.core.model.RouteKind;
 import dev.tkkr.moonbase.core.service.ChannelRegistry;
 import dev.tkkr.moonbase.velocity.Permissions;
 import dev.tkkr.moonbase.velocity.config.AppConfig;
+import dev.tkkr.moonbase.velocity.config.DiscordSettings;
 import dev.tkkr.moonbase.velocity.service.PlayerFormattingService;
 import dev.tkkr.moonbase.velocity.state.PlayerStateService;
 import dev.tkkr.moonbase.velocity.state.SocialSpyService;
@@ -128,6 +129,23 @@ public final class VelocityDeliveryService {
         this.coordinates = coordinates;
         this.clearLines = clearLines;
         this.maxDeliveryAge = maxDeliveryAge;
+    }
+
+    public void deliverDiscord(DiscordSettings.Talkback route, String name, String text) {
+        var channel = channels.find(route.channel()).orElse(null);
+        String template = formats.discordFormat(route.channel());
+        if (channel == null || template == null) {
+            return;
+        }
+        Component line = miniMessage.deserialize(template,
+                Placeholder.unparsed("channel", channel.displayName()),
+                Placeholder.unparsed("name", name), Placeholder.unparsed("message", text));
+        for (Player player : proxy.getAllPlayers()) {
+            if (player.getCurrentServer().filter(server -> route.includes(server.getServerInfo().getName())).isPresent()
+                    && states.isLoaded(player.getUniqueId()) && canReceive(player, channel.id())) {
+                player.sendMessage(line);
+            }
+        }
     }
 
     public void deliver(ApprovedMessage message) {
@@ -303,7 +321,11 @@ public final class VelocityDeliveryService {
         if (!viewerId.equals(message.senderId()) && states.isIgnoring(viewerId, message.senderId())) {
             return false;
         }
-        ChannelDefinition channel = channels.find(message.channelId()).orElse(null);
+        return canReceive(player, message.channelId());
+    }
+
+    private boolean canReceive(Player player, String channelId) {
+        ChannelDefinition channel = channels.find(channelId).orElse(null);
         return channel != null && (hasPermission.test(player, channel.receivePermission())
                 || hasPermission.test(player, channel.bypassPermission())
                 || (!Permissions.BYPASS_CHANNEL_RESTRICTIONS.equals(channel.bypassPermission())

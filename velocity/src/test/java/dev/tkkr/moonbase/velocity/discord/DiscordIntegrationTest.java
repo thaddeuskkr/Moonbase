@@ -1,0 +1,484 @@
+package dev.tkkr.moonbase.velocity.discord;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.sun.net.httpserver.HttpServer;
+import com.velocitypowered.api.command.CommandSource;
+import com.velocitypowered.api.proxy.Player;
+import com.velocitypowered.api.proxy.ProxyServer;
+import com.velocitypowered.api.proxy.ServerConnection;
+import com.velocitypowered.api.proxy.server.RegisteredServer;
+import com.velocitypowered.api.proxy.server.ServerInfo;
+import dev.tkkr.moonbase.core.model.ApprovedMessage;
+import dev.tkkr.moonbase.core.model.ChannelScope;
+import dev.tkkr.moonbase.core.model.RouteKind;
+import dev.tkkr.moonbase.core.service.ChannelRegistry;
+import dev.tkkr.moonbase.core.service.MessageTransport;
+import dev.tkkr.moonbase.velocity.service.NetworkMessageService;
+import dev.tkkr.moonbase.velocity.config.ConfigLoader;
+import dev.tkkr.moonbase.velocity.config.DiscordSettings;
+import net.dv8tion.jda.api.entities.Guild;
+import net.dv8tion.jda.api.entities.Member;
+import net.dv8tion.jda.api.entities.Role;
+import net.dv8tion.jda.api.interactions.commands.SlashCommandInteraction;
+import net.dv8tion.jda.api.entities.Message;
+import net.dv8tion.jda.api.entities.MessageType;
+import net.dv8tion.jda.api.entities.User;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.slf4j.LoggerFactory;
+
+import java.lang.reflect.Proxy;
+import java.net.InetSocketAddress;
+import java.net.URI;
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+class DiscordIntegrationTest {
+    @TempDir java.nio.file.Path directory;
+
+    private DiscordSettings settings() throws Exception {
+        var config = new ConfigLoader().load(directory);
+        var settings = config.discord;
+        assertFalse(settings.botEnabled);
+        assertFalse(settings.webhookEnabled);
+        settings.webhookEnabled = true;
+        var route = new DiscordSettings.Route();
+        route.servers = List.of("Lobby", "empty");
+        settings.routes.put("default", route);
+        var channels = new ChannelRegistry(config.channelDefinitions());
+        assertThrows(IllegalArgumentException.class, () -> settings.validate(channels, key -> null));
+        route.webhookUrl = "https://example.com/secret";
+        var error = assertThrows(IllegalArgumentException.class, () -> settings.validate(channels, key -> null));
+        assertFalse(error.getMessage().contains("secret"));
+        route.webhookUrl = "https://discord.com/api/webhooks/12345/fake";
+        route.webhookEnv = "HOOK";
+        assertThrows(IllegalArgumentException.class, () -> settings.validate(channels, key -> null));
+        route.webhookEnv = null;
+        settings.validate(channels, key -> fail("Direct URLs must not read the environment"));
+        assertTrue(settings.webhooks().get("default").forwards("LOBBY", "local"));
+        assertFalse(settings.webhooks().get("default").forwards("lobby", "staff"));
+        return settings;
+    }
+
+    private DiscordSettings routed(boolean bot) throws Exception {
+        java.nio.file.Files.writeString(directory.resolve("config.yml"), """
+                discord:
+                  guild-id: '123456789012345678'
+                  routes:
+                    smp:
+                      servers: [survival, lobby]
+                      webhook-url: 'https://discord.com/api/webhooks/12345/fake'
+                      channels: [g, local]
+                      talkback:
+                        '223456789012345678': g
+                        '323456789012345678': local
+                    creative:
+                      servers: [build]
+                      webhook-env: BUILD_HOOK
+                      channels: [global]
+                      talkback:
+                        '423456789012345678': l
+                """);
+        var config = new ConfigLoader().load(directory);
+        var settings = config.discord;
+        settings.botEnabled = bot;
+        settings.webhookEnabled = true;
+        settings.validate(new ChannelRegistry(config.channelDefinitions()), Map.of(
+                "MOONBASE_DISCORD_BOT_TOKEN", "fake",
+                "BUILD_HOOK", "https://discord.com/api/webhooks/67890/fake")::get);
+        return settings;
+    }
+
+    @Test
+    void resolvesChannelAliasesAndRejectsAmbiguousTalkback() throws Exception {
+        var config = routed(true);
+        assertTrue(config.includes("BUILD"));
+        assertTrue(config.includes("lobby"));
+        assertFalse(config.includes("staff"));
+        var inbound = config.talkback();
+        assertEquals("global", inbound.get("223456789012345678").channel());
+        assertEquals("local", inbound.get("323456789012345678").channel());
+        assertTrue(inbound.get("423456789012345678").includes("build"));
+        assertFalse(inbound.get("423456789012345678").includes("lobby"));
+        assertFalse(config.webhooks().get("creative").forwards("build", "local"));
+        assertTrue(config.webhooks().get("smp").forwards("survival", "global"));
+        var channels = new ChannelRegistry(new ConfigLoader().load(directory).channelDefinitions());
+        assertThrows(IllegalArgumentException.class, () -> config.validate(channels,
+                key -> "https://discord.com/api/webhooks/12345/fake"));
+        config.webhookEnabled = false;
+        config.routes.get("creative").talkback = Map.of("223456789012345678", "local");
+        assertThrows(IllegalArgumentException.class, () -> config.validate(channels, key -> "fake"));
+        config.routes.get("creative").talkback = Map.of("423456789012345678", "missing");
+        assertThrows(IllegalArgumentException.class, () -> config.validate(channels, key -> "fake"));
+    }
+
+    @Test
+    void separateWebhooksOnlyReceiveTheirBackendsAndStopOnReload() throws Exception {
+        var config = routed(false);
+        var posts = new LinkedBlockingQueue<String>();
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", exchange -> {
+            try (exchange) {
+                String text = new ObjectMapper().readTree(exchange.getRequestBody()).get("content").asText();
+                posts.add(exchange.getRequestURI().getPath() + "/" + text);
+                exchange.sendResponseHeaders(204, -1);
+            }
+        });
+        server.start();
+        try (var bridge = new DiscordIntegration(null, null, player -> false, LoggerFactory.getLogger(getClass()))) {
+            bridge.configure(config, (name, endpoint) -> URI.create("http://127.0.0.1:" + server.getAddress().getPort()
+                    + endpoint.getPath()));
+            var publish = bridge.observer(stub(Player.class, Map.of("isActive", true, "isOnlineMode", true)));
+            for (String backend : List.of("staff", "survival", "lobby", "build")) {
+                publish.accept(chat(UUID.randomUUID(), RouteKind.CHANNEL, backend, backend));
+            }
+            var expected = new java.util.HashSet<>(Set.of("/api/webhooks/12345/fake/survival",
+                    "/api/webhooks/12345/fake/lobby", "/api/webhooks/67890/fake/build"));
+            while (!expected.isEmpty()) {
+                assertTrue(expected.remove(posts.poll(5, TimeUnit.SECONDS)));
+            }
+            bridge.configure(new DiscordSettings());
+            publish.accept(chat(UUID.randomUUID(), RouteKind.CHANNEL, "lobby", "stale"));
+            assertNull(posts.poll(250, TimeUnit.MILLISECONDS));
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void presenceFollowsRouteBoundariesOnceAndAllowsNotificationOnlyWebhooks() throws Exception {
+        java.nio.file.Files.writeString(directory.resolve("config.yml"), """
+                discord:
+                  webhook-enabled: true
+                  routes:
+                    smp:
+                      servers: [lobby, survival]
+                      channels: []
+                      joins: true
+                      leaves: true
+                      webhook-url: 'https://discord.com/api/webhooks/12345/fake'
+                    welcome:
+                      servers: [build]
+                      joins: true
+                      webhook-url: 'https://discord.com/api/webhooks/67890/fake'
+                    quiet:
+                      servers: [build, lobby]
+                      webhook-url: 'https://discord.com/api/webhooks/98765/fake'
+                """);
+        var config = new ConfigLoader().load(directory).discord;
+        var posts = new LinkedBlockingQueue<String>();
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", exchange -> {
+            try (exchange) {
+                var post = new ObjectMapper().readTree(exchange.getRequestBody());
+                posts.add(exchange.getRequestURI().getPath() + "/" + post.path("username").asText()
+                        + "/" + post.path("content").asText());
+                exchange.sendResponseHeaders(204, -1);
+            }
+        });
+        server.start();
+        try (var bridge = new DiscordIntegration(null, null, player -> false, LoggerFactory.getLogger(getClass()))) {
+            bridge.configure(config, (name, endpoint) ->
+                    URI.create("http://127.0.0.1:" + server.getAddress().getPort() + "/" + name));
+            var transport = stub(MessageTransport.class, Map.of("publish",
+                    java.util.concurrent.CompletableFuture.completedFuture(null)));
+            var messages = new NetworkMessageService(transport, null, null, null, null);
+            messages.onPresence(bridge::presence);
+            var player = stub(Player.class, Map.of("getUsername", "Alex", "getUniqueId", UUID.randomUUID()));
+            messages.playerJoined(player, "Lobby");
+            messages.playerSwitchedServers(player, "Lobby", "survival");
+            messages.playerSwitchedServers(player, "survival", "build");
+            messages.playerLeft(player, "build");
+            var expected = new java.util.HashSet<>(Set.of("/smp/Moonbase/🟢 **Alex** joined Lobby",
+                    "/smp/Moonbase/🔴 **Alex** left survival", "/welcome/Moonbase/🟢 **Alex** joined build"));
+            while (!expected.isEmpty()) {
+                assertTrue(expected.remove(posts.poll(5, TimeUnit.SECONDS)));
+            }
+            assertNull(posts.poll(250, TimeUnit.MILLISECONDS));
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void broadcastsRespectRouteOptInsAndOnlyShowMatchingTargetsOnce() throws Exception {
+        java.nio.file.Files.writeString(directory.resolve("config.yml"), """
+                discord:
+                  webhook-enabled: true
+                  routes:
+                    smp:
+                      servers: [survival, lobby]
+                      channels: []
+                      broadcasts: true
+                      server-broadcasts: true
+                      webhook-url: 'https://discord.com/api/webhooks/12345/fake'
+                    creative:
+                      servers: [build]
+                      server-broadcasts: true
+                      webhook-url: 'https://discord.com/api/webhooks/67890/fake'
+                    quiet:
+                      servers: [lobby]
+                      webhook-url: 'https://discord.com/api/webhooks/98765/fake'
+                """);
+        var settings = new ConfigLoader().load(directory).discord;
+        var posts = new LinkedBlockingQueue<String>();
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", exchange -> {
+            try (exchange) {
+                var post = new ObjectMapper().readTree(exchange.getRequestBody());
+                posts.add(exchange.getRequestURI().getPath() + "/" + post.path("username").asText()
+                        + "/" + post.path("content").asText() + "/" + post.has("avatar_url"));
+                exchange.sendResponseHeaders(204, -1);
+            }
+        });
+        server.start();
+        var hidden = new AtomicBoolean(true);
+        try (var bridge = new DiscordIntegration(null, null, player -> hidden.get(), LoggerFactory.getLogger(getClass()))) {
+            bridge.configure(settings, (name, endpoint) ->
+                    URI.create("http://127.0.0.1:" + server.getAddress().getPort() + "/" + name));
+            var console = bridge.observer(stub(CommandSource.class, Map.of()));
+            var player = stub(Player.class, Map.of("isActive", true));
+            var global = new ApprovedMessage(UUID.randomUUID(), Instant.now(), RouteKind.BROADCAST,
+                    "broadcast", "Broadcast", "broadcast", ChannelScope.GLOBAL, UUID.randomUUID(),
+                    "Console", "proxy", "", "", "News", Set.of(), null, Set.of());
+            var targeted = new ApprovedMessage(UUID.randomUUID(), Instant.now(), RouteKind.SERVER_BROADCAST,
+                    "Lobby,survival,build,staff", "Broadcast", "broadcast", ChannelScope.SERVER, UUID.randomUUID(),
+                    "Alice", "other", "", "", "Restart", Set.of(), null, Set.of());
+            var vanished = bridge.observer(player);
+            hidden.set(false);
+            vanished.accept(targeted);
+            console.accept(global);
+            bridge.observer(player).accept(targeted);
+            var expected = new java.util.HashSet<>(Set.of("/smp/Broadcast/News/false",
+                    "/smp/Broadcast/**[Lobby, survival]** Restart/false",
+                    "/creative/Broadcast/**[build]** Restart/false"));
+            while (!expected.isEmpty()) {
+                assertTrue(expected.remove(posts.poll(5, TimeUnit.SECONDS)));
+            }
+            assertNull(posts.poll(250, TimeUnit.MILLISECONDS));
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void customChannelFormatsBothWebhookFieldsWithoutExpandingPlayerText() throws Exception {
+        java.nio.file.Files.writeString(directory.resolve("config.yml"), """
+                default-channel: builders
+                channels:
+                - id: builders
+                  display-name: Builders
+                  scope: GLOBAL
+                  format: '<message>'
+                  discord-username-format: '[<channel>] <name>'
+                  discord-message-format: '**<server>** <message>'
+                discord:
+                  webhook-enabled: true
+                  routes:
+                    smp:
+                      servers: [lobby]
+                      channels: [builders]
+                      webhook-url: 'https://discord.com/api/webhooks/12345/fake'
+                """);
+        var settings = new ConfigLoader().load(directory).discord;
+        var posts = new LinkedBlockingQueue<JsonNode>();
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", exchange -> {
+            try (exchange) {
+                posts.add(new ObjectMapper().readTree(exchange.getRequestBody()));
+                exchange.sendResponseHeaders(204, -1);
+            }
+        });
+        server.start();
+        try (var bridge = new DiscordIntegration(null, null, player -> false, LoggerFactory.getLogger(getClass()))) {
+            bridge.configure(settings, (name, endpoint) -> URI.create("http://127.0.0.1:" + server.getAddress().getPort()));
+            var sender = stub(Player.class, Map.of("isActive", true, "isOnlineMode", true));
+            var message = new ApprovedMessage(UUID.randomUUID(), Instant.now(), RouteKind.CHANNEL,
+                    "builders", "Builders", "builders", ChannelScope.GLOBAL, UUID.randomUUID(),
+                    "Alice", "lobby", "", "", "$1 <name> \\ <server>", Set.of(), null, Set.of());
+            bridge.observer(sender).accept(message);
+            var post = posts.poll(5, TimeUnit.SECONDS);
+            assertNotNull(post);
+            assertEquals("[Builders] Alice", post.get("username").asText());
+            assertEquals("**lobby** " + message.content(), post.get("content").asText());
+            assertEquals("a".repeat(78) + "…", DiscordWebhook.render("a".repeat(78) + "🌙<name>", message, 80));
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void webhookFiltersBeforeQueueingAndRetriesInOrder() throws Exception {
+        var config = settings();
+        var hidden = new AtomicBoolean(true);
+        var online = new AtomicBoolean(true);
+        Player sender = (Player) Proxy.newProxyInstance(Player.class.getClassLoader(), new Class[]{Player.class},
+                (proxy, method, args) -> method.getName().equals("isActive") || online.get());
+        var posts = new LinkedBlockingQueue<JsonNode>();
+        var first = new AtomicBoolean(true);
+        var json = new ObjectMapper();
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", exchange -> {
+            try (exchange) {
+                posts.add(json.readTree(exchange.getRequestBody()));
+                exchange.getResponseHeaders().set("Retry-After", "0.1");
+                exchange.sendResponseHeaders(first.getAndSet(false) ? 429 : 204, -1);
+            }
+        });
+        server.start();
+        try (var bridge = new DiscordIntegration(null, null, player -> hidden.get(),
+                LoggerFactory.getLogger(getClass()))) {
+            bridge.configure(config, (name, endpoint) -> URI.create("http://127.0.0.1:" + server.getAddress().getPort()));
+            var vanished = bridge.observer(sender);
+            hidden.set(false);
+            UUID id = UUID.randomUUID();
+            vanished.accept(chat(id, RouteKind.CHANNEL, "lobby", "hidden"));
+            var publish = bridge.observer(sender);
+            for (var route : RouteKind.values()) {
+                if (route != RouteKind.CHANNEL) {
+                    publish.accept(chat(id, route, "lobby", "private"));
+                }
+            }
+            publish.accept(chat(id, RouteKind.CHANNEL, "other", "excluded"));
+            publish.accept(chat(id, RouteKind.CHANNEL, "lobby", "@everyone"));
+            publish.accept(chat(UUID.nameUUIDFromBytes(new byte[0]), RouteKind.CHANNEL, "lobby", "offline UUID"));
+            online.set(false);
+            publish.accept(chat(id, RouteKind.CHANNEL, "lobby", "offline player"));
+            publish.accept(new ApprovedMessage(UUID.randomUUID(), Instant.now(), RouteKind.CHANNEL, "local",
+                    "Local", "local", ChannelScope.SERVER, id, "Alice", "lobby", "", "", "local", Set.of(), null, Set.of()));
+            JsonNode post = posts.poll(5, TimeUnit.SECONDS);
+            assertNotNull(post);
+            assertEquals("@everyone", post.get("content").asText());
+            assertEquals("[G] Alice", post.get("username").asText());
+            assertEquals("https://mc-heads.net/avatar/" + id + "/128", post.get("avatar_url").asText());
+            assertEquals("[]", post.at("/allowed_mentions/parse").toString());
+            assertEquals(post, posts.poll(5, TimeUnit.SECONDS));
+            for (String expected : List.of("offline UUID", "offline player")) {
+                var fallback = posts.poll(5, TimeUnit.SECONDS);
+                assertEquals(expected, fallback.get("content").asText());
+                assertEquals(config.fallbackAvatarUrl, fallback.get("avatar_url").asText());
+            }
+            assertEquals("Alice", posts.poll(5, TimeUnit.SECONDS).get("username").asText());
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    private static ApprovedMessage chat(UUID id, RouteKind kind, String server, String text) {
+        return new ApprovedMessage(UUID.randomUUID(), Instant.now(), kind, "global", "Global", "global",
+                ChannelScope.GLOBAL, id, "Alice", server, "", "", text, Set.of(), null, Set.of());
+    }
+
+    @Test
+    void rosterExcludesHiddenAndUnlistedPlayersAndSupportsServerFilter() throws Exception {
+        var config = settings();
+        var lobby = new ServerInfo("lobby", new InetSocketAddress(25565));
+        var other = new ServerInfo("staff", new InetSocketAddress(25566));
+        var empty = new ServerInfo("empty", new InetSocketAddress(25567));
+        var servers = List.of(lobby, other, empty).stream()
+                .map(info -> stub(RegisteredServer.class, Map.of("getServerInfo", info))).toList();
+        Player hidden = player("Hidden", lobby);
+        var proxy = stub(ProxyServer.class, Map.of("getAllServers", servers,
+                "getAllPlayers", List.of(player("Alice", lobby), hidden, player("Bob", other))));
+        var embed = DiscordBot.roster(proxy, config, p -> p == hidden, null);
+        assertEquals("Players online · 1", embed.getTitle());
+        assertEquals(2, embed.getFields().size());
+        assertEquals("empty (0)", embed.getFields().getFirst().getName());
+        assertEquals("No players online", embed.getFields().getFirst().getValue());
+        assertEquals("lobby (1)", embed.getFields().getLast().getName());
+        assertEquals("`Alice`", embed.getFields().getLast().getValue());
+        var filtered = DiscordBot.roster(proxy, config, p -> p == hidden, "LOBBY");
+        assertEquals(1, filtered.getFields().size());
+        assertEquals("lobby (1)", filtered.getFields().getFirst().getName());
+        assertEquals("No matching Minecraft servers.",
+                DiscordBot.roster(proxy, config, p -> false, "staff").getDescription());
+        var large = DiscordBot.render(Map.of("lobby", java.util.Collections.nCopies(500, "Username")));
+        assertTrue(large.getFields().getFirst().getValue().endsWith(" more"));
+        var many = new java.util.TreeMap<String, List<String>>();
+        for (int i = 0; i < 30; i++) {
+            many.put("server" + i, List.of());
+        }
+        assertEquals(25, DiscordBot.render(many).getFields().size());
+        assertNotNull(DiscordBot.render(many).getFooter());
+    }
+
+    @Test
+    void commandRolesCheckBeforeRosterLookupAndReloadWithoutChangingRegistration() throws Exception {
+        var command = DiscordCommand.find("list");
+        assertEquals("list", command.definition().getName());
+        assertNull(DiscordCommand.find("missing"));
+        var proxy = stub(ProxyServer.class, Map.of("getAllServers", List.of(), "getAllPlayers", List.of()));
+        var fields = new java.util.HashMap<String, Object>();
+        var interaction = stub(SlashCommandInteraction.class, fields);
+        var loader = new ConfigLoader();
+        var config = loader.load(directory).discord;
+        assertEquals("Players online · 0", command.reply(interaction, config, proxy, p -> false).getTitle());
+
+        var file = directory.resolve("config.yml");
+        java.nio.file.Files.writeString(file, """
+                discord:
+                  command-roles:
+                    list: ['123456789012345678', '223456789012345678']
+                """);
+        config = loader.load(directory).discord;
+        // No proxy is available to denied callers, so even attempting a roster lookup fails the test.
+        assertEquals("Access denied", command.reply(interaction, config, null, null).getTitle());
+        var unrelated = stub(Role.class, Map.of("getId", "323456789012345678"));
+        fields.put("getMember", stub(Member.class, Map.of("getRoles", List.of(unrelated))));
+        assertEquals("Access denied", command.reply(interaction, config, null, null).getTitle());
+        var matching = stub(Role.class, Map.of("getId", "223456789012345678"));
+        fields.put("getMember", stub(Member.class, Map.of("getRoles", List.of(unrelated, matching))));
+        assertEquals("Players online · 0", command.reply(interaction, config, proxy, p -> false).getTitle());
+
+        for (String rule : List.of("lisst: ['123456789012345678']", "list: []", "list: [staff]", "list: null")) {
+            java.nio.file.Files.writeString(file, "discord:\n  command-roles:\n    " + rule + "\n");
+            assertThrows(IllegalArgumentException.class, () -> loader.load(directory));
+        }
+    }
+
+    @Test
+    void inboundOnlyAcceptsHumanMessagesFromConfiguredGuildAndChannel() throws Exception {
+        var config = routed(true);
+        var fields = new java.util.HashMap<String, Object>();
+        fields.put("isFromGuild", true);
+        fields.put("getGuild", stub(Guild.class, Map.of("getId", "123456789012345678")));
+        fields.put("getChannelId", "223456789012345678");
+        fields.put("getAuthor", stub(User.class, Map.of("isBot", false)));
+        fields.put("isWebhookMessage", false);
+        fields.put("getType", MessageType.DEFAULT);
+        var message = stub(Message.class, fields);
+        assertTrue(DiscordBot.accepts(config, message));
+        fields.put("isWebhookMessage", true);
+        assertFalse(DiscordBot.accepts(config, message));
+        fields.put("isWebhookMessage", false);
+        config.guildId = "789";
+        assertFalse(DiscordBot.accepts(config, message));
+        config.guildId = "123456789012345678";
+        fields.put("getChannelId", "923456789012345678");
+        assertFalse(DiscordBot.accepts(config, message));
+        fields.put("getChannelId", "323456789012345678");
+        assertTrue(DiscordBot.accepts(config, message));
+        fields.put("getAuthor", stub(User.class, Map.of("isBot", true)));
+        assertFalse(DiscordBot.accepts(config, message));
+    }
+
+    private static Player player(String name, ServerInfo info) {
+        return stub(Player.class, Map.of("getUsername", name, "getCurrentServer",
+                Optional.of(stub(ServerConnection.class, Map.of("getServerInfo", info)))));
+    }
+
+    private static <T> T stub(Class<T> type, Map<String, Object> values) {
+        return type.cast(Proxy.newProxyInstance(type.getClassLoader(), new Class[]{type},
+                (proxy, method, args) -> values.get(method.getName())));
+    }
+}

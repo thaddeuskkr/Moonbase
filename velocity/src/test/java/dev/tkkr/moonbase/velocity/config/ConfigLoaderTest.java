@@ -17,6 +17,39 @@ class ConfigLoaderTest {
     Path directory;
 
     @Test
+    void discordFormatsFollowChannelIdsAndOnlyMissingFieldsAreAdded() throws Exception {
+        Path path = directory.resolve("config.yml");
+        Files.writeString(path, """
+                default-channel: builders
+                channels:
+                - id: builders
+                  display-name: Builders
+                  scope: GLOBAL
+                  format: '<name> <message>' # keep this comment
+                - id: global
+                  display-name: Global
+                  scope: GLOBAL
+                  format: '<message>'
+                  discord-format: '[Network] <name> <message>'
+                  discord-message-format: '[<server>] <message>'
+                """);
+        var loader = new ConfigLoader();
+        var config = loader.load(directory);
+        assertEquals(2, config.channels.size());
+        assertEquals("[Network] <name> <message>", config.formats.discordFormat("global"));
+        assertTrue(config.formats.discordFormat("builders").contains("<channel>"));
+        assertEquals("[G] <name>", config.discord.webhookFormat("builders").username());
+        assertEquals("<message>", config.discord.webhookFormat("builders").message());
+        assertEquals("[<server>] <message>", config.discord.webhookFormat("global").message());
+        String migrated = Files.readString(path);
+        assertTrue(migrated.contains("# keep this comment\n  discord-format:"));
+        loader.load(directory);
+        assertEquals(migrated, Files.readString(path));
+        Files.writeString(path, migrated.replace("[Network] <name> <message>", "  "));
+        assertThrows(IllegalArgumentException.class, () -> loader.load(directory));
+    }
+
+    @Test
     void defaultConfigUsesFreshSchemaAndDerivedPermissions() throws Exception {
         AppConfig config = new ConfigLoader().load(directory);
         String yaml = Files.readString(directory.resolve("config.yml"));
@@ -25,6 +58,8 @@ class ConfigLoaderTest {
         assertTrue(yaml.contains("mariadb:"));
         assertTrue(yaml.contains("rabbitmq:"));
         assertEquals("local", config.defaultChannel);
+        assertEquals(AppConfig.Channel.defaultDiscordFormat("global"), config.channels.getFirst().discordFormat);
+        assertEquals(AppConfig.Channel.defaultDiscordFormat("local"), config.channels.getLast().discordFormat);
         assertFalse(config.mariadb.enabled);
         assertFalse(config.rabbitmq.enabled);
         assertEquals("moonbase.channel.global.send",

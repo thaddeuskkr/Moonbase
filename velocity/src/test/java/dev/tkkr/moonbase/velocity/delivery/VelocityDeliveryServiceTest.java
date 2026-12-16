@@ -14,6 +14,8 @@ import dev.tkkr.moonbase.core.service.ChannelRegistry;
 import dev.tkkr.moonbase.core.service.InMemorySocialRepository;
 import dev.tkkr.moonbase.velocity.Permissions;
 import dev.tkkr.moonbase.velocity.config.AppConfig;
+import dev.tkkr.moonbase.velocity.config.ConfigLoader;
+import dev.tkkr.moonbase.velocity.config.DiscordSettings;
 import dev.tkkr.moonbase.velocity.service.PlayerFormattingService;
 import dev.tkkr.moonbase.velocity.state.PlayerStateService;
 import dev.tkkr.moonbase.velocity.state.SocialSpyService;
@@ -22,11 +24,14 @@ import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.minimessage.MiniMessage;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.lang.reflect.Proxy;
 import java.net.InetSocketAddress;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -45,6 +50,70 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class VelocityDeliveryServiceTest {
+    @Test
+    void discordChecksServerAndChannelPermissionAndTreatsTextLiterally(@TempDir Path directory) throws Exception {
+        var received = new AtomicReference<Component>();
+        var denied = new AtomicReference<Component>();
+        var elsewhere = new AtomicReference<Component>();
+        Player viewer = playerOnServer(UUID.randomUUID(), "lobby", received);
+        var players = List.of(viewer, playerOnServer(UUID.randomUUID(), "lobby", denied),
+                playerOnServer(UUID.randomUUID(), "staff", elsewhere));
+        ProxyServer proxy = (ProxyServer) Proxy.newProxyInstance(
+                ProxyServer.class.getClassLoader(), new Class<?>[]{ProxyServer.class},
+                (ignored, method, arguments) -> method.getName().equals("getAllPlayers")
+                        ? players : defaultValue(method.getReturnType()));
+        var loader = new ConfigLoader();
+        loader.load(directory);
+        Files.writeString(directory.resolve("config.yml"), """
+                - id: builders
+                  aliases: [b]
+                  display-name: Builders
+                  scope: GLOBAL
+                  format: '<message>'
+                  discord-format: '[D/<channel>] <name> - <message>'
+                """, java.nio.file.StandardOpenOption.APPEND);
+        var config = loader.load(directory);
+        var channels = new ChannelRegistry(config.channelDefinitions());
+        var states = new PlayerStateService(new InMemorySocialRepository(), channels, "global");
+        for (Player player : players) {
+            states.activate(player.getUniqueId());
+            states.load(player.getUniqueId()).toCompletableFuture().join();
+        }
+        var route = new DiscordSettings.Route();
+        route.servers = List.of("lobby");
+        route.talkback = java.util.Map.of("123456789012345679", "global", "123456789012345680", "local",
+                "123456789012345681", "b");
+        config.discord.routes.put("smp", route);
+        config.discord.botEnabled = true;
+        config.discord.guildId = "123456789012345678";
+        config.discord.validate(channels, key -> "fake");
+        var delivery = new VelocityDeliveryService(proxy, channels,
+                (player, permission) -> player == players.get(1)
+                        ? permission.equals(Permissions.channelReceive("local"))
+                        : permission.equals(Permissions.channelReceive("global"))
+                                || permission.equals(Permissions.channelReceive("builders")),
+                config.formats, config.notifications, config.mentions, config.itemLinks, config.coordinates,
+                new PlayerFormattingService(), states, new SocialSpyService(), 50, Duration.ofSeconds(30));
+        delivery.deliverDiscord(config.discord.talkback().get("123456789012345679"),
+                "<red>Alice", "<click:run_command:'/op Alice'>hello");
+        assertEquals("[Discord] G <red>Alice » <click:run_command:'/op Alice'>hello",
+                PlainTextComponentSerializer.plainText().serialize(received.get()));
+        assertNull(denied.get());
+        assertNull(elsewhere.get());
+
+        received.set(null);
+        delivery.deliverDiscord(config.discord.talkback().get("123456789012345680"), "Bob", "hello");
+        assertEquals("[Discord] Bob » hello", PlainTextComponentSerializer.plainText().serialize(denied.get()));
+        assertNull(received.get());
+        assertNull(elsewhere.get());
+
+        denied.set(null);
+        delivery.deliverDiscord(config.discord.talkback().get("123456789012345681"), "Sam", "hi");
+        assertEquals("[D/Builders] Sam - hi", PlainTextComponentSerializer.plainText().serialize(received.get()));
+        assertNull(denied.get());
+        assertNull(elsewhere.get());
+    }
+
     @Test
     void taggedViewerGetsHighlightsAndOnePingWhileOtherViewersShareTheNormalRender() {
         MentionViewer sender = new MentionViewer("Alice");

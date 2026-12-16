@@ -24,6 +24,23 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 class NetworkMessageServiceTest {
     @Test
+    void observerOnlyReceivesSuccessfulExplicitBroadcasts() {
+        var transport = new CapturingTransport();
+        var messages = new NetworkMessageService(transport,
+                (source, origin, message) -> CompletableFuture.completedFuture(message));
+        var observed = new ArrayList<ApprovedMessage>();
+        messages.onBroadcast(source -> observed::add);
+        messages.playerJoined(player(), "lobby").toCompletableFuture().join();
+        messages.playerLeft(player(), "lobby").toCompletableFuture().join();
+        messages.broadcast(console(), "Network").toCompletableFuture().join();
+        messages.broadcast(player(), List.of("lobby"), "Local").toCompletableFuture().join();
+        transport.fail = true;
+        org.junit.jupiter.api.Assertions.assertThrows(java.util.concurrent.CompletionException.class,
+                () -> messages.broadcast(console(), "Failed").toCompletableFuture().join());
+        assertEquals(List.of("Network", "Local"), observed.stream().map(ApprovedMessage::content).toList());
+    }
+
+    @Test
     void playerBroadcastIsEnrichedBeforePublishing() {
         CapturingTransport transport = new CapturingTransport();
         ItemLink linkedItem = new ItemLink("minecraft:diamond", 2, "Diamond");
@@ -168,6 +185,7 @@ class NetworkMessageServiceTest {
     }
 
     private static final class CapturingTransport implements MessageTransport {
+        private boolean fail;
         private ApprovedMessage published;
         private final List<ApprovedMessage> publishedMessages = new ArrayList<>();
 
@@ -177,6 +195,9 @@ class NetworkMessageServiceTest {
 
         @Override
         public CompletionStage<Void> publish(ApprovedMessage message) {
+            if (fail) {
+                return CompletableFuture.failedFuture(new IllegalStateException("Unavailable"));
+            }
             published = message;
             publishedMessages.add(message);
             return CompletableFuture.completedFuture(null);

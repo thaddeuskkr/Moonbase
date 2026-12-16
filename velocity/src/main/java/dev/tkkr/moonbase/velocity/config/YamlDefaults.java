@@ -229,10 +229,52 @@ record YamlDefaults(Path path, String contents, boolean changed) {
         MappingNode currentMapping = mapping(yaml.compose(new StringReader(text)), file);
         MappingNode defaultsMapping = mapping(yaml.compose(new StringReader(defaults)), file);
         boolean upgraded = upgrade(currentMapping, defaultsMapping, "", SUPERSEDED.getOrDefault(file, Map.of()));
+        if (file.equals("config.yml")) {
+            upgraded |= addDiscordFormats(yaml, currentMapping);
+        }
         if (!addMissing(currentMapping, defaultsMapping) && !upgraded) {
             return new YamlDefaults(path, text, changed);
         }
         return new YamlDefaults(path, serialize(yaml, currentMapping), true);
+    }
+
+    /** Fill missing templates without restoring or reordering operator-defined channels. */
+    private static boolean addDiscordFormats(Yaml yaml, MappingNode root) throws IOException {
+        int index = indexOf(root, "channels");
+        if (index < 0 || !(root.getValue().get(index).getValueNode() instanceof SequenceNode channels)) {
+            return false;
+        }
+        boolean changed = false;
+        for (Node node : channels.getValue()) {
+            MappingNode channel = mapping(node, "Channel");
+            int id = indexOf(channel, "id");
+            int format = indexOf(channel, "format");
+            if (id < 0 || format < 0
+                    || !(channel.getValue().get(id).getValueNode() instanceof ScalarNode name)) {
+                continue;
+            }
+            if (indexOf(channel, "discord-format") >= 0 && indexOf(channel, "discord-username-format") >= 0
+                    && indexOf(channel, "discord-message-format") >= 0) {
+                continue;
+            }
+            int scope = indexOf(channel, "scope");
+            boolean global = scope >= 0 && channel.getValue().get(scope).getValueNode() instanceof ScalarNode value
+                    && "GLOBAL".equalsIgnoreCase(value.getValue());
+            String fields = "discord-format: '" + AppConfig.Channel.defaultDiscordFormat(name.getValue()) + "'\n"
+                    + "discord-username-format: '" + (global ? "[G] " : "") + "<name>'\n"
+                    + "discord-message-format: '<message>'";
+            var additions = mapping(yaml.compose(new StringReader(fields)), "Discord formats");
+            for (NodeTuple addition : additions.getValue()) {
+                int existing = indexOf(channel, key(addition));
+                if (existing >= 0) {
+                    format = existing;
+                } else {
+                    channel.getValue().add(++format, addition);
+                    changed = true;
+                }
+            }
+        }
+        return changed;
     }
 
     /** Starts the comments above {@code key} with a blank line, unless they already do. */

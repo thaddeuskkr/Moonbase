@@ -48,6 +48,93 @@ Groups, invites, channel preferences, ignores, playtime, last-seen records, tele
 - **Plasmo Voice**: vanished players drop out of the voice player list and proximity voice of players who cannot see them, on Paper, Purpur, Fabric, and NeoForge backends. pv-addon-groups voice keeps working while vanished. On Velocity, the groups addon's commands no longer accept vanished players as targets, but its invite search in the voice menu still lists them, because the proxy addon does not check visibility there.
 - **PacketEvents**: install [PacketEvents](https://modrinth.com/plugin/packetevents/version/ilvasJzS) 2.15.0 or later on Velocity and set `chat.suppress-unsecured-chat-warning: true` to hide Minecraft's unsecured chat warning.
 
+### Discord
+
+Moonbase runs the Discord bridge on Velocity. In `config.yml`, group backend names from `velocity.toml` under `discord.routes`. Here, survival and lobby share the SMP webhook while creative uses its own. Two Discord channels can talk back to the SMP group, one in global chat and one in local chat.
+
+```yaml
+discord:
+  webhook-enabled: true
+  bot-enabled: true
+  guild-id: '123456789012345678'
+  routes:
+    smp:
+      servers: [survival, lobby]
+      webhook-url: 'https://discord.com/api/webhooks/523456789012345678/REPLACE_ME'
+      channels: [global, local]
+      joins: true
+      leaves: true
+      broadcasts: true
+      server-broadcasts: true
+      talkback:
+        '223456789012345678': global
+        '323456789012345678': local
+    creative:
+      servers: [creative]
+      webhook-url: 'https://discord.com/api/webhooks/623456789012345678/REPLACE_ME'
+      channels: [global]
+      server-broadcasts: true
+      talkback:
+        '423456789012345678': global
+```
+
+**Minecraft to Discord.** Create a webhook in each destination Discord channel. Paste its URL into the route's `webhook-url`. Keep the file private and redact webhook URLs before sharing it. To store a URL outside YAML, replace that line with `webhook-env: MOONBASE_DISCORD_WEBHOOK_SMP` and set the named environment variable on Velocity. Omit both keys for an inbound-only route. Disable `webhook-enabled` if no routes send to Discord.
+
+Only list public Moonbase channels in `channels` (defaults to `[global, local]`). Moonbase checks the sender's backend and chat channel and posts once to each matching webhook. Use a different webhook for each route. Anyone in the Discord channel can read forwarded local chat. Vanished senders, private messages, groups and mail are excluded from chat forwarding.
+
+The webhook uses the Minecraft username and a head from [MCHeads](https://mc-heads.net/). By default global chat adds `[G]` before the name, as in `[G] thaddeuskkr`. Local chat uses the name alone. Discord fetches the image using the player's UUID. Offline-mode connections and UUIDs other than version 4 use the fallback image. Set `discord.avatar-url` (with `{uuid}`) and `discord.fallback-avatar-url` to use your own HTTPS image service. Messages cannot ping Discord users or roles. Delivery is best effort and long messages are shortened to 2,000 characters.
+
+To customize outgoing posts, edit these two lines under the Minecraft channel in `channels`, just below `discord-format`. Both templates accept `<name>`, `<server>`, `<channel>` (display name) and `<message>`. Use plain text for the username and Discord Markdown for the message. Moonbase shortens formatted usernames to 80 characters.
+
+```yaml
+  discord-username-format: '[<channel>] <name>'
+  discord-message-format: '**<server>** <message>'
+```
+
+**Join and leave notifications.** Set `joins: true` and `leaves: true` independently on each webhook route. Both default to false. For a notifications-only channel, use `channels: []` and omit `talkback`.
+
+A route announces a player entering or leaving its group of backends. Moving between lobby and survival in the SMP example stays quiet. Vanishing appears as leaving, and reappearing as joining. Actual joins, switches and disconnects while vanished stay hidden.
+
+The webhook uses its own avatar. Customize these defaults under `discord` using `<name>` and `<server>` for the player's name and the backend they entered or left.
+
+```yaml
+  presence-username-format: 'Moonbase'
+  join-message-format: '🟢 **<name>** joined <server>'
+  leave-message-format: '🔴 **<name>** left <server>'
+```
+
+**Broadcasts.** Each webhook route has two independent switches, both off by default. Set `channels: []` for a webhook that only receives broadcasts.
+
+- `broadcasts: true` forwards `/broadcast` from the console or a visible player, regardless of the sender's backend.
+- `server-broadcasts: true` forwards `/serverbroadcast` and `/sbc` when at least one target belongs to the route. Each webhook gets one post listing only its own targets. With the example above, `/sbc survival,lobby,creative Restarting` posts **[survival, lobby]** Restarting to SMP and **[creative]** Restarting to creative.
+
+Broadcasts use the webhook's avatar. Under `discord`, set `broadcast-username-format` (default `Broadcast`), `broadcast-message-format` (default `<message>`) and `server-broadcast-message-format` (default `**[<target_server>]** <message>`). The templates also accept `<name>` and `<server>` for the sender and origin. For network-wide broadcasts, `<target_server>` is empty.
+
+**Discord bot.** Create an application in the [Discord Developer Portal](https://discord.com/developers/applications), install it on your Discord server with the `bot` and `applications.commands` scopes, and set `MOONBASE_DISCORD_BOT_TOKEN` on Velocity to its bot token. Enable Developer Mode in Discord to copy the server ID into `guild-id`. Keep the bot token out of YAML. Restart Velocity after changing environment variables.
+
+Discord's `/list` replies privately with an embed showing the online total, player names and counts by backend across all routes on this proxy. It includes empty servers and excludes vanished players. Use `/list server:survival` to show one backend. Large lists show an overflow count or a hint to filter by server. On a multi-proxy network run the bot on one proxy per bot token.
+
+**Slash command roles.** To restrict `/list`, set `command-roles` inside the existing `discord` section of `config.yml`. Copy role IDs with Discord Developer Mode enabled. Use the command name without the slash.
+
+```yaml
+discord:
+  command-roles:
+    list: ['723456789012345678', '823456789012345678']
+```
+
+All members, including administrators, need at least one listed role. Moonbase checks roles when someone runs the command. The command can still appear in Discord, and denied users get a private reply. Commands omitted from the map have no Moonbase role restriction. Use `command-roles: {}` to remove all restrictions. Unknown command names, empty lists and malformed role IDs fail validation. Apply changes with `/moonbase reload`. These rules affect Discord slash commands only.
+
+**Discord to Minecraft.** Enable **Message Content Intent** on the application's Bot page and grant the bot View Channel. Under `talkback`, map each Discord text channel ID to a Moonbase channel ID or alias. Each Discord channel can appear once, and can also host a webhook. Omit `talkback` to disable replies for that route.
+
+Everyone who can post there can speak to the route's backends. Even a global destination stays within the route. Local chat reaches each listed backend separately. Players need the mapped channel's receive permission or the channel bypass. Bot, webhook and system messages are ignored. Each entry in `channels` has a `discord-format` directly below `format`. The channel selected by `talkback` controls the template. Use `<channel>` for its display name, `<name>` for the Discord username and `<message>` for the text. Custom channels default to showing their display name after the Discord tag. The defaults look like this in game.
+
+```text
+[Discord] G thaddeuskkr » Anyone online?
+[Discord] alex » I'm at spawn
+```
+
+Use `/moonbase reload` after changing routes.
+
 ## Fabric settings
 
 Moonbase reads FabricProxy-Lite's `config/FabricProxy-Lite.toml` and its `FABRIC_PROXY_*` environment variables, so you can switch from it without changes. Use only one forwarding mod on each server. The forwarding secret comes from the first of `VELOCITY_FORWARDING_SECRET`, `FABRIC_PROXY_SECRET`, `FABRIC_PROXY_SECRET_FILE`, or the TOML file.

@@ -3,6 +3,7 @@ package dev.tkkr.moonbase.velocity.service;
 import com.velocitypowered.api.proxy.Player;
 import com.velocitypowered.api.proxy.ProxyServer;
 import com.velocitypowered.api.proxy.ServerConnection;
+import dev.tkkr.moonbase.core.model.ApprovedMessage;
 import dev.tkkr.moonbase.core.model.DenialReason;
 import dev.tkkr.moonbase.core.model.RouteDecision;
 import dev.tkkr.moonbase.core.model.SenderContext;
@@ -19,9 +20,12 @@ import java.time.Duration;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.CompletionStage;
+import java.util.function.Consumer;
 import java.util.function.Function;
 
 public final class VelocityChatService {
+    private static final Consumer<ApprovedMessage> IGNORE = message -> {};
+    private volatile Function<Player, Consumer<ApprovedMessage>> onPublished = player -> IGNORE;
     private final ProxyServer proxy;
     private volatile ChatRouter router;
     private final MessageTransport transport;
@@ -69,6 +73,10 @@ public final class VelocityChatService {
         outbound.reconfigure(maxPendingMessagesPerSender, maxMessageAge);
     }
 
+    public void onPublished(Function<Player, Consumer<ApprovedMessage>> listener) {
+        onPublished = listener;
+    }
+
     public void visibility(java.util.function.BiPredicate<Player, Player> predicate) {
         visible = predicate;
     }
@@ -99,7 +107,7 @@ public final class VelocityChatService {
         ServerConnection origin = sender.getCurrentServer().orElse(null);
         return handleQueueFailure(sender, outbound.submit(senderId, lease -> router.routeDirect(
                         context(sender, origin), recipientId, recipient.getUsername(), content)
-                .thenCompose(decision -> publishOrExplain(lease, sender, origin, decision, false, () -> {
+                .thenCompose(decision -> publishOrExplain(lease, sender, origin, decision, false, IGNORE, () -> {
                     conversations.recordOutgoing(senderId, recipientId);
                     conversations.recordIncoming(recipientId, senderId);
                 }))));
@@ -158,9 +166,10 @@ public final class VelocityChatService {
             boolean action
     ) {
         ServerConnection origin = sender.getCurrentServer().orElse(null);
+        var observer = onPublished.apply(sender);
         return handleQueueFailure(sender, outbound.submit(sender.getUniqueId(),
                 lease -> route.apply(context(sender, origin))
-                        .thenCompose(decision -> publishOrExplain(lease, sender, origin, decision, action, null))));
+                        .thenCompose(decision -> publishOrExplain(lease, sender, origin, decision, action, observer, null))));
     }
 
     private CompletionStage<RouteDecision> intercept(
@@ -168,11 +177,12 @@ public final class VelocityChatService {
             Function<SenderContext, CompletionStage<RouteDecision>> route
     ) {
         ServerConnection origin = sender.getCurrentServer().orElse(null);
+        var observer = onPublished.apply(sender);
         return outbound.submit(sender.getUniqueId(), lease -> route.apply(context(sender, origin)).thenCompose(decision -> {
             if (decision instanceof RouteDecision.Denied) {
                 return CompletableFuture.completedFuture(decision);
             }
-            return publishOrExplain(lease, sender, origin, decision, false, null).thenApply(ignored -> decision);
+            return publishOrExplain(lease, sender, origin, decision, false, observer, null).thenApply(ignored -> decision);
         })).exceptionally(error -> {
             PerSenderTaskQueue.QueueRejectedException rejected = queueRejection(error);
             if (rejected == null) {
@@ -192,6 +202,7 @@ public final class VelocityChatService {
             ServerConnection origin,
             RouteDecision decision,
             boolean action,
+            Consumer<ApprovedMessage> observer,
             Runnable published
     ) {
         if (!lease.active()) {
@@ -217,7 +228,10 @@ public final class VelocityChatService {
                     if (published != null) {
                         published.run();
                     }
-                    return transport.publish(message);
+                    var result = transport.publish(message);
+                    // Observe only originating publishes. A Discord failure cannot fail game chat.
+                    result.thenRun(() -> observer.accept(message));
+                    return result;
                 })
                 .exceptionally(failure -> {
                     Throwable cause = failure instanceof CompletionException && failure.getCause() != null

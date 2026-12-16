@@ -21,6 +21,7 @@ import dev.tkkr.moonbase.core.service.SocialRepository;
 import dev.tkkr.moonbase.placeholder.MiniPlaceholderResolver;
 import dev.tkkr.moonbase.velocity.command.CommandRegistrar;
 import dev.tkkr.moonbase.velocity.config.AppConfig;
+import dev.tkkr.moonbase.velocity.discord.DiscordIntegration;
 import dev.tkkr.moonbase.velocity.config.ConfigLoader;
 import dev.tkkr.moonbase.velocity.config.ConfigReloadResult;
 import dev.tkkr.moonbase.velocity.delivery.VelocityDeliveryService;
@@ -197,6 +198,7 @@ public final class MoonbasePlugin {
 
     private ConfigAuthority configAuthority;
     private NetworkUtilities networkUtilities;
+    private DiscordIntegration discord;
     private NetworkActivity networkActivity;
     /** The activity store until {@link #networkActivity}, which closes it, takes it over. */
     private ActivityStore activityStore;
@@ -370,6 +372,11 @@ public final class MoonbasePlugin {
                 }
             }
             configureChatWarningSuppression(config.chat.suppressUnsecuredChatWarning);
+            discord = new DiscordIntegration(proxy, delivery, player -> networkUtilities != null && networkUtilities.hidden(player), logger);
+            discord.configure(config.discord);
+            chat.onPublished(discord::observer);
+            networkMessages.onBroadcast(discord::observer);
+            networkMessages.onPresence(discord::presence);
             infrastructure = InfrastructureSnapshot.from(config);
             ready = true;
             logger.info("Moonbase {} started with {} channels, {} storage, and {} transport",
@@ -460,6 +467,7 @@ public final class MoonbasePlugin {
                 networkUtilities.reconfigure(config.utilities);
             }
 
+            discord.configure(config.discord);
             CompletionStage<Void> repairs = states.reconfigure(
                     replacementChannels, config.defaultChannel);
             configureChatWarningSuppression(config.chat.suppressUnsecuredChatWarning);
@@ -546,6 +554,10 @@ public final class MoonbasePlugin {
 
     private void cleanupRuntime() {
         ready = false;
+        if (discord != null) {
+            discord.close();
+            discord = null;
+        }
         if (globalChatFlush != null) {
             globalChatFlush.cancel();
             globalChatFlush = null;

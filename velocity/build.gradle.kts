@@ -40,6 +40,11 @@ plugins {
 
 dependencies {
     implementation(project(":core"))
+    implementation("net.dv8tion:JDA:6.8.0") {
+        exclude(group = "org.slf4j", module = "slf4j-api")
+        exclude(module = "opus-java")
+        exclude(module = "tink")
+    }
 
     compileOnly("com.velocitypowered:velocity-api:4.1.0-SNAPSHOT")
     annotationProcessor("com.velocitypowered:velocity-api:4.1.0-SNAPSHOT")

@@ -14,6 +14,9 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
+import java.util.function.BiConsumer;
+import java.util.function.Consumer;
+import java.util.function.Function;
 
 public final class NetworkMessageService {
     private static final UUID CONSOLE_ID = new UUID(0, 0);
@@ -21,6 +24,8 @@ public final class NetworkMessageService {
 
     private final MessageTransport transport;
     private final BroadcastEnricher broadcastEnricher;
+    private volatile BiConsumer<ApprovedMessage, ApprovedMessage> onPresence = (leave, join) -> {};
+    private volatile Function<CommandSource, Consumer<ApprovedMessage>> onBroadcast = source -> message -> {};
 
     public NetworkMessageService(
             MessageTransport transport,
@@ -51,7 +56,7 @@ public final class NetworkMessageService {
         ServerConnection origin = origin(source);
         ApprovedMessage message = message(source, RouteKind.BROADCAST,
                 "broadcast", "Broadcast", "broadcast", ChannelScope.GLOBAL, "", "", content, origin);
-        return broadcastEnricher.enrich(source, origin, message).thenCompose(transport::publish);
+        return publishBroadcast(source, origin, message);
     }
 
     /** Broadcasts {@code content} to the players on {@code servers}, which must be non-empty and free of commas. */
@@ -62,7 +67,21 @@ public final class NetworkMessageService {
         ServerConnection origin = origin(source);
         ApprovedMessage message = message(source, RouteKind.SERVER_BROADCAST,
                 String.join(",", servers), "Broadcast", "broadcast", ChannelScope.SERVER, "", "", content, origin);
-        return broadcastEnricher.enrich(source, origin, message).thenCompose(transport::publish);
+        return publishBroadcast(source, origin, message);
+    }
+
+    public void onBroadcast(Function<CommandSource, Consumer<ApprovedMessage>> observer) {
+        onBroadcast = observer;
+    }
+
+    private CompletionStage<Void> publishBroadcast(CommandSource source, ServerConnection origin, ApprovedMessage message) {
+        var observer = onBroadcast.apply(source);
+        return broadcastEnricher.enrich(source, origin, message).thenCompose(enriched -> {
+            var published = transport.publish(enriched);
+            // Only successful broadcasts on the originating proxy. Presence uses the same route kind.
+            published.thenRun(() -> observer.accept(enriched));
+            return published;
+        });
     }
 
     public CompletionStage<Void> clearChat(
@@ -76,6 +95,11 @@ public final class NetworkMessageService {
                 senderPrefix, senderSuffix, "", origin(source)));
     }
 
+    /** One public transition per local event. Either side is absent on a network join or leave. */
+    public void onPresence(BiConsumer<ApprovedMessage, ApprovedMessage> observer) {
+        onPresence = observer;
+    }
+
     public CompletionStage<Void> playerJoined(Player player, String serverId) {
         ApprovedMessage global = lifecycleMessage(
                 player, serverId, "global_join", ChannelScope.GLOBAL,
@@ -83,6 +107,7 @@ public final class NetworkMessageService {
         ApprovedMessage local = lifecycleMessage(
                 player, serverId, "join", ChannelScope.SERVER,
                 player.getUsername() + " joined the server.").asJoinMessage();
+        onPresence.accept(null, local);
         return publishAll(global, local);
     }
 
@@ -93,6 +118,7 @@ public final class NetworkMessageService {
         ApprovedMessage local = lifecycleMessage(
                 player, serverId, "leave", ChannelScope.SERVER,
                 player.getUsername() + " left the server.").asLeaveMessage();
+        onPresence.accept(local, null);
         return publishAll(global, local);
     }
 
@@ -119,6 +145,7 @@ public final class NetworkMessageService {
                 Set.of(), null, Set.of())
                 .asJoinMessage()
                 .asServerSwitchMessage();
+        onPresence.accept(leave, join);
         return publishAll(leave, join, serverSwitch);
     }
 

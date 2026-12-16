@@ -7,6 +7,42 @@ backend-link:
   bind-host: 127.0.0.1
   port: 25765
 
+# Discord runs on Velocity. Each route groups backend names from velocity.toml.
+discord:
+  webhook-enabled: false
+  # Join and leave notifications use the webhook avatar and support <name> and <server>.
+  presence-username-format: 'Moonbase'
+  join-message-format: '🟢 **<name>** joined <server>'
+  leave-message-format: '🔴 **<name>** left <server>'
+  # Broadcasts use the webhook avatar. <target_server> lists only targets on this route.
+  broadcast-username-format: 'Broadcast'
+  broadcast-message-format: '<message>'
+  server-broadcast-message-format: '**[<target_server>]** <message>'
+  avatar-url: 'https://mc-heads.net/avatar/{uuid}/128'
+  fallback-avatar-url: 'https://mc-heads.net/avatar/Steve/128'
+  # Set MOONBASE_DISCORD_BOT_TOKEN and the Discord server ID for /list and talkback.
+  bot-enabled: false
+  guild-id: ''
+  # Restrict slash commands by name (without /). One matching Discord role ID grants access.
+  # Omitted commands are unrestricted. Example: command-roles: {list: ['123456789012345678']}
+  command-roles: {}
+  # Replace {} with named routes like the example below. Only list public chat channels.
+  # Paste the webhook URL into webhook-url or use webhook-env with an environment variable name.
+  # Omit both for inbound-only routes. Keep webhook URLs private.
+  # talkback maps Discord text channel IDs to Moonbase channel IDs. Requires Message Content Intent.
+  routes: {}
+  #   smp:
+  #     servers: [survival, lobby]
+  #     webhook-url: 'https://discord.com/api/webhooks/123456789012345678/REPLACE_ME'
+  #     channels: [global, local] # Use [] to omit player chat.
+  #     joins: true # Entering this group of servers (default false)
+  #     leaves: true # Leaving this group of servers (default false)
+  #     broadcasts: true # /broadcast (default false)
+  #     server-broadcasts: true # /serverbroadcast (default false)
+  #     talkback:
+  #       '123456789012345678': global
+  #       '234567890123456789': local
+
 utilities:
   enabled: true
   # Utility commands players cannot use or see, on Velocity and every linked server. Naming a command
@@ -276,14 +312,23 @@ formats:
   # <old_server>, and <new_server>.
   server-switch: '<yellow><user> left <old_server> and joined <new_server>.</yellow>'
 
+# discord-format renders incoming Discord chat with <channel>, <name> and <message>.
+# discord-username-format and discord-message-format render outgoing webhook text.
+# Both accept <name>, <server>, <channel> and <message>.
 channels:
 - id: global
   aliases: [g]
   display-name: Global
   scope: GLOBAL
   format: '<green><bold>G</bold></green> <prefix><name><suffix> <color:#767676><bold>»</bold></color> <message>'
+  discord-format: '<color:#5865f2>[Discord]</color> <green><bold>G</bold></green> <name> <color:#767676><bold>»</bold></color> <message>'
+  discord-username-format: '[G] <name>'
+  discord-message-format: '<message>'
 - id: local
   aliases: [l]
   display-name: Local
   scope: SERVER
   format: '<prefix><name><suffix> <color:#767676><bold>»</bold></color> <message>'
+  discord-format: '<color:#5865f2>[Discord]</color> <name> <color:#767676><bold>»</bold></color> <message>'
+  discord-username-format: '<name>'
+  discord-message-format: '<message>'

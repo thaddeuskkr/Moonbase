@@ -177,6 +177,7 @@ class PlayerLifecycleListenerTest {
 
         fixture.listener.visibilityChanged(player, false);
 
+        assertEquals(List.of("join alpha", "leave alpha", "join alpha"), fixture.transport.presence);
         assertEquals(2, fixture.transport.published.size());
         assertTrue(fixture.transport.published.stream().anyMatch(ApprovedMessage::hasGlobalJoinMarker));
         assertTrue(fixture.transport.published.stream().anyMatch(message -> message.hasJoinMarker()
@@ -194,6 +195,7 @@ class PlayerLifecycleListenerTest {
         fixture.listener.onDisconnect(new DisconnectEvent(player, DisconnectEvent.LoginStatus.SUCCESSFUL_LOGIN));
 
         assertTrue(fixture.transport.published.isEmpty());
+        assertTrue(fixture.transport.presence.isEmpty());
     }
 
     @Test
@@ -272,6 +274,14 @@ class PlayerLifecycleListenerTest {
                 proxy, router, transport, conversations, null, null, null, null, null,
                 8, Duration.ofSeconds(30));
         NetworkMessageService messages = new NetworkMessageService(transport, null, null, null, null);
+        messages.onPresence((leave, join) -> {
+            if (leave != null) {
+                transport.presence.add("leave " + leave.senderServerId());
+            }
+            if (join != null) {
+                transport.presence.add("join " + join.senderServerId());
+            }
+        });
         PlayerLifecycleListener listener = new PlayerLifecycleListener(
                 null, proxy, null, states, conversations, spies, chat, messages, null, hidden);
         return new LifecycleFixture(listener, states, conversations, spies, transport);
@@ -312,6 +322,7 @@ class PlayerLifecycleListenerTest {
     }
 
     private static final class CapturingTransport implements MessageTransport {
+        private final List<String> presence = new ArrayList<>();
         private final List<ApprovedMessage> published = new ArrayList<>();
 
         @Override
