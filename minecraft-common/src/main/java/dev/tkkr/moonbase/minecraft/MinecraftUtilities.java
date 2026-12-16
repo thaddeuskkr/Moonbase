@@ -119,6 +119,7 @@ public final class MinecraftUtilities implements UtilityCommands.Platform<Server
             }
             runtime = new MinecraftUtilities(server, directory, link, logger::warn);
             runtime.modsOf = modsOf;
+            PlasmoVoiceVanish.start(logger);
         } catch (IOException | RuntimeException error) {
             if (link != null) {
                 link.close();
@@ -128,6 +129,7 @@ public final class MinecraftUtilities implements UtilityCommands.Platform<Server
     }
 
     public static void stop() {
+        PlasmoVoiceVanish.stop();
         if (runtime != null) {
             runtime.close();
             runtime = null;

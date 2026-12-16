@@ -15,7 +15,7 @@ abstract class PlayerListMixin {
     @Inject(method = "broadcastSystemMessage(Lnet/minecraft/network/chat/Component;Z)V",
             at = @At("HEAD"), cancellable = true)
     private void moonbase$skipNetworkJoinNotice(Component message, boolean overlay, CallbackInfo callback) {
-        if (!overlay && MinecraftVanish.hideAdvancement(((PlayerList) (Object) this).getServer(), message)) {
+        if (!overlay && MinecraftVanish.hideAnnouncement(((PlayerList) (Object) this).getServer(), message)) {
             callback.cancel();
         } else if (!BackendLink.configured() && !overlay && MinecraftVanish.suppressed(message)) {
             callback.cancel();

@@ -22,6 +22,7 @@ dependencyResolutionManagement {
         maven("https://repo.codemc.io/repository/maven-releases/") {
             content { includeModule("com.github.retrooper", "packetevents-api") }
         }
+        maven("https://repo.plasmoverse.com/releases") { content { includeGroup("su.plo.slib") } }
         maven("https://api.modrinth.com/maven") { content {
                 includeModule("maven.modrinth", "placeholder-api")
                 includeModule("maven.modrinth", "tab-was-taken")

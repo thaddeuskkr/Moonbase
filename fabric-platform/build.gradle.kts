@@ -63,9 +63,15 @@ dependencies {
     compileOnly("net.kyori:adventure-text-minimessage:4.19.0")
     compileOnly("net.kyori:adventure-text-serializer-gson:4.19.0")
     compileOnly("net.luckperms:api:5.5")
+    // Plasmo Voice's mc-slib, for its vanish visibility events.
+    compileOnly("su.plo.slib:api-common:2.2.1") { isTransitive = false }
+    compileOnly("su.plo.slib:api-server:2.2.1") { isTransitive = false }
     testImplementation(platform("org.junit:junit-bom:6.0.2"))
     testImplementation("org.junit.jupiter:junit-jupiter")
     testImplementation("org.mockito:mockito-core:5.24.0")
+    testImplementation("su.plo.slib:api-common:2.2.1") { isTransitive = false }
+    // Plasmo Voice ships mc-slib with a relocated Kotlin; the plain artifact needs the standard library.
+    testRuntimeOnly("org.jetbrains.kotlin:kotlin-stdlib:2.3.10")
     testRuntimeOnly("net.fabricmc:fabric-loader-junit:$fabricLoaderVersion")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }

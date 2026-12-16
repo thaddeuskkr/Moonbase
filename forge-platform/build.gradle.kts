@@ -63,12 +63,16 @@ repositories {
     minecraft.mavenizer(this)
     maven(fg.forgeMaven)
     maven(fg.minecraftLibsMaven)
+    maven("https://repo.plasmoverse.com/releases") { content { includeGroup("su.plo.slib") } }
     mavenCentral()
 }
 
 dependencies {
     implementation(minecraft.dependency("net.minecraftforge:forge:$forgeVersion"))
     compileOnly("net.luckperms:api:5.5")
+    // Plasmo Voice's mc-slib, for its vanish visibility events.
+    compileOnly("su.plo.slib:api-common:2.2.1") { isTransitive = false }
+    compileOnly("su.plo.slib:api-server:2.2.1") { isTransitive = false }
     testImplementation(platform("org.junit:junit-bom:6.0.2"))
     testImplementation("org.junit.jupiter:junit-jupiter")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")

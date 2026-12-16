@@ -45,6 +45,7 @@ dependencies {
     annotationProcessor("com.velocitypowered:velocity-api:4.1.0-SNAPSHOT")
     compileOnly("net.luckperms:api:5.5")
     compileOnly("maven.modrinth:tab-was-taken:HlsRTW5F")
+    compileOnly("su.plo.slib:api-common:2.2.1") { isTransitive = false }
     compileOnly("com.github.retrooper:packetevents-api:2.15.0")
     compileOnly("space.arim.libertybans:bans-api:1.2.0-M1-SNAPSHOT")
 

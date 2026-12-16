@@ -9,11 +9,13 @@ import com.velocitypowered.api.event.connection.PostLoginEvent;
 import com.velocitypowered.api.event.player.KickedFromServerEvent;
 import com.velocitypowered.api.event.player.ServerPostConnectEvent;
 import com.velocitypowered.api.event.player.ServerPreConnectEvent;
+import com.velocitypowered.api.event.proxy.ProxyPingEvent;
 import com.velocitypowered.api.proxy.Player;
 import com.velocitypowered.api.proxy.ProxyServer;
 import com.velocitypowered.api.proxy.ServerConnection;
 import com.velocitypowered.api.proxy.messages.MinecraftChannelIdentifier;
 import com.velocitypowered.api.proxy.server.RegisteredServer;
+import com.velocitypowered.api.proxy.server.ServerPing;
 import dev.tkkr.moonbase.link.BackendActions.Action;
 import dev.tkkr.moonbase.link.BackendActions.Type;
 import dev.tkkr.moonbase.link.MoonbaseLog;
@@ -961,6 +963,27 @@ public final class NetworkUtilities implements AutoCloseable {
                 && access.hasPermission(player, UtilityCommands.VANISH_JOIN)) {
             hidden.add(player.getUniqueId());
         }
+    }
+
+    /** A linked backend may already have filtered the count and sample before ping passthrough. */
+    @Subscribe(priority = Short.MIN_VALUE)
+    public void ping(ProxyPingEvent event) {
+        if (hidden.isEmpty()) {
+            return;
+        }
+        event.setPing(visiblePing(event.getPing(), proxy.getPlayerCount(), hidden));
+    }
+
+    static ServerPing visiblePing(ServerPing original, int online, Set<UUID> hidden) {
+        if (original.getPlayers().isEmpty()) {
+            return original;
+        }
+        ServerPing.Builder ping = original.asBuilder();
+        int visible = Math.min(ping.getOnlinePlayers(), Math.max(0, online - hidden.size()));
+        List<ServerPing.SamplePlayer> sample = ping.getSamplePlayers().stream()
+                .filter(player -> player.getId() == null || !hidden.contains(player.getId()))
+                .limit(visible).toList();
+        return ping.onlinePlayers(visible).clearSamplePlayers().samplePlayers(sample).build();
     }
 
     @Subscribe(priority = Short.MIN_VALUE)

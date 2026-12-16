@@ -61,4 +61,14 @@ tasks.jar {
     archiveFileName.set("Moonbase-NeoForge-$minecraftVersion-${project.version}.jar")
 }
 
-dependencies { compileOnly("net.luckperms:api:5.5") }
+// The NeoForge plugin declares project repositories, so the settings repositories do not apply here.
+repositories {
+    maven("https://repo.plasmoverse.com/releases") { content { includeGroup("su.plo.slib") } }
+}
+
+dependencies {
+    compileOnly("net.luckperms:api:5.5")
+    // Plasmo Voice's mc-slib, for its vanish visibility events.
+    compileOnly("su.plo.slib:api-common:2.2.1") { isTransitive = false }
+    compileOnly("su.plo.slib:api-server:2.2.1") { isTransitive = false }
+}

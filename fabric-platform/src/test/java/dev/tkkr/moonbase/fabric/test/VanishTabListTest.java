@@ -17,6 +17,7 @@ import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -67,8 +68,8 @@ class VanishTabListTest {
         when(level.getServer()).thenReturn(server);
         when(server.getPlayerList()).thenReturn(playerList);
         when(playerList.getPlayers()).thenReturn(List.of(hidden));
-        Component name = Component.literal("Hidden").withStyle(style -> style.withInsertion(id.toString()));
-        Component other = Component.literal("Visible").withStyle(style -> style.withInsertion(UUID.randomUUID().toString()));
+        Component name = playerName("Hidden", id);
+        Component other = playerName("Visible", UUID.randomUUID());
 
         assertFalse(MinecraftVanish.suppressed(Component.translatable("multiplayer.player.joined", name)));
         try {
@@ -98,16 +99,15 @@ class VanishTabListTest {
         when(server.getPlayerList()).thenReturn(playerList);
         when(playerList.getPlayers()).thenReturn(List.of(hidden));
         when(playerList.getPlayer(id)).thenReturn(hidden);
-        Component name = Component.literal("Hidden").withStyle(style -> style.withInsertion(id.toString()));
+        Component name = playerName("Hidden", id);
         Component advancement = Component.translatable("chat.type.advancement.task", name, "Stone Age");
 
-        assertFalse(MinecraftVanish.hideAdvancement(server, advancement));
+        assertFalse(MinecraftVanish.hideAnnouncement(server, advancement));
         try {
             MinecraftVanish.setVanished(hidden, true);
-            assertFalse(MinecraftVanish.hideAdvancement(server, Component.translatable("death.attack.generic", name)));
             verify(server, never()).sendSystemMessage(advancement);
-            assertTrue(MinecraftVanish.hideAdvancement(server, advancement));
-            assertTrue(MinecraftVanish.hideAdvancement(server,
+            assertTrue(MinecraftVanish.hideAnnouncement(server, advancement));
+            assertTrue(MinecraftVanish.hideAnnouncement(server,
                     Component.translatable("chat.type.advancement.challenge", name, "Monsters Hunted")));
             // The console and the vanished player still see their own advancement.
             verify(server).sendSystemMessage(advancement);
@@ -115,7 +115,93 @@ class VanishTabListTest {
         } finally {
             MinecraftVanish.disconnected(hidden);
         }
-        assertFalse(MinecraftVanish.hideAdvancement(server, advancement));
+        assertFalse(MinecraftVanish.hideAnnouncement(server, advancement));
+    }
+
+    @Test
+    void deathMessagesNamingAVanishedPlayerReachOnlyThoseWhoCanSeeThem() {
+        UUID id = UUID.randomUUID();
+        var hidden = mock(ServerPlayer.class);
+        var viewer = mock(ServerPlayer.class);
+        when(hidden.getUUID()).thenReturn(id);
+        when(viewer.getUUID()).thenReturn(UUID.randomUUID());
+        viewer.connection = mock(net.minecraft.server.network.ServerGamePacketListenerImpl.class);
+        var level = mock(ServerLevel.class);
+        var server = mock(MinecraftServer.class);
+        var playerList = mock(PlayerList.class);
+        when(hidden.level()).thenReturn(level);
+        when(level.getServer()).thenReturn(server);
+        when(server.getPlayerList()).thenReturn(playerList);
+        when(playerList.getPlayers()).thenReturn(List.of(hidden, viewer));
+        when(playerList.getPlayer(id)).thenReturn(hidden);
+        Component name = playerName("Hidden", id);
+        Component victim = playerName("Victim", viewer.getUUID());
+        Component died = Component.translatable("death.attack.generic", name);
+        // A vanished killer is named in the second argument of someone else's death message.
+        Component killed = Component.translatable("death.attack.player", victim, name);
+        Component unrelated = Component.translatable("death.attack.generic", victim);
+
+        assertFalse(MinecraftVanish.hideAnnouncement(server, died));
+        try {
+            MinecraftVanish.setVanished(hidden, true);
+            assertTrue(MinecraftVanish.hideAnnouncement(server, died));
+            assertTrue(MinecraftVanish.hideAnnouncement(server, killed));
+            assertFalse(MinecraftVanish.hideAnnouncement(server, unrelated));
+            verify(hidden).sendSystemMessage(died);
+            verify(hidden).sendSystemMessage(killed);
+            verify(viewer, never()).sendSystemMessage(died);
+            verify(viewer, never()).sendSystemMessage(killed);
+        } finally {
+            MinecraftVanish.disconnected(hidden);
+        }
+    }
+
+    @Test
+    void mobsAndCountsIgnoreVanishedPlayers() {
+        var hidden = mock(ServerPlayer.class);
+        var awake = mock(ServerPlayer.class);
+        var receiver = mock(ServerPlayer.class);
+        when(hidden.getUUID()).thenReturn(UUID.randomUUID());
+        when(awake.getUUID()).thenReturn(UUID.randomUUID());
+        when(receiver.getUUID()).thenReturn(UUID.randomUUID());
+        hidden.connection = mock(net.minecraft.server.network.ServerGamePacketListenerImpl.class);
+        awake.connection = mock(net.minecraft.server.network.ServerGamePacketListenerImpl.class);
+        when(hidden.isAlive()).thenReturn(true);
+        when(hidden.isSleeping()).thenReturn(true);
+        when(hidden.canBeSeenByAnyone()).thenCallRealMethod();
+        when(hidden.makeWaypointConnectionWith(receiver)).thenCallRealMethod();
+        var level = mock(ServerLevel.class);
+        var server = mock(MinecraftServer.class);
+        var playerList = mock(PlayerList.class);
+        when(hidden.level()).thenReturn(level);
+        when(level.getServer()).thenReturn(server);
+        when(server.getPlayerList()).thenReturn(playerList);
+        when(playerList.getPlayers()).thenReturn(List.of(hidden, awake));
+        var sleep = new net.minecraft.server.players.SleepStatus();
+
+        doAnswer(call -> {
+            sleep.update(List.of(hidden, awake));
+            return null;
+        }).when(level).updateSleepingPlayerList();
+        assertTrue(hidden.canBeSeenByAnyone());
+        sleep.update(List.of(hidden, awake));
+        assertEquals(1, sleep.amountSleeping());
+        try {
+            MinecraftVanish.setVanished(hidden, true);
+            assertFalse(hidden.canBeSeenByAnyone());
+            assertTrue(hidden.makeWaypointConnectionWith(receiver).isEmpty());
+            assertEquals(List.of(awake), MinecraftVanish.unvanished(List.of(hidden, awake)));
+            assertEquals(0, sleep.amountSleeping());
+            assertEquals(1, sleep.sleepersNeeded(100));
+            MinecraftVanish.setVanished(hidden, false);
+            assertEquals(2, sleep.sleepersNeeded(100));
+            MinecraftVanish.setVanished(hidden, true);
+            sleep.update(List.of(hidden));
+            assertEquals(1, sleep.amountSleeping());
+        } finally {
+            MinecraftVanish.disconnected(hidden);
+        }
+        assertTrue(hidden.canBeSeenByAnyone());
     }
 
     @Test
@@ -130,16 +216,29 @@ class VanishTabListTest {
         when(arriving.level()).thenReturn(level);
         when(level.getServer()).thenReturn(server);
         when(server.getPlayerList()).thenReturn(playerList);
-        when(playerList.getPlayers()).thenReturn(List.of(arriving));
+        arriving.connection = mock(net.minecraft.server.network.ServerGamePacketListenerImpl.class);
         var roster = List.of(viewer, arriving);
+        viewer.connection = mock(net.minecraft.server.network.ServerGamePacketListenerImpl.class);
+        when(playerList.getPlayers()).thenReturn(roster);
+        when(playerList.getPlayer(arriving.getUUID())).thenReturn(arriving);
+        Component name = playerName("Arriving", arriving.getUUID());
+        Component advancement = Component.translatable("chat.type.advancement.task", name, "Stone Age");
+        Component death = Component.translatable("death.attack.fall", name);
 
         try {
             MinecraftVanish.hold(arriving);
             assertEquals(List.of(viewer), MinecraftVanish.visiblePlayers(viewer, roster));
             assertTrue(MinecraftVanish.canSee(arriving, arriving));
             assertFalse(MinecraftVanish.hidden(arriving));
+            assertEquals(List.of(viewer), MinecraftVanish.unvanished(roster));
+            assertTrue(MinecraftVanish.hideAnnouncement(server, advancement));
+            assertTrue(MinecraftVanish.hideAnnouncement(server, death));
+            verify(viewer, never()).sendSystemMessage(advancement);
+            verify(viewer, never()).sendSystemMessage(death);
 
             MinecraftVanish.setVanished(arriving, false);
+            assertEquals(roster, MinecraftVanish.unvanished(roster));
+            assertFalse(MinecraftVanish.hideAnnouncement(server, death));
             assertEquals(roster, MinecraftVanish.visiblePlayers(viewer, roster));
 
             MinecraftVanish.hold(arriving);
@@ -153,7 +252,96 @@ class VanishTabListTest {
     }
 
     @Test
+    void vanishedPlayersMakeNoSoundsAndOpenContainersSilently() {
+        var hidden = mock(ServerPlayer.class);
+        var viewer = mock(ServerPlayer.class);
+        when(hidden.getUUID()).thenReturn(UUID.randomUUID());
+        when(viewer.getUUID()).thenReturn(UUID.randomUUID());
+        hidden.connection = mock(net.minecraft.server.network.ServerGamePacketListenerImpl.class);
+        viewer.connection = mock(net.minecraft.server.network.ServerGamePacketListenerImpl.class);
+        var level = mock(ServerLevel.class);
+        var server = mock(MinecraftServer.class);
+        var playerList = mock(PlayerList.class);
+        when(hidden.level()).thenReturn(level);
+        when(level.getServer()).thenReturn(server);
+        when(server.getPlayerList()).thenReturn(playerList);
+        when(playerList.getPlayers()).thenReturn(List.of(hidden, viewer));
+        int[] opens = {0};
+        var counter = new net.minecraft.world.level.block.entity.ContainerOpenersCounter() {
+            @Override protected void onOpen(net.minecraft.world.level.Level level, net.minecraft.core.BlockPos pos,
+                    net.minecraft.world.level.block.state.BlockState state) { opens[0]++; }
+            @Override protected void onClose(net.minecraft.world.level.Level level, net.minecraft.core.BlockPos pos,
+                    net.minecraft.world.level.block.state.BlockState state) { opens[0]--; }
+            @Override protected void openerCountChanged(net.minecraft.world.level.Level level,
+                    net.minecraft.core.BlockPos pos, net.minecraft.world.level.block.state.BlockState state,
+                    int previous, int current) { }
+            @Override public boolean isOwnContainer(net.minecraft.world.entity.player.Player player) { return true; }
+        };
+        var pos = net.minecraft.core.BlockPos.ZERO;
+        var state = mock(net.minecraft.world.level.block.state.BlockState.class);
+
+        assertTrue(MinecraftVanish.hearsBroadcast(viewer, hidden));
+        try {
+            MinecraftVanish.setVanished(hidden, true);
+            assertFalse(MinecraftVanish.hearsBroadcast(viewer, hidden));
+            assertTrue(MinecraftVanish.hearsBroadcast(viewer, null));
+            MinecraftVanish.acting(hidden);
+            assertFalse(MinecraftVanish.hearsBroadcast(viewer, null));
+            assertTrue(MinecraftVanish.hearsBroadcast(viewer, viewer));
+            MinecraftVanish.acting(null);
+            assertTrue(MinecraftVanish.hearsBroadcast(viewer, null));
+
+            // A double chest opens and closes both halves.
+            counter.incrementOpeners(hidden, level, pos, state, 4.0);
+            counter.incrementOpeners(hidden, level, pos, state, 4.0);
+            assertEquals(0, counter.getOpenerCount());
+            assertEquals(0, opens[0]);
+            MinecraftVanish.setVanished(hidden, false);
+            counter.decrementOpeners(hidden, level, pos, state);
+            counter.decrementOpeners(hidden, level, pos, state);
+            assertEquals(0, counter.getOpenerCount());
+            assertEquals(0, opens[0]);
+
+            // Removing one half skips its decrement. Closing the menu must clear the leftover opening.
+            MinecraftVanish.setVanished(hidden, true);
+            counter.incrementOpeners(hidden, level, pos, state, 4.0);
+            counter.incrementOpeners(hidden, level, pos, state, 4.0);
+            counter.decrementOpeners(hidden, level, pos, state);
+            assertTrue(MinecraftVanish.openedSilently(hidden));
+            MinecraftVanish.menuClosed(hidden);
+            assertFalse(MinecraftVanish.openedSilently(hidden));
+            MinecraftVanish.setVanished(hidden, false);
+            counter.incrementOpeners(hidden, level, pos, state, 4.0);
+            assertEquals(1, counter.getOpenerCount());
+            MinecraftVanish.setVanished(hidden, true);
+            counter.decrementOpeners(hidden, level, pos, state);
+            assertEquals(0, counter.getOpenerCount());
+        } finally {
+            MinecraftVanish.acting(null);
+            MinecraftVanish.disconnected(hidden);
+        }
+    }
+
+    /** A display name shaped like vanilla's: the name as insertion text, and the UUID only in the hover event. */
+    private static Component playerName(String name, UUID id) {
+        return Component.literal(name).withStyle(style -> style.withInsertion(name).withHoverEvent(
+                new net.minecraft.network.chat.HoverEvent.ShowEntity(new net.minecraft.network.chat.HoverEvent.EntityTooltipInfo(
+                        mock(net.minecraft.world.entity.EntityType.class), id, Component.literal(name)))));
+    }
+
+    @Test
     void vanishMixinsApplyToVanilla() throws ClassNotFoundException {
+        for (String target : List.of("net.minecraft.world.entity.LivingEntity",
+                "net.minecraft.server.commands.ListPlayersCommand", "net.minecraft.server.players.SleepStatus",
+                "net.minecraft.server.MinecraftServer", "net.minecraft.server.level.ServerPlayer",
+                "net.minecraft.server.players.PlayerList", "net.minecraft.server.level.ServerLevel",
+                "net.minecraft.server.network.ServerGamePacketListenerImpl",
+                "net.minecraft.world.level.block.entity.ContainerOpenersCounter",
+                "net.minecraft.world.level.block.entity.ShulkerBoxBlockEntity")) {
+            Class<?> type = Class.forName(target, false, getClass().getClassLoader());
+            assertTrue(java.util.Arrays.stream(type.getDeclaredMethods()).anyMatch(method -> method.getName().contains("moonbase$")),
+                    target + " has no Moonbase mixin handler");
+        }
         assertTrue(dev.tkkr.moonbase.minecraft.mixin.ChunkMapAccessor.class
                 .isAssignableFrom(net.minecraft.server.level.ChunkMap.class));
         assertTrue(dev.tkkr.moonbase.minecraft.VanishTracker.class

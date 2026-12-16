@@ -42,7 +42,7 @@ public final class MoonbaseFabricMod implements DedicatedServerModInitializer {
             if (overlay || !(message.getContents() instanceof TranslatableContents translated)) {
                 return true;
             }
-            if (MinecraftVanish.hideAdvancement(server, message)) {
+            if (MinecraftVanish.hideAnnouncement(server, message)) {
                 return false;
             }
             if (!BackendLink.configured()) {

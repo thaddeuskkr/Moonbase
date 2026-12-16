@@ -4,18 +4,25 @@ import dev.tkkr.moonbase.minecraft.mixin.ChunkMapAccessor;
 import dev.tkkr.moonbase.utility.UtilityCommands;
 import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.HoverEvent;
 import net.minecraft.network.chat.contents.TranslatableContents;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.game.ClientboundPlayerInfoRemovePacket;
 import net.minecraft.network.protocol.game.ClientboundPlayerInfoUpdatePacket;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.players.PlayerList;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.scores.Team;
 
 import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 
 public final class MinecraftVanish {
     private static final String JOINED = "multiplayer.player.joined";
@@ -23,17 +30,30 @@ public final class MinecraftVanish {
     private static final String LEFT = "multiplayer.player.left";
     /** Prefix of vanilla's task, goal, and challenge advancement announcements. */
     private static final String ADVANCEMENT = "chat.type.advancement.";
-    private static final Set<UUID> HIDDEN = new HashSet<>();
+    /** Prefix of vanilla's death messages. */
+    private static final String DEATH = "death.";
+    /** Concurrent because Plasmo Voice checks visibility from its network threads. */
+    private static final Set<UUID> HIDDEN = ConcurrentHashMap.newKeySet();
     /**
      * Vanished players who disconnected before vanilla announced it. Some loaders report the disconnect first, so the
      * leave message still has to be recognised as theirs.
      */
-    private static final Set<UUID> LEAVING = new HashSet<>();
+    private static final Set<UUID> LEAVING = ConcurrentHashMap.newKeySet();
     /**
      * Players on a linked server who arrived before the proxy said whether they are vanished. Other players cannot
      * see them until it does, so a vanished player never shows up for a moment.
      */
-    private static final Set<UUID> PENDING = new HashSet<>();
+    private static final Set<UUID> PENDING = ConcurrentHashMap.newKeySet();
+    /**
+     * How many container openings each vanished player skipped counting, so the matching closes are skipped too. A
+     * double chest opens and closes both halves.
+     */
+    private static final Map<UUID, Integer> SILENT_OPENERS = new ConcurrentHashMap<>();
+    /**
+     * The player whose tick or action the server thread is running, to whom sounds vanilla plays without a source are
+     * attributed. Only the server thread reads or writes it.
+     */
+    private static ServerPlayer acting;
     /** How long an arriving player waits for the proxy before being shown anyway. */
     private static final long PENDING_MILLIS = 5_000;
 
@@ -51,8 +71,8 @@ public final class MinecraftVanish {
 
     /** Sets whether the player is vanished, which also settles an arriving player the proxy has now described. */
     public static void setVanished(ServerPlayer player, boolean hidden) {
-        boolean arrived = PENDING.remove(player.getUUID());
         boolean changed = hidden ? HIDDEN.add(player.getUUID()) : HIDDEN.remove(player.getUUID());
+        boolean arrived = PENDING.remove(player.getUUID());
         if (!changed && !arrived) {
             return;
         }
@@ -66,7 +86,19 @@ public final class MinecraftVanish {
                 viewer.connection.send(ClientboundPlayerInfoUpdatePacket.createPlayerInitializing(List.of(player)));
             }
         }
+        player.level().updateSleepingPlayerList();
         refreshTracking(player);
+        refreshWaypoint(player);
+        PlasmoVoiceVanish.changed(player, hidden);
+    }
+
+    /** Rebuilds every player's locator-bar connection to {@code player}, which drops or restores their marker. */
+    private static void refreshWaypoint(ServerPlayer player) {
+        var waypoints = player.level().getWaypointManager();
+        // remakeConnections connects any transmitter it is given, so only remake one the level already tracks.
+        if (waypoints != null && waypoints.transmitters().contains(player)) {
+            waypoints.remakeConnections(player);
+        }
     }
 
     /**
@@ -120,6 +152,11 @@ public final class MinecraftVanish {
         return HIDDEN.contains(player.getUUID());
     }
 
+    /** Pending arrivals are concealed until the proxy confirms their actual vanish state. */
+    public static boolean concealed(UUID id) {
+        return PENDING.contains(id) || HIDDEN.contains(id);
+    }
+
     /** Sends a joining player's tab-list entry only to players who can see them. */
     public static void broadcastJoin(MinecraftServer server, ServerPlayer player, Packet<?> packet) {
         for (ServerPlayer viewer : server.getPlayerList().getPlayers()) {
@@ -131,7 +168,7 @@ public final class MinecraftVanish {
 
     /**
      * Reports whether a vanilla join or leave message is about a vanished player and should not be broadcast. The
-     * player's display name carries their UUID as its insertion text.
+     * player's display name carries their UUID in its hover event.
      */
     public static boolean suppressed(Component message) {
         if (!(message.getContents() instanceof TranslatableContents text)) {
@@ -149,40 +186,92 @@ public final class MinecraftVanish {
     }
 
     /**
-     * Takes over a vanilla advancement announcement about a vanished player, showing it only to the console and to
-     * players who can see them. Returns whether vanilla's broadcast should be cancelled.
+     * Takes over a vanilla advancement announcement or death message that names a vanished player, showing it only to
+     * the console and to players who can see every vanished player it names. Returns whether vanilla's broadcast
+     * should be cancelled.
      */
-    public static boolean hideAdvancement(MinecraftServer server, Component message) {
-        if (HIDDEN.isEmpty() || !(message.getContents() instanceof TranslatableContents text)
-                || !text.getKey().startsWith(ADVANCEMENT)) {
+    public static boolean hideAnnouncement(MinecraftServer server, Component message) {
+        Set<UUID> named = hiddenNamed(message);
+        if (named.isEmpty()) {
             return false;
         }
-        UUID id = subject(text);
-        if (id == null || !HIDDEN.contains(id)) {
-            return false;
-        }
-        ServerPlayer player = server.getPlayerList().getPlayer(id);
         server.sendSystemMessage(message);
         for (ServerPlayer viewer : server.getPlayerList().getPlayers()) {
-            if (player == null ? MinecraftUtilities.checkPermission(viewer, UtilityCommands.VANISH_SEE, false)
-                    : canSee(viewer, player)) {
+            if (canSeeAll(server, viewer, named)) {
                 viewer.sendSystemMessage(message);
             }
         }
         return true;
     }
 
-    /** The UUID of the player a vanilla message is about, read from the insertion text of its first argument. */
+    /**
+     * Sends a team-restricted death message as vanilla does, to the player's team when {@code ownTeam} is set or else
+     * to everyone outside it, but leaves out players who cannot see a vanished player it names.
+     */
+    public static void broadcastToTeam(PlayerList list, Player player, Component message, boolean ownTeam) {
+        Set<UUID> named = hiddenNamed(message);
+        if (named.isEmpty()) {
+            if (ownTeam) {
+                list.broadcastSystemToTeam(player, message);
+            } else {
+                list.broadcastSystemToAllExceptTeam(player, message);
+            }
+            return;
+        }
+        Team team = player.getTeam();
+        if (!ownTeam && team == null) {
+            hideAnnouncement(list.getServer(), message);
+            return;
+        }
+        if (team == null) {
+            return;
+        }
+        for (ServerPlayer viewer : list.getPlayers()) {
+            boolean teammate = viewer.getTeam() == team;
+            if ((ownTeam ? teammate && viewer != player : !teammate) && canSeeAll(list.getServer(), viewer, named)) {
+                viewer.sendSystemMessage(message);
+            }
+        }
+    }
+
+    /** The vanished players an advancement announcement or death message names, through its arguments. */
+    private static Set<UUID> hiddenNamed(Component message) {
+        if ((PENDING.isEmpty() && HIDDEN.isEmpty()) || !(message.getContents() instanceof TranslatableContents text)
+                || !(text.getKey().startsWith(ADVANCEMENT) || text.getKey().startsWith(DEATH))) {
+            return Set.of();
+        }
+        Set<UUID> named = new HashSet<>();
+        for (Object argument : text.getArgs()) {
+            UUID id = argument instanceof Component name ? entityId(name) : null;
+            if (id != null && concealed(id)) {
+                named.add(id);
+            }
+        }
+        return named;
+    }
+
+    private static boolean canSeeAll(MinecraftServer server, ServerPlayer viewer, Set<UUID> hidden) {
+        for (UUID id : hidden) {
+            ServerPlayer target = server.getPlayerList().getPlayer(id);
+            if (target == null ? !MinecraftUtilities.checkPermission(viewer, UtilityCommands.VANISH_SEE, false)
+                    : !canSee(viewer, target)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** The UUID of the player a vanilla message is about, read from the hover event of its first argument. */
     private static UUID subject(TranslatableContents text) {
-        if (text.getArgs().length == 0 || !(text.getArgs()[0] instanceof Component name)
-                || name.getStyle().getInsertion() == null) {
-            return null;
-        }
-        try {
-            return UUID.fromString(name.getStyle().getInsertion());
-        } catch (IllegalArgumentException notPlayer) {
-            return null;
-        }
+        return text.getArgs().length > 0 && text.getArgs()[0] instanceof Component name ? entityId(name) : null;
+    }
+
+    /**
+     * The UUID of the entity a display name shows when hovered, or null for any other component. A player's display
+     * name carries their name as its insertion text, so the hover event is the only place that holds the UUID.
+     */
+    private static UUID entityId(Component name) {
+        return name.getStyle().getHoverEvent() instanceof HoverEvent.ShowEntity show ? show.entity().uuid : null;
     }
 
     public static Collection<ServerPlayer> visiblePlayers(ServerPlayer viewer, Collection<ServerPlayer> players) {
@@ -192,7 +281,80 @@ public final class MinecraftVanish {
         return players.stream().filter(player -> canSee(viewer, player)).toList();
     }
 
+    /** The players who are not vanished, for counts and lists that everyone sees. */
+    public static List<ServerPlayer> unvanished(List<ServerPlayer> players) {
+        if (PENDING.isEmpty() && HIDDEN.isEmpty()) {
+            return players;
+        }
+        return players.stream().filter(player -> !concealed(player.getUUID())).toList();
+    }
+
+    /**
+     * Returns the players the sleep count should include: those others can see, or everyone when only vanished players
+     * are in the level, so a vanished player alone can still skip the night.
+     */
+    public static List<ServerPlayer> sleepers(List<ServerPlayer> players) {
+        List<ServerPlayer> visible = unvanished(players);
+        return visible.isEmpty() ? players : visible;
+    }
+
+    /** Marks the player whose tick or action is running, or clears the mark with null. */
+    public static void acting(ServerPlayer player) {
+        acting = player;
+    }
+
+    /**
+     * Reports whether {@code viewer} should receive a sound or level effect that vanilla broadcasts around a position.
+     * Its source is the player vanilla names as {@code except}, or else the player whose tick or action is running.
+     */
+    public static boolean hearsBroadcast(ServerPlayer viewer, Player except) {
+        if (HIDDEN.isEmpty() && PENDING.isEmpty()) {
+            return true;
+        }
+        ServerPlayer source = except instanceof ServerPlayer player ? player : acting;
+        return source == null || canSee(viewer, source);
+    }
+
+    /**
+     * Reports whether a vanished player opening a container should go uncounted, and remembers that they did, so the
+     * matching close is skipped even if they reappear in between.
+     */
+    public static boolean opensSilently(Entity entity) {
+        if (entity instanceof ServerPlayer player && concealed(player.getUUID())) {
+            SILENT_OPENERS.merge(player.getUUID(), 1, Integer::sum);
+            return true;
+        }
+        return false;
+    }
+
+    /** Reports whether a closing container was opened silently, and forgets one silent opening if so. */
+    public static boolean closesSilently(Entity entity) {
+        if (!(entity instanceof ServerPlayer player)) {
+            return false;
+        }
+        boolean[] silent = {false};
+        SILENT_OPENERS.computeIfPresent(player.getUUID(), (id, count) -> {
+            silent[0] = true;
+            return count > 1 ? count - 1 : null;
+        });
+        return silent[0];
+    }
+
+    /** Reports whether a player has a container open without being counted as its opener. */
+    public static boolean openedSilently(Entity entity) {
+        return entity instanceof ServerPlayer player && SILENT_OPENERS.containsKey(player.getUUID());
+    }
+
+    /** A removed block may skip stopOpen for one or both halves. No opening survives its menu. */
+    public static void menuClosed(ServerPlayer player) {
+        SILENT_OPENERS.remove(player.getUUID());
+    }
+
     public static void disconnected(ServerPlayer player) {
+        menuClosed(player);
+        if (acting == player) {
+            acting = null;
+        }
         PENDING.remove(player.getUUID());
         if (HIDDEN.remove(player.getUUID())) {
             LEAVING.add(player.getUUID());

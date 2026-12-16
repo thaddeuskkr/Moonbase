@@ -51,7 +51,6 @@ import org.bukkit.permissions.PermissionDefault;
 
 import java.io.IOException;
 import java.time.Clock;
-import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -63,16 +62,19 @@ final class PaperUtilities implements UtilityCommands.Platform<Player>, Listener
     private final UtilityCommands<Player> commands;
     private final BackendLink link;
     private final StandaloneChat<Player> chat;
-    private final Set<UUID> vanished = new HashSet<>();
+    /** Concurrent because the server-list ping reads it off the main thread. */
+    private final Set<UUID> vanished = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    private final PaperVanishCoverage coverage;
     /**
      * Players on a linked server who arrived before the proxy said whether they are vanished. Other players cannot
      * see them until it does, so a vanished player never shows up for a moment.
      */
-    private final Set<UUID> pending = new HashSet<>();
+    private final Set<UUID> pending = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
     PaperUtilities(MoonbasePaperPlugin plugin, BackendLink link) throws IOException {
         this.plugin = plugin;
         this.link = link;
+        coverage = new PaperVanishCoverage(vanished, pending, this::canSee);
         commands = new UtilityCommands<>(this, link::settings, plugin.getDataPath(), link.networked(), Clock.systemUTC(),
                 plugin.getLogger()::warning);
         chat = link.networked() ? null : new StandaloneChat<>(this, link, plugin.getDataPath(), Clock.systemUTC(),
@@ -117,6 +119,7 @@ final class PaperUtilities implements UtilityCommands.Platform<Player>, Listener
             }
         });
         plugin.getServer().getPluginManager().registerEvents(this, plugin);
+        plugin.getServer().getPluginManager().registerEvents(coverage, plugin);
     }
 
     /**
@@ -868,7 +871,6 @@ final class PaperUtilities implements UtilityCommands.Platform<Player>, Listener
     }
 
     private void setVanished(Player player, boolean hidden) {
-        pending.remove(id(player));
         if (hidden) {
             vanished.add(id(player));
             player.setMetadata("vanished", new FixedMetadataValue(plugin, true));
@@ -876,15 +878,17 @@ final class PaperUtilities implements UtilityCommands.Platform<Player>, Listener
             vanished.remove(id(player));
             player.removeMetadata("vanished", plugin);
         }
+        pending.remove(id(player));
         for (Player viewer : Bukkit.getOnlinePlayers()) {
             applyVisibility(viewer, player);
         }
+        coverage.changed(player, hidden);
     }
 
     @Override
     public boolean canSee(Player viewer, Player target) {
-        return viewer.canSee(target) && (!vanished.contains(id(target)) || viewer.equals(target)
-                || viewer.hasPermission(VANISH_SEE));
+        return viewer.equals(target) || (!pending.contains(id(target)) && viewer.canSee(target)
+                && (!vanished.contains(id(target)) || viewer.hasPermission(VANISH_SEE)));
     }
 
     /**
@@ -931,7 +935,7 @@ final class PaperUtilities implements UtilityCommands.Platform<Player>, Listener
     public void hideVanishedAdvancement(PlayerAdvancementDoneEvent event) {
         Player player = event.getPlayer();
         Component message = event.message();
-        if (message == null || !vanished.contains(id(player))) {
+        if (message == null || !coverage.concealed(id(player))) {
             return;
         }
         event.message(null);
@@ -954,6 +958,8 @@ final class PaperUtilities implements UtilityCommands.Platform<Player>, Listener
             Player target = find(hidden);
             if (target != null) {
                 applyVisibility(player, target);
+                // The joining player's locator bar connected to everyone before they were hidden from them.
+                coverage.refreshWaypoint(target);
             }
         }
     }
@@ -981,6 +987,7 @@ final class PaperUtilities implements UtilityCommands.Platform<Player>, Listener
     @EventHandler(priority = EventPriority.MONITOR)
     public void forgetVanish(PlayerQuitEvent event) {
         event.getPlayer().removeMetadata("vanished", plugin);
+        coverage.quit(event.getPlayer());
         vanished.remove(id(event.getPlayer()));
         pending.remove(id(event.getPlayer()));
     }

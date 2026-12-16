@@ -25,6 +25,7 @@ import dev.tkkr.moonbase.velocity.config.ConfigLoader;
 import dev.tkkr.moonbase.velocity.config.ConfigReloadResult;
 import dev.tkkr.moonbase.velocity.delivery.VelocityDeliveryService;
 import dev.tkkr.moonbase.velocity.integration.ChatWarningSuppression;
+import dev.tkkr.moonbase.velocity.integration.PlasmoVoiceVanishIntegration;
 import dev.tkkr.moonbase.velocity.integration.TabVanishIntegration;
 import dev.tkkr.moonbase.velocity.integration.VelocityAccessController;
 import dev.tkkr.moonbase.velocity.listener.ChatListener;
@@ -85,6 +86,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
                 @Dependency(id = "libertybans"),
                 @Dependency(id = "miniplaceholders", optional = true),
                 @Dependency(id = "packetevents", optional = true),
+                @Dependency(id = "plasmovoice", optional = true),
                 @Dependency(id = "tab", optional = true)
         }
 )
@@ -214,6 +216,7 @@ public final class MoonbasePlugin {
     private MentionCompletions mentionCompletions;
     private ScheduledTask mentionFlush;
     private Runnable unregisterTab;
+    private Runnable unregisterPlasmoVoice;
     private Runnable unregisterChatWarningSuppression;
     private volatile boolean suppressUnsecuredChatWarning;
     private VelocityChatService chat;
@@ -323,6 +326,13 @@ public final class MoonbasePlugin {
                         logger.warn("Moonbase could not register TAB vanish detection", unavailable);
                     }
                 }
+                if (proxy.getPluginManager().isLoaded("plasmovoice")) {
+                    try {
+                        unregisterPlasmoVoice = PlasmoVoiceVanishIntegration.register(networkUtilities);
+                    } catch (LinkageError | RuntimeException unavailable) {
+                        logger.warn("Moonbase could not report vanish to Plasmo Voice", unavailable);
+                    }
+                }
             }
             networkActivity = new NetworkActivity(proxy, this, activity, access, responses,
                     (viewer, target) -> networkUtilities == null || networkUtilities.canSee(viewer, target),
@@ -365,9 +375,9 @@ public final class MoonbasePlugin {
             logger.info("Moonbase {} started with {} channels, {} storage, and {} transport",
                     version, channels.all().size(), repository.getClass().getSimpleName(),
                     transport.getClass().getSimpleName());
-            logger.info("Moonbase utilities are {}; optional integrations: TAB {}, MiniPlaceholders {}, PacketEvents {}",
+            logger.info("Moonbase utilities are {}; optional integrations: TAB {}, MiniPlaceholders {}, PacketEvents {}, Plasmo Voice {}",
                     config.utilities.enabled ? "enabled" : "disabled (utilities.enabled in config.yml)",
-                    present("tab"), present("miniplaceholders"), present("packetevents"));
+                    present("tab"), present("miniplaceholders"), present("packetevents"), present("plasmovoice"));
         } catch (Exception error) {
             cleanupRuntime();
             logger.error("Moonbase could not start. Any partially initialized runtime was rolled back.", error);
@@ -551,6 +561,10 @@ public final class MoonbasePlugin {
         if (unregisterTab != null) {
             unregisterTab.run();
             unregisterTab = null;
+        }
+        if (unregisterPlasmoVoice != null) {
+            unregisterPlasmoVoice.run();
+            unregisterPlasmoVoice = null;
         }
         if (unregisterChatWarningSuppression != null) {
             unregisterChatWarningSuppression.run();
