@@ -1,6 +1,6 @@
 # Moonbase
 
-Moonbase adds chat and server utilities to a Velocity network, or to a single server. It has a Velocity plugin and a server-side jar for each backend. This is an alpha build.
+Moonbase adds chat and server utilities to a Velocity network, or to a single server. It has a Velocity plugin and a server-side jar for each backend.
 
 | Platform | Supported versions |
 | --- | --- |
