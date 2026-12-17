@@ -10,6 +10,9 @@ backend-link:
 # Discord runs on Velocity. Each route groups backend names from velocity.toml.
 discord:
   webhook-enabled: false
+  # Minecraft chat only. Use [] to block all pings. "everyone" allows both @everyone and @here.
+  # Options: users, roles, everyone
+  chat-allowed-mentions: [users]
   # Join and leave notifications use the webhook avatar and support <name> and <server>.
   presence-username-format: 'Moonbase'
   join-message-format: '🟢 **<name>** joined <server>'

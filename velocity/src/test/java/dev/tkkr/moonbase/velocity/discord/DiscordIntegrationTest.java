@@ -314,6 +314,7 @@ class DiscordIntegrationTest {
                   discord-message-format: '**<server>** <message>'
                 discord:
                   webhook-enabled: true
+                  chat-allowed-mentions: []
                   routes:
                     smp:
                       servers: [lobby]
@@ -339,12 +340,22 @@ class DiscordIntegrationTest {
             bridge.observer(sender).accept(message);
             var post = posts.poll(5, TimeUnit.SECONDS);
             assertNotNull(post);
+            assertEquals("[]", post.at("/allowed_mentions/parse").toString());
             assertEquals("[Builders] Alice", post.get("username").asText());
             assertEquals("**lobby** " + message.content(), post.get("content").asText());
             assertEquals("a".repeat(78) + "…", DiscordWebhook.render("a".repeat(78) + "🌙<name>", message, 80));
         } finally {
             server.stop(0);
         }
+    }
+
+    @Test
+    void chatMentionTypesRequireExplicitValidNames() throws Exception {
+        var file = directory.resolve("config.yml");
+        java.nio.file.Files.writeString(file, "discord:\n  chat-allowed-mentions: [everyone, users]\n");
+        assertEquals(Set.of("everyone", "users"), new ConfigLoader().load(directory).discord.chatAllowedMentions);
+        java.nio.file.Files.writeString(file, "discord:\n  chat-allowed-mentions: [here]\n");
+        assertThrows(IllegalArgumentException.class, () -> new ConfigLoader().load(directory));
     }
 
     @Test
@@ -380,7 +391,8 @@ class DiscordIntegrationTest {
                 }
             }
             publish.accept(chat(id, RouteKind.CHANNEL, "other", "excluded"));
-            publish.accept(chat(id, RouteKind.CHANNEL, "lobby", "@everyone"));
+            String mentions = "@everyone @here <@123456789012345678> <@&223456789012345678>";
+            publish.accept(chat(id, RouteKind.CHANNEL, "lobby", mentions));
             publish.accept(chat(UUID.nameUUIDFromBytes(new byte[0]), RouteKind.CHANNEL, "lobby", "offline UUID"));
             online.set(false);
             publish.accept(chat(id, RouteKind.CHANNEL, "lobby", "offline player"));
@@ -388,10 +400,10 @@ class DiscordIntegrationTest {
                     "Local", "local", ChannelScope.SERVER, id, "Alice", "lobby", "", "", "local", Set.of(), null, Set.of()));
             JsonNode post = posts.poll(5, TimeUnit.SECONDS);
             assertNotNull(post);
-            assertEquals("@everyone", post.get("content").asText());
+            assertEquals(mentions, post.get("content").asText());
             assertEquals("[G] Alice", post.get("username").asText());
             assertEquals("https://mc-heads.net/avatar/" + id + "/128", post.get("avatar_url").asText());
-            assertEquals("[]", post.at("/allowed_mentions/parse").toString());
+            assertEquals(json.readTree("[\"users\"]"), post.at("/allowed_mentions/parse"));
             assertEquals(post, posts.poll(5, TimeUnit.SECONDS));
             for (String expected : List.of("offline UUID", "offline player")) {
                 var fallback = posts.poll(5, TimeUnit.SECONDS);

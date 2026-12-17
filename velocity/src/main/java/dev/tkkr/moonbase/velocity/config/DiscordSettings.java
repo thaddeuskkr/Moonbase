@@ -20,6 +20,7 @@ public final class DiscordSettings {
             "https://(?:(?:canary|ptb)\\.)?discord(?:app)?\\.com/api/(?:v10/)?webhooks/([0-9]+)/[A-Za-z0-9._-]+");
 
     public boolean webhookEnabled;
+    public Set<String> chatAllowedMentions = Set.of("users");
     public String presenceUsernameFormat = "Moonbase";
     public String joinMessageFormat = "🟢 **<name>** joined <server>";
     public String leaveMessageFormat = "🔴 **<name>** left <server>";
@@ -112,6 +113,10 @@ public final class DiscordSettings {
         serverNames = Set.of();
         webhooks = Map.of();
         inbound = Map.of();
+        if (chatAllowedMentions == null || chatAllowedMentions.stream().anyMatch(value -> value == null)
+                || !Set.of("users", "roles", "everyone").containsAll(chatAllowedMentions)) {
+            throw new IllegalArgumentException("discord.chat-allowed-mentions accepts only users, roles and everyone");
+        }
         if (commandRoles == null) {
             throw new IllegalArgumentException("discord.command-roles must map command names to role IDs");
         }

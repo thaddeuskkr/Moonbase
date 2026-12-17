@@ -28,7 +28,7 @@ final class DiscordWebhook implements AutoCloseable {
     private final URI endpoint;
     private volatile boolean closed;
 
-    private record Post(String username, String avatar, String content) {}
+    private record Post(String username, String avatar, String content, List<String> mentions) {}
 
     DiscordWebhook(String route, URI endpoint, Logger logger) {
         this.route = route;
@@ -44,18 +44,18 @@ final class DiscordWebhook implements AutoCloseable {
         var format = settings.webhookFormat(message.channelId());
         String username = render(format.username(), message, 80);
         String text = render(format.message(), message, 2000);
-        enqueue(new Post(username, avatar, text));
+        enqueue(new Post(username, avatar, text, List.copyOf(settings.chatAllowedMentions)));
     }
 
     void presence(ApprovedMessage message, String username, String text) {
-        enqueue(new Post(render(username, message, 80), null, render(text, message, 2000)));
+        enqueue(new Post(render(username, message, 80), null, render(text, message, 2000), List.of()));
     }
 
     void broadcast(ApprovedMessage message, DiscordSettings settings, String targets) {
         String username = targets.isEmpty() ? settings.broadcastUsernameFormat : settings.serverBroadcastUsernameFormat;
         String template = targets.isEmpty() ? settings.broadcastMessageFormat : settings.serverBroadcastMessageFormat;
         enqueue(new Post(render(username, message, 80, targets), null,
-                render(template, message, 2000, targets)));
+                render(template, message, 2000, targets), List.of()));
     }
 
     private void enqueue(Post post) {
@@ -108,7 +108,7 @@ final class DiscordWebhook implements AutoCloseable {
         var fields = new HashMap<String, Object>();
         fields.put("username", post.username());
         fields.put("content", post.content());
-        fields.put("allowed_mentions", Map.of("parse", List.of()));
+        fields.put("allowed_mentions", Map.of("parse", post.mentions()));
         fields.put("flags", 4);
         if (post.avatar() != null) {
             fields.put("avatar_url", post.avatar());
