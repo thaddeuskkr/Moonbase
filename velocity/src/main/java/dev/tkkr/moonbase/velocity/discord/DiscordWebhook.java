@@ -52,8 +52,9 @@ final class DiscordWebhook implements AutoCloseable {
     }
 
     void broadcast(ApprovedMessage message, DiscordSettings settings, String targets) {
+        String username = targets.isEmpty() ? settings.broadcastUsernameFormat : settings.serverBroadcastUsernameFormat;
         String template = targets.isEmpty() ? settings.broadcastMessageFormat : settings.serverBroadcastMessageFormat;
-        enqueue(new Post(render(settings.broadcastUsernameFormat, message, 80, targets), null,
+        enqueue(new Post(render(username, message, 80, targets), null,
                 render(template, message, 2000, targets)));
     }
 

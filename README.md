@@ -56,6 +56,7 @@ Moonbase runs the Discord bridge on Velocity. In `config.yml`, group backend nam
 discord:
   webhook-enabled: true
   bot-enabled: true
+  bot-token: 'REPLACE_ME'
   guild-id: '123456789012345678'
   routes:
     smp:
@@ -108,9 +109,9 @@ The webhook uses its own avatar. Customize these defaults under `discord` using 
 - `broadcasts: true` forwards `/broadcast` from the console or a visible player, regardless of the sender's backend.
 - `server-broadcasts: true` forwards `/serverbroadcast` and `/sbc` when at least one target belongs to the route. Each webhook gets one post listing only its own targets. With the example above, `/sbc survival,lobby,creative Restarting` posts **[survival, lobby]** Restarting to SMP and **[creative]** Restarting to creative.
 
-Broadcasts use the webhook's avatar. Under `discord`, set `broadcast-username-format` (default `Broadcast`), `broadcast-message-format` (default `<message>`) and `server-broadcast-message-format` (default `**[<target_server>]** <message>`). The templates also accept `<name>` and `<server>` for the sender and origin. For network-wide broadcasts, `<target_server>` is empty.
+Broadcasts use the webhook's avatar. Under `discord`, set `broadcast-username-format` for `/broadcast` and `server-broadcast-username-format` for `/serverbroadcast`. Both default to `Broadcast`. Use `News from <target_server>` to include the matching servers in the webhook name. The message templates are `broadcast-message-format` (default `<message>`) and `server-broadcast-message-format` (default `**[<target_server>]** <message>`). The templates also accept `<name>` and `<server>` for the sender and origin. For network-wide broadcasts, `<target_server>` is empty.
 
-**Discord bot.** Create an application in the [Discord Developer Portal](https://discord.com/developers/applications), install it on your Discord server with the `bot` and `applications.commands` scopes, and set `MOONBASE_DISCORD_BOT_TOKEN` on Velocity to its bot token. Enable Developer Mode in Discord to copy the server ID into `guild-id`. Keep the bot token out of YAML. Restart Velocity after changing environment variables.
+**Discord bot.** Create an application in the [Discord Developer Portal](https://discord.com/developers/applications), install it on your Discord server with the `bot` and `applications.commands` scopes, and paste its token into `discord.bot-token` in Velocity's `config.yml`. Enable Developer Mode in Discord to copy the server ID into `guild-id`. Keep the file private and redact the token before sharing it. Reload Moonbase after changing the token in YAML. If `bot-token` is blank or omitted, Moonbase uses `MOONBASE_DISCORD_BOT_TOKEN` instead. Restart Velocity after changing environment variables.
 
 Discord's `/list` replies privately with an embed showing the online total, player names and counts by backend across all routes on this proxy. It includes empty servers and excludes vanished players. Use `/list server:survival` to show one backend. Large lists show an overflow count or a hint to filter by server. On a multi-proxy network run the bot on one proxy per bot token.
 

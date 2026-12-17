@@ -25,8 +25,10 @@ public final class DiscordSettings {
     public String leaveMessageFormat = "🔴 **<name>** left <server>";
     public String broadcastUsernameFormat = "Broadcast";
     public String broadcastMessageFormat = "<message>";
+    public String serverBroadcastUsernameFormat = "Broadcast";
     public String serverBroadcastMessageFormat = "**[<target_server>]** <message>";
     public boolean botEnabled;
+    public String botToken = "";
     public String guildId = "";
     public Map<String, Set<String>> commandRoles = Map.of();
     public String avatarUrl = "https://mc-heads.net/avatar/{uuid}/128";
@@ -136,6 +138,7 @@ public final class DiscordSettings {
         }
         if (webhookEnabled && (broadcastUsernameFormat == null || broadcastUsernameFormat.isBlank()
                 || broadcastMessageFormat == null || broadcastMessageFormat.isBlank()
+                || serverBroadcastUsernameFormat == null || serverBroadcastUsernameFormat.isBlank()
                 || serverBroadcastMessageFormat == null || serverBroadcastMessageFormat.isBlank())) {
             throw new IllegalArgumentException("Discord broadcast formats cannot be blank");
         }
@@ -145,9 +148,9 @@ public final class DiscordSettings {
         }
         if (botEnabled) {
             checkId(guildId, "discord.guild-id");
-            token = environment.apply("MOONBASE_DISCORD_BOT_TOKEN");
+            token = botToken == null || botToken.isBlank() ? environment.apply("MOONBASE_DISCORD_BOT_TOKEN") : botToken.strip();
             if (token == null || token.isBlank()) {
-                throw new IllegalArgumentException("Set MOONBASE_DISCORD_BOT_TOKEN to the Discord bot token");
+                throw new IllegalArgumentException("Set discord.bot-token or MOONBASE_DISCORD_BOT_TOKEN");
             }
         }
         var names = new HashSet<String>();

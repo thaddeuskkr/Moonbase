@@ -70,6 +70,34 @@ class DiscordIntegrationTest {
         return settings;
     }
 
+    @Test
+    void inlineBotTokenTakesPriorityAndBlankUsesEnvironment() throws Exception {
+        var file = directory.resolve("config.yml");
+        var yaml = """
+                discord:
+                  bot-enabled: true
+                  bot-token: '  inline-test-token  '
+                  guild-id: '123456789012345678'
+                  routes:
+                    smp:
+                      servers: [lobby]
+                """;
+        java.nio.file.Files.writeString(file, yaml);
+        var loader = new ConfigLoader();
+        var config = loader.load(directory);
+        var channels = new ChannelRegistry(config.channelDefinitions());
+        var settings = config.discord;
+        assertEquals("inline-test-token", settings.token());
+        settings.validate(channels, key -> fail("Inline token must not read the environment"));
+
+        java.nio.file.Files.writeString(file, yaml.replace("inline-test-token", "replacement"));
+        assertEquals("replacement", loader.load(directory).discord.token());
+        settings.botToken = " ";
+        settings.validate(channels, Map.of("MOONBASE_DISCORD_BOT_TOKEN", "from-env")::get);
+        assertEquals("from-env", settings.token());
+        assertThrows(IllegalArgumentException.class, () -> settings.validate(channels, key -> null));
+    }
+
     private DiscordSettings routed(boolean bot) throws Exception {
         java.nio.file.Files.writeString(directory.resolve("config.yml"), """
                 discord:
@@ -215,6 +243,8 @@ class DiscordIntegrationTest {
         java.nio.file.Files.writeString(directory.resolve("config.yml"), """
                 discord:
                   webhook-enabled: true
+                  broadcast-username-format: 'Network'
+                  server-broadcast-username-format: 'News from <target_server>'
                   routes:
                     smp:
                       servers: [survival, lobby]
@@ -259,9 +289,9 @@ class DiscordIntegrationTest {
             vanished.accept(targeted);
             console.accept(global);
             bridge.observer(player).accept(targeted);
-            var expected = new java.util.HashSet<>(Set.of("/smp/Broadcast/News/false",
-                    "/smp/Broadcast/**[Lobby, survival]** Restart/false",
-                    "/creative/Broadcast/**[build]** Restart/false"));
+            var expected = new java.util.HashSet<>(Set.of("/smp/Network/News/false",
+                    "/smp/News from Lobby, survival/**[Lobby, survival]** Restart/false",
+                    "/creative/News from build/**[build]** Restart/false"));
             while (!expected.isEmpty()) {
                 assertTrue(expected.remove(posts.poll(5, TimeUnit.SECONDS)));
             }

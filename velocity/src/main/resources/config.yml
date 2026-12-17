@@ -17,11 +17,14 @@ discord:
   # Broadcasts use the webhook avatar. <target_server> lists only targets on this route.
   broadcast-username-format: 'Broadcast'
   broadcast-message-format: '<message>'
+  server-broadcast-username-format: 'Broadcast'
   server-broadcast-message-format: '**[<target_server>]** <message>'
   avatar-url: 'https://mc-heads.net/avatar/{uuid}/128'
   fallback-avatar-url: 'https://mc-heads.net/avatar/Steve/128'
-  # Set MOONBASE_DISCORD_BOT_TOKEN and the Discord server ID for /list and talkback.
+  # Set the Discord server ID and bot token for /list and talkback.
   bot-enabled: false
+  # Keep this private. Leave blank to use MOONBASE_DISCORD_BOT_TOKEN.
+  bot-token: ''
   guild-id: ''
   # Restrict slash commands by name (without /). One matching Discord role ID grants access.
   # Omitted commands are unrestricted. Example: command-roles: {list: ['123456789012345678']}

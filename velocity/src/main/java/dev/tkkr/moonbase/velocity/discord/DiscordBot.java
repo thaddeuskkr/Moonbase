@@ -61,7 +61,7 @@ final class DiscordBot extends ListenerAdapter implements AutoCloseable {
     }
 
     boolean reconfigure(DiscordSettings next) {
-        if (failed || !next.botEnabled || !next.guildId.equals(settings.guildId)
+        if (failed || !next.botEnabled || !next.token().equals(settings.token()) || !next.guildId.equals(settings.guildId)
                 || next.talkback().isEmpty() != settings.talkback().isEmpty()) {
             return false;
         }
