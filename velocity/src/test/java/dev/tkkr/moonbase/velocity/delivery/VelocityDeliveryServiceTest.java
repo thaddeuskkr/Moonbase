@@ -85,7 +85,6 @@ class VelocityDeliveryServiceTest {
                 "123456789012345681", "b");
         config.discord.routes.put("smp", route);
         config.discord.botEnabled = true;
-        config.discord.guildId = "123456789012345678";
         config.discord.validate(channels, key -> "fake");
         var delivery = new VelocityDeliveryService(proxy, channels,
                 (player, permission) -> player == players.get(1)

@@ -57,7 +57,6 @@ discord:
   webhook-enabled: true
   bot-enabled: true
   bot-token: 'REPLACE_ME'
-  guild-id: '123456789012345678'
   routes:
     smp:
       servers: [survival, lobby]
@@ -72,6 +71,7 @@ discord:
         '323456789012345678': local
     creative:
       servers: [creative]
+      command-channels: ['523456789012345679']
       webhook-url: 'https://discord.com/api/webhooks/623456789012345678/REPLACE_ME'
       channels: [global]
       server-broadcasts: true
@@ -113,11 +113,15 @@ The webhook uses its own avatar. Customize these defaults under `discord` using 
 
 Broadcasts use the webhook's avatar. Under `discord`, set `broadcast-username-format` for `/broadcast` and `server-broadcast-username-format` for `/serverbroadcast`. Both default to `Broadcast`. Use `News from <target_server>` to include the matching servers in the webhook name. The message templates are `broadcast-message-format` (default `<message>`) and `server-broadcast-message-format` (default `**[<target_server>]** <message>`). The templates also accept `<name>` and `<server>` for the sender and origin. For network-wide broadcasts, `<target_server>` is empty.
 
-**Discord bot.** Create an application in the [Discord Developer Portal](https://discord.com/developers/applications), install it on your Discord server with the `bot` and `applications.commands` scopes, and paste its token into `discord.bot-token` in Velocity's `config.yml`. Enable Developer Mode in Discord to copy the server ID into `guild-id`. Keep the file private and redact the token before sharing it. Reload Moonbase after changing the token in YAML. If `bot-token` is blank or omitted, Moonbase uses `MOONBASE_DISCORD_BOT_TOKEN` instead. Restart Velocity after changing environment variables.
+**Discord bot.** Create an application in the [Discord Developer Portal](https://discord.com/developers/applications), install it on each Discord server with the `bot` and `applications.commands` scopes, and paste its token into `discord.bot-token` in Velocity's `config.yml`. Enable Developer Mode in Discord to copy channel IDs. Grant the bot View Channel on the channels you configure. Keep the file private and redact the token before sharing it. Reload Moonbase after changing the token in YAML. If `bot-token` is blank or omitted, Moonbase uses `MOONBASE_DISCORD_BOT_TOKEN` instead. Restart Velocity after changing environment variables.
 
-Discord's `/list` replies privately with an embed showing the online total, player names and counts by backend across all routes on this proxy. It includes empty servers and excludes vanished players. Use `/list server:survival` to show one backend. Large lists show an overflow count or a hint to filter by server. On a multi-proxy network run the bot on one proxy per bot token.
+**Multiple Discord servers.** Use one bot token. Moonbase links each Discord server to the routes that name one of its channels in `talkback` or `command-channels`. Webhook URLs can point to any Discord server and do not grant command access. When upgrading, Moonbase removes `guild-id`. If you used `/list` without talkback, add a channel ID to `command-channels` on each route you want to list.
 
-**Slash command roles.** To restrict `/list`, set `command-roles` inside the existing `discord` section of `config.yml`. Copy role IDs with Discord Developer Mode enabled. Use the command name without the slash.
+In the example above, a Discord server with the SMP talkback channels sees survival and lobby. If the creative command channel belongs to another Discord server, that server sees only creative. A command channel links the whole Discord server without forwarding its messages. Use Discord's integration settings to restrict where members can run commands.
+
+Discord's `/list` replies privately with an embed showing the online total, player names and counts for the invoking Discord server's linked backends. It includes empty servers and excludes vanished players. Use `/list server:survival` to show one backend. Large lists show an overflow count or a hint to filter by server. On a multi-proxy network run the bot on one proxy per bot token.
+
+**Slash command roles.** To restrict `/list`, set `command-roles` inside the existing `discord` section of `config.yml`. Copy role IDs with Discord Developer Mode enabled. Use the command name without the slash. The rule applies across Discord servers, so include allowed role IDs from each server.
 
 ```yaml
 discord:

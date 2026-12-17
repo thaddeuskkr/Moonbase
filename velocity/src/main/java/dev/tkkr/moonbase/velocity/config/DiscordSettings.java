@@ -30,7 +30,6 @@ public final class DiscordSettings {
     public String serverBroadcastMessageFormat = "**[<target_server>]** <message>";
     public boolean botEnabled;
     public String botToken = "";
-    public String guildId = "";
     public Map<String, Set<String>> commandRoles = Map.of();
     public String avatarUrl = "https://mc-heads.net/avatar/{uuid}/128";
     public String fallbackAvatarUrl = "https://mc-heads.net/avatar/Steve/128";
@@ -45,6 +44,7 @@ public final class DiscordSettings {
         public String webhookUrl;
         public String webhookEnv;
         public List<String> channels = List.of("global", "local");
+        public Set<String> commandChannels = Set.of();
         public Map<String, String> talkback = Map.of();
     }
 
@@ -87,13 +87,13 @@ public final class DiscordSettings {
         return webhookFormats.get(channelId);
     }
 
-    private Set<String> serverNames = Set.of();
+    private Map<String, Set<String>> commandBackends = Map.of();
     private Map<String, Outbound> webhooks = Map.of();
     private Map<String, Talkback> inbound = Map.of();
     private String token;
 
-    public boolean includes(String server) {
-        return serverNames.contains(server.toLowerCase(Locale.ROOT));
+    public Map<String, Set<String>> commandBackends() {
+        return commandBackends;
     }
 
     public Map<String, Outbound> webhooks() {
@@ -110,7 +110,7 @@ public final class DiscordSettings {
 
     public void validate(ChannelRegistry registry, Function<String, String> environment) {
         token = null;
-        serverNames = Set.of();
+        commandBackends = Map.of();
         webhooks = Map.of();
         inbound = Map.of();
         if (chatAllowedMentions == null || chatAllowedMentions.stream().anyMatch(value -> value == null)
@@ -152,13 +152,12 @@ public final class DiscordSettings {
             throw new IllegalArgumentException("Discord avatars require HTTPS URLs and avatar-url must contain {uuid}");
         }
         if (botEnabled) {
-            checkId(guildId, "discord.guild-id");
             token = botToken == null || botToken.isBlank() ? environment.apply("MOONBASE_DISCORD_BOT_TOKEN") : botToken.strip();
             if (token == null || token.isBlank()) {
                 throw new IllegalArgumentException("Set discord.bot-token or MOONBASE_DISCORD_BOT_TOKEN");
             }
         }
-        var names = new HashSet<String>();
+        var commands = new HashMap<String, Set<String>>();
         var outgoing = new LinkedHashMap<String, Outbound>();
         var incoming = new HashMap<String, Talkback>();
         var webhookIds = new HashSet<String>();
@@ -172,16 +171,23 @@ public final class DiscordSettings {
             }
             Set<String> group = route.servers.stream().map(s -> s.strip().toLowerCase(Locale.ROOT))
                     .collect(Collectors.toUnmodifiableSet());
-            names.addAll(group);
             if (webhookEnabled && (route.webhookUrl != null || route.webhookEnv != null)) {
                 outgoing.put(key, outbound(route, group, where, registry, environment, webhookIds));
             }
             if (botEnabled) {
+                if (route.commandChannels == null) {
+                    throw new IllegalArgumentException(where + ".command-channels must list Discord channel IDs");
+                }
+                for (String id : route.commandChannels) {
+                    checkId(id, where + ".command-channels");
+                    commands.computeIfAbsent(id, ignored -> new HashSet<>()).addAll(group);
+                }
                 if (route.talkback == null) {
                     throw new IllegalArgumentException(where + ".talkback must map Discord channel IDs to Minecraft channels");
                 }
                 route.talkback.forEach((id, channel) -> {
                     checkId(id, where + ".talkback");
+                    commands.computeIfAbsent(id, ignored -> new HashSet<>()).addAll(group);
                     String target = channelId(registry, channel, where + ".talkback");
                     if (incoming.putIfAbsent(id, new Talkback(group, target)) != null) {
                         throw new IllegalArgumentException("Duplicate Discord talkback channel " + id);
@@ -192,7 +198,8 @@ public final class DiscordSettings {
         if (webhookEnabled && outgoing.isEmpty()) {
             throw new IllegalArgumentException("Set webhook-url or webhook-env on at least one Discord route or disable webhooks");
         }
-        serverNames = Set.copyOf(names);
+        commands.replaceAll((id, servers) -> Set.copyOf(servers));
+        commandBackends = Map.copyOf(commands);
         webhooks = Map.copyOf(outgoing);
         inbound = Map.copyOf(incoming);
     }

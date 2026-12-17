@@ -170,6 +170,8 @@ The staged 0.13.0-alpha jars ran on one offline-mode Velocity 4.4.1 proxy with m
 - Talkback to Paper, then Fabric after reload, then both on a shared route, with no echo. Cross-route switches posted leave and join while a switch within the shared route stayed quiet.
 - Private /list embeds for empty, split and shared rosters, denial after a role-rule reload, vanish and unvanish, hidden message exclusion, and no second leave on a vanished disconnect.
 
+The 0.14.2 Velocity jar ran on offline-mode Velocity 4.4.1 with three simulated Discord guilds and two configured backends without connected players. The local Gateway and REST simulator verified guild command registration at startup and on join, private /list replies scoped to lobby or factions, denial for an unlinked guild, and command removal and registration when the command channel moved on reload. Tests with simulated players checked separate and combined guild rosters. No backend connections were needed for this run.
+
 The Discord integration has not been verified against a live guild, production credentials or online-mode Minecraft clients.
 
 ## Publishing

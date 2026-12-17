@@ -7,17 +7,24 @@ import dev.tkkr.moonbase.velocity.delivery.VelocityDeliveryService;
 import net.dv8tion.jda.api.EmbedBuilder;
 import net.dv8tion.jda.api.JDA;
 import net.dv8tion.jda.api.JDABuilder;
+import net.dv8tion.jda.api.entities.Guild;
 import net.dv8tion.jda.api.entities.Message;
 import net.dv8tion.jda.api.entities.MessageEmbed;
+import net.dv8tion.jda.api.events.channel.ChannelDeleteEvent;
+import net.dv8tion.jda.api.events.guild.GuildAvailableEvent;
+import net.dv8tion.jda.api.events.guild.GuildJoinEvent;
 import net.dv8tion.jda.api.events.interaction.command.SlashCommandInteractionEvent;
 import net.dv8tion.jda.api.events.session.ReadyEvent;
 import net.dv8tion.jda.api.events.message.MessageReceivedEvent;
 import net.dv8tion.jda.api.requests.GatewayIntent;
 import net.dv8tion.jda.api.hooks.ListenerAdapter;
+import net.dv8tion.jda.api.interactions.commands.Command;
 import org.slf4j.Logger;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
@@ -32,6 +39,7 @@ final class DiscordBot extends ListenerAdapter implements AutoCloseable {
     private volatile boolean closed;
     private volatile boolean failed;
     private JDA client;
+    private volatile JDA ready;
 
     DiscordBot(ProxyServer proxy, VelocityDeliveryService delivery, Predicate<Player> hidden, Logger logger, DiscordSettings settings) {
         this.proxy = proxy;
@@ -61,28 +69,74 @@ final class DiscordBot extends ListenerAdapter implements AutoCloseable {
     }
 
     boolean reconfigure(DiscordSettings next) {
-        if (failed || !next.botEnabled || !next.token().equals(settings.token()) || !next.guildId.equals(settings.guildId)
+        if (failed || !next.botEnabled || !next.token().equals(settings.token())
                 || next.talkback().isEmpty() != settings.talkback().isEmpty()) {
             return false;
         }
+        var previous = settings;
         settings = next;
+        var session = ready;
+        if (session != null && !previous.commandBackends().keySet().equals(next.commandBackends().keySet())) {
+            session.getGuilds().forEach(this::syncCommands);
+        }
         return true;
     }
 
     @Override
     public void onReady(ReadyEvent event) {
+        ready = event.getJDA();
+        ready.getGuilds().forEach(this::syncCommands);
+    }
+
+    @Override
+    public void onGuildJoin(GuildJoinEvent event) {
+        syncCommands(event.getGuild());
+    }
+
+    @Override
+    public void onGuildAvailable(GuildAvailableEvent event) {
+        syncCommands(event.getGuild());
+    }
+
+    @Override
+    public void onChannelDelete(ChannelDeleteEvent event) {
+        if (event.isFromGuild() && settings.commandBackends().containsKey(event.getChannel().getId())) {
+            syncCommands(event.getGuild());
+        }
+    }
+
+    static Set<String> linkedServers(DiscordSettings config, Guild guild) {
+        var servers = new HashSet<String>();
+        config.commandBackends().forEach((id, backends) -> {
+            if (guild.getGuildChannelById(id) != null) {
+                servers.addAll(backends);
+            }
+        });
+        return servers;
+    }
+
+    private void syncCommands(Guild guild) {
         if (closed) {
             return;
         }
-        var guild = event.getJDA().getGuildById(settings.guildId);
-        if (guild == null) {
-            failed = true;
-            logger.warn("Discord bot cannot find the configured guild. Check the server ID and bot installation.");
+        if (linkedServers(settings, guild).isEmpty()) {
+            // Guild commands persist across restarts. Leave unrelated commands alone.
+            guild.retrieveCommands().queue(commands -> {
+                if (!closed && linkedServers(settings, guild).isEmpty()) {
+                    for (var command : commands) {
+                        if (command.getType() == Command.Type.SLASH
+                                && DiscordCommand.find(command.getName()) != null) {
+                            command.delete().queue(null, error -> logger.warn("Could not remove Discord /{} in {}",
+                                    command.getName(), guild.getId()));
+                        }
+                    }
+                }
+            }, error -> logger.warn("Could not check Discord commands in {}", guild.getId()));
             return;
         }
         for (var command : DiscordCommand.values()) {
             guild.upsertCommand(command.definition())
-                    .queue(null, error -> logger.warn("Could not register Discord /{}", command.key));
+                    .queue(null, error -> logger.warn("Could not register Discord /{} in {}", command.key, guild.getId()));
         }
     }
 
@@ -100,7 +154,7 @@ final class DiscordBot extends ListenerAdapter implements AutoCloseable {
     }
 
     static boolean accepts(DiscordSettings config, Message message) {
-        return message.isFromGuild() && config.guildId.equals(message.getGuild().getId())
+        return message.isFromGuild()
                 && config.talkback().containsKey(message.getChannelId())
                 && !message.isWebhookMessage() && !message.getAuthor().isBot() && !message.getType().isSystem();
     }
@@ -108,7 +162,7 @@ final class DiscordBot extends ListenerAdapter implements AutoCloseable {
     @Override
     public void onSlashCommandInteraction(SlashCommandInteractionEvent event) {
         var config = settings;
-        if (closed || event.getGuild() == null || !event.getGuild().getId().equals(config.guildId)) {
+        if (closed || event.getGuild() == null) {
             return;
         }
         var command = DiscordCommand.find(event.getName());
@@ -119,11 +173,11 @@ final class DiscordBot extends ListenerAdapter implements AutoCloseable {
                 .setAllowedMentions(Set.of()).queue(null, error -> logger.warn("Discord /{} reply failed", command.key));
     }
 
-    static MessageEmbed roster(ProxyServer proxy, DiscordSettings config, Predicate<Player> hidden, String filter) {
+    static MessageEmbed roster(ProxyServer proxy, Set<String> servers, Predicate<Player> hidden, String filter) {
         Map<String, List<String>> roster = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
         for (var server : proxy.getAllServers()) {
             String name = server.getServerInfo().getName();
-            if (config.includes(name) && (filter == null || name.equalsIgnoreCase(filter))) {
+            if (servers.contains(name.toLowerCase(Locale.ROOT)) && (filter == null || name.equalsIgnoreCase(filter))) {
                 roster.put(name, new ArrayList<>());
             }
         }

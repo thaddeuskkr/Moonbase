@@ -18,6 +18,7 @@ import dev.tkkr.moonbase.velocity.service.NetworkMessageService;
 import dev.tkkr.moonbase.velocity.config.ConfigLoader;
 import dev.tkkr.moonbase.velocity.config.DiscordSettings;
 import net.dv8tion.jda.api.entities.Guild;
+import net.dv8tion.jda.api.entities.channel.middleman.GuildChannel;
 import net.dv8tion.jda.api.entities.Member;
 import net.dv8tion.jda.api.entities.Role;
 import net.dv8tion.jda.api.interactions.commands.SlashCommandInteraction;
@@ -77,7 +78,6 @@ class DiscordIntegrationTest {
                 discord:
                   bot-enabled: true
                   bot-token: '  inline-test-token  '
-                  guild-id: '123456789012345678'
                   routes:
                     smp:
                       servers: [lobby]
@@ -101,7 +101,6 @@ class DiscordIntegrationTest {
     private DiscordSettings routed(boolean bot) throws Exception {
         java.nio.file.Files.writeString(directory.resolve("config.yml"), """
                 discord:
-                  guild-id: '123456789012345678'
                   routes:
                     smp:
                       servers: [survival, lobby]
@@ -130,9 +129,6 @@ class DiscordIntegrationTest {
     @Test
     void resolvesChannelAliasesAndRejectsAmbiguousTalkback() throws Exception {
         var config = routed(true);
-        assertTrue(config.includes("BUILD"));
-        assertTrue(config.includes("lobby"));
-        assertFalse(config.includes("staff"));
         var inbound = config.talkback();
         assertEquals("global", inbound.get("223456789012345678").channel());
         assertEquals("local", inbound.get("323456789012345678").channel());
@@ -423,7 +419,7 @@ class DiscordIntegrationTest {
 
     @Test
     void rosterExcludesHiddenAndUnlistedPlayersAndSupportsServerFilter() throws Exception {
-        var config = settings();
+        var config = Set.of("lobby", "empty");
         var lobby = new ServerInfo("lobby", new InetSocketAddress(25565));
         var other = new ServerInfo("staff", new InetSocketAddress(25566));
         var empty = new ServerInfo("empty", new InetSocketAddress(25567));
@@ -463,12 +459,19 @@ class DiscordIntegrationTest {
         var fields = new java.util.HashMap<String, Object>();
         var interaction = stub(SlashCommandInteraction.class, fields);
         var loader = new ConfigLoader();
-        var config = loader.load(directory).discord;
+        fields.put("getGuild", guild("223456789012345678"));
+        var config = routed(true);
         assertEquals("Players online · 0", command.reply(interaction, config, proxy, p -> false).getTitle());
 
         var file = directory.resolve("config.yml");
         java.nio.file.Files.writeString(file, """
                 discord:
+                  bot-enabled: true
+                  bot-token: 'fake'
+                  routes:
+                    smp:
+                      servers: [lobby]
+                      command-channels: ['223456789012345678']
                   command-roles:
                     list: ['123456789012345678', '223456789012345678']
                 """);
@@ -489,7 +492,7 @@ class DiscordIntegrationTest {
     }
 
     @Test
-    void inboundOnlyAcceptsHumanMessagesFromConfiguredGuildAndChannel() throws Exception {
+    void inboundOnlyAcceptsHumanMessagesFromConfiguredChannelsAcrossGuilds() throws Exception {
         var config = routed(true);
         var fields = new java.util.HashMap<String, Object>();
         fields.put("isFromGuild", true);
@@ -503,15 +506,72 @@ class DiscordIntegrationTest {
         fields.put("isWebhookMessage", true);
         assertFalse(DiscordBot.accepts(config, message));
         fields.put("isWebhookMessage", false);
-        config.guildId = "789";
+        fields.put("isFromGuild", false);
         assertFalse(DiscordBot.accepts(config, message));
-        config.guildId = "123456789012345678";
+        fields.put("isFromGuild", true);
+        fields.put("getGuild", guild("423456789012345678"));
+        fields.put("getChannelId", "423456789012345678");
+        assertTrue(DiscordBot.accepts(config, message));
         fields.put("getChannelId", "923456789012345678");
         assertFalse(DiscordBot.accepts(config, message));
         fields.put("getChannelId", "323456789012345678");
         assertTrue(DiscordBot.accepts(config, message));
         fields.put("getAuthor", stub(User.class, Map.of("isBot", true)));
         assertFalse(DiscordBot.accepts(config, message));
+    }
+
+    private static Guild guild(String... channels) {
+        var ids = Set.of(channels);
+        var channel = stub(GuildChannel.class, Map.of());
+        return (Guild) Proxy.newProxyInstance(Guild.class.getClassLoader(), new Class[]{Guild.class},
+                (proxy, method, args) -> method.getName().equals("getGuildChannelById") && ids.contains(args[0])
+                        ? channel : null);
+    }
+
+    @Test
+    void commandsOnlyExposeBackendsLinkedToTheInvokingGuild() throws Exception {
+        var file = directory.resolve("config.yml");
+        java.nio.file.Files.writeString(file, """
+                discord:
+                  bot-enabled: true
+                  bot-token: fake
+                  guild-id: '123456789012345678'
+                  routes:
+                    smp:
+                      servers: [Lobby]
+                      talkback:
+                        '223456789012345678': global
+                    creative:
+                      servers: [build]
+                      command-channels: ['323456789012345678']
+                    private:
+                      servers: [staff]
+                      webhook-url: 'https://discord.com/api/webhooks/12345/fake'
+                """);
+        var config = new ConfigLoader().load(directory).discord;
+        assertFalse(java.nio.file.Files.readString(file).contains("guild-id"));
+        assertFalse(config.talkback().containsKey("323456789012345678"));
+        var lobby = new ServerInfo("lobby", new InetSocketAddress(25565));
+        var build = new ServerInfo("build", new InetSocketAddress(25566));
+        var servers = List.of(lobby, build).stream()
+                .map(info -> stub(RegisteredServer.class, Map.of("getServerInfo", info))).toList();
+        var proxy = stub(ProxyServer.class, Map.of("getAllServers", servers,
+                "getAllPlayers", List.of(player("Alice", lobby), player("Bob", build))));
+        var fields = new java.util.HashMap<String, Object>();
+        var interaction = stub(SlashCommandInteraction.class, fields);
+        var command = DiscordCommand.LIST;
+        fields.put("getGuild", guild("223456789012345678"));
+        var first = command.reply(interaction, config, proxy, p -> false);
+        assertEquals(1, first.getFields().size());
+        assertEquals("`Alice`", first.getFields().getFirst().getValue());
+        fields.put("getGuild", guild("323456789012345678"));
+        var second = command.reply(interaction, config, proxy, p -> false);
+        assertEquals(1, second.getFields().size());
+        assertEquals("`Bob`", second.getFields().getFirst().getValue());
+        assertEquals(Set.of("lobby", "build"),
+                DiscordBot.linkedServers(config, guild("223456789012345678", "323456789012345678")));
+        fields.put("getGuild", guild("923456789012345678"));
+        assertEquals("Access denied", command.reply(interaction, config, null, null).getTitle());
     }
 
     private static Player player(String name, ServerInfo info) {

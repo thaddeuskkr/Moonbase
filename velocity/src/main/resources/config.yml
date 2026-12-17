@@ -24,17 +24,18 @@ discord:
   server-broadcast-message-format: '**[<target_server>]** <message>'
   avatar-url: 'https://mc-heads.net/avatar/{uuid}/128'
   fallback-avatar-url: 'https://mc-heads.net/avatar/Steve/128'
-  # Set the Discord server ID and bot token for /list and talkback.
+  # Install the same bot in each Discord server for /list and talkback.
   bot-enabled: false
   # Keep this private. Leave blank to use MOONBASE_DISCORD_BOT_TOKEN.
   bot-token: ''
-  guild-id: ''
   # Restrict slash commands by name (without /). One matching Discord role ID grants access.
   # Omitted commands are unrestricted. Example: command-roles: {list: ['123456789012345678']}
   command-roles: {}
   # Replace {} with named routes like the example below. Only list public chat channels.
   # Paste the webhook URL into webhook-url or use webhook-env with an environment variable name.
   # Omit both for inbound-only routes. Keep webhook URLs private.
+  # Each Discord server gets /list for routes containing one of its talkback or command channel IDs.
+  # command-channels links a server without forwarding chat. No Discord server ID is needed.
   # talkback maps Discord text channel IDs to Moonbase channel IDs. Requires Message Content Intent.
   routes: {}
   #   smp:
@@ -45,6 +46,7 @@ discord:
   #     leaves: true # Leaving this group of servers (default false)
   #     broadcasts: true # /broadcast (default false)
   #     server-broadcasts: true # /serverbroadcast (default false)
+  #     command-channels: ['323456789012345678']
   #     talkback:
   #       '123456789012345678': global
   #       '234567890123456789': local

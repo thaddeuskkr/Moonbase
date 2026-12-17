@@ -231,6 +231,14 @@ record YamlDefaults(Path path, String contents, boolean changed) {
         boolean upgraded = upgrade(currentMapping, defaultsMapping, "", SUPERSEDED.getOrDefault(file, Map.of()));
         if (file.equals("config.yml")) {
             upgraded |= addDiscordFormats(yaml, currentMapping);
+            int discord = indexOf(currentMapping, "discord");
+            if (discord >= 0 && currentMapping.getValue().get(discord).getValueNode() instanceof MappingNode settings) {
+                int guild = indexOf(settings, "guild-id");
+                if (guild >= 0) {
+                    settings.getValue().remove(guild);
+                    upgraded = true;
+                }
+            }
         }
         if (!addMissing(currentMapping, defaultsMapping) && !upgraded) {
             return new YamlDefaults(path, text, changed);
