@@ -377,6 +377,9 @@ public final class MoonbasePlugin {
             chat.onPublished(discord::observer);
             networkMessages.onBroadcast(discord::observer);
             networkMessages.onPresence(discord::presence);
+            if (networkUtilities != null) {
+                networkUtilities.onDeath(discord::death);
+            }
             infrastructure = InfrastructureSnapshot.from(config);
             ready = true;
             logger.info("Moonbase {} started with {} channels, {} storage, and {} transport",

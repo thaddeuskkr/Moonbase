@@ -18,7 +18,7 @@ public final class BackendActions {
     private static final long MAX_AGE_MILLIS = 10_000;
 
     /**
-     * Requests Velocity sends to a backend, and the two reply types. {@code TRAVEL_START} checks the player's teleport
+     * Velocity requests, their replies and public backend death notices. {@code TRAVEL_START} checks the player's teleport
      * cooldown and starts the warmup, replying with nothing or with the warmup's token and length in milliseconds;
      * {@code TRAVEL_CHECK} confirms that warmup, and {@code TRAVEL_DONE} starts the cooldown after the teleport.
      */
@@ -31,7 +31,7 @@ public final class BackendActions {
      */
     public enum Type {
         TELEPORT, TELEPORT_SAFE, LANDING, TELEPORT_POSITION, TELEPORT_COORDINATES, TELEPORT_OFFLINE, POSITION, PREVIOUS, BACK,
-        TRAVEL_START, TRAVEL_CHECK, TRAVEL_DONE, VANISH, COMMAND, SIGNED_INPUT, SUCCESS, FAILURE
+        TRAVEL_START, TRAVEL_CHECK, TRAVEL_DONE, VANISH, COMMAND, SIGNED_INPUT, SUCCESS, FAILURE, DEATH
     }
 
     public record Action(UUID request, Type type, String value) {
@@ -52,6 +52,15 @@ public final class BackendActions {
     public BackendActions(byte[] secret, MoonbaseLog log) {
         this.secret = secret.clone();
         this.log = log;
+    }
+
+    /** A public death notice travels back on the victim's connection, independently of command replies. */
+    public byte[] death(UUID victim, String text) {
+        int limit = Math.min(2000, text.length());
+        if (limit > 0 && Character.isHighSurrogate(text.charAt(limit - 1))) {
+            limit--;
+        }
+        return encode(victim, new Action(Type.DEATH, text.substring(0, limit)));
     }
 
     public byte[] encode(UUID carrier, Action action) {
@@ -106,7 +115,8 @@ public final class BackendActions {
                         "Check that MOONBASE_LINK_SECRET is identical on Velocity and every backend");
                 return null;
             }
-            return new Action(request, type, value);
+            Action action = new Action(request, type, value);
+            return type == Type.DEATH && !acceptOnce(carrier, action) ? null : action;
         } catch (IOException | IllegalArgumentException malformed) {
             reject("format", "a malformed action frame", carrier,
                     "Check that Velocity and this server run the same Moonbase version");
@@ -124,16 +134,7 @@ public final class BackendActions {
 
     public byte[] executeWithReply(UUID carrier, byte[] frame, BiFunction<Type, String, String> executor) {
         Action action = decode(carrier, frame, false);
-        if (action == null) {
-            return null;
-        }
-        long now = System.currentTimeMillis();
-        if (accepted.size() >= 256) {
-            accepted.values().removeIf(expires -> expires < now);
-        }
-        if (accepted.putIfAbsent(action.request(), now + MAX_AGE_MILLIS * 2) != null) {
-            reject("replay", "a repeated " + action.type() + " action frame", carrier,
-                    "Each request is applied once; repeated frames are dropped");
+        if (action == null || !acceptOnce(carrier, action)) {
             return null;
         }
         String result;
@@ -146,11 +147,24 @@ public final class BackendActions {
                 result == null ? "" : result));
     }
 
+    private boolean acceptOnce(UUID carrier, Action action) {
+        long now = System.currentTimeMillis();
+        if (accepted.size() >= 256) {
+            accepted.values().removeIf(expires -> expires < now);
+        }
+        if (accepted.putIfAbsent(action.request(), now + MAX_AGE_MILLIS * 2) != null) {
+            reject("replay", "a repeated " + action.type() + " action frame", carrier,
+                    "Each request is applied once; repeated frames are dropped");
+            return false;
+        }
+        return true;
+    }
+
     private static String direction(Type type) {
         return CHANNEL + (reply(type) ? "/reply" : "/request");
     }
 
     private static boolean reply(Type type) {
-        return type == Type.SUCCESS || type == Type.FAILURE;
+        return type == Type.SUCCESS || type == Type.FAILURE || type == Type.DEATH;
     }
 }

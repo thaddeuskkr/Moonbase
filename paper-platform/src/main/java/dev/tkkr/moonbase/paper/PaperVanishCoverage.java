@@ -1,5 +1,6 @@
 package dev.tkkr.moonbase.paper;
 
+import dev.tkkr.moonbase.utility.DeathMessages;
 import com.destroystokyo.paper.event.server.PaperServerListPingEvent;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.TranslatableComponent;
@@ -22,7 +23,6 @@ import java.util.HashSet;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.function.BiPredicate;
 import java.util.function.Function;
 
 /**
@@ -34,23 +34,21 @@ final class PaperVanishCoverage implements Listener {
     private static final NamespacedKey REFRESH = new NamespacedKey("moonbase", "vanish_refresh");
     private final Set<UUID> hidden;
     private final Set<UUID> pending;
-    private final BiPredicate<Player, Player> canSee;
     private final Function<Player, AttributeInstance> transmitRange;
     /** Players whose sleeping-ignored flag Moonbase set, so unvanishing does not clear one another plugin set. */
     private final Set<UUID> sleepIgnored = ConcurrentHashMap.newKeySet();
 
     /** {@code vanished} is the live, concurrent set of vanished players, which the ping event reads off-thread. */
-    PaperVanishCoverage(Set<UUID> vanished, Set<UUID> pending, BiPredicate<Player, Player> canSee) {
-        this(vanished, pending, canSee, player -> player.getAttribute(Attribute.WAYPOINT_TRANSMIT_RANGE));
+    PaperVanishCoverage(Set<UUID> vanished, Set<UUID> pending) {
+        this(vanished, pending, player -> player.getAttribute(Attribute.WAYPOINT_TRANSMIT_RANGE));
     }
 
     /** {@code transmitRange} looks up the waypoint attribute, whose registry exists only on a running server. */
-    PaperVanishCoverage(Set<UUID> vanished, Set<UUID> pending, BiPredicate<Player, Player> canSee,
+    PaperVanishCoverage(Set<UUID> vanished, Set<UUID> pending,
                         Function<Player, AttributeInstance> transmitRange) {
         this.transmitRange = transmitRange;
         this.hidden = vanished;
         this.pending = pending;
-        this.canSee = canSee;
     }
 
     /** Applies a vanish change to the sleeping count, mob targets, and the locator bar. */
@@ -91,83 +89,62 @@ final class PaperVanishCoverage implements Listener {
         range.removeModifier(REFRESH);
     }
 
-    /**
-     * Shows a death message that names a vanished player only to players who can see every vanished player it names,
-     * following the team's death message visibility as vanilla does. The vanished player still sees it on their
-     * death screen.
-     */
+    /** Let Paper handle team visibility after replacing both the announcement and the private death reason. */
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void hideVanishedDeath(PlayerDeathEvent event) {
+        if (hidden.isEmpty() && pending.isEmpty()) {
+            return;
+        }
+        Player victim = event.getEntity();
+        if (concealed(victim.getUniqueId())) {
+            event.deathMessage(null);
+            event.deathScreenMessageOverride(Component.empty());
+            return;
+        }
         Component message = event.deathMessage();
-        Player player = event.getEntity();
-        if (message == null || !event.getShowDeathMessages()) {
-            return;
-        }
-        Set<UUID> named = hiddenNamed(player, message);
-        if (named.isEmpty()) {
-            return;
-        }
-        if (event.deathScreenMessageOverride() == null) {
-            event.deathScreenMessageOverride(message);
-        }
-        event.deathMessage(null);
-        Team team = Bukkit.getScoreboardManager().getMainScoreboard().getEntryTeam(player.getName());
-        Team.OptionStatus visibility = team == null ? Team.OptionStatus.ALWAYS
-                : team.getOption(Team.Option.DEATH_MESSAGE_VISIBILITY);
-        if (visibility == Team.OptionStatus.NEVER) {
-            return;
-        }
-        if (visibility == Team.OptionStatus.ALWAYS) {
-            Bukkit.getConsoleSender().sendMessage(message);
-        }
-        for (Player viewer : Bukkit.getOnlinePlayers()) {
-            boolean teammate = team != null && team.hasEntry(viewer.getName());
-            if (receivesDeath(visibility, teammate, viewer.equals(player)) && canSeeAll(viewer, named)) {
-                viewer.sendMessage(message);
+        Component screen = event.deathScreenMessageOverride();
+        Player killer = victim.getKiller();
+        if ((killer != null && concealed(killer.getUniqueId())) || namesHidden(message) || namesHidden(screen)) {
+            Component original = message != null ? message : screen;
+            String key = original instanceof TranslatableComponent text ? text.key() : "";
+            Component safe = Component.translatable(DeathMessages.withoutAttacker(key), victim.displayName());
+            if (message != null && !message.equals(Component.empty())) {
+                event.deathMessage(safe);
+            }
+            if (screen != null && !screen.equals(Component.empty())) {
+                event.deathScreenMessageOverride(safe);
             }
         }
-    }
-
-    // CraftTeam maps FOR_OTHER_TEAMS to HIDE_FOR_OTHER_TEAMS and FOR_OWN_TEAM to HIDE_FOR_OWN_TEAM.
-    static boolean receivesDeath(Team.OptionStatus visibility, boolean teammate, boolean victim) {
-        return switch (visibility) {
-            case FOR_OTHER_TEAMS -> teammate && !victim;
-            case FOR_OWN_TEAM -> !teammate;
-            case ALWAYS -> true;
-            case NEVER -> false;
-        };
     }
 
     boolean concealed(UUID id) {
         return pending.contains(id) || hidden.contains(id);
     }
 
-    /** The vanished players a death message names: the player who died, and any player in its arguments. */
-    private Set<UUID> hiddenNamed(Player player, Component message) {
-        Set<UUID> named = new HashSet<>();
-        if (concealed(player.getUniqueId())) {
-            named.add(player.getUniqueId());
+    boolean publicDeath(Player player, Component message) {
+        if (concealed(player.getUniqueId()) || namesHidden(message)) {
+            return false;
         }
-        if (message instanceof TranslatableComponent translatable) {
-            for (var argument : translatable.arguments()) {
-                if (argument.value() instanceof Component name
-                        && name.hoverEvent() != null && name.hoverEvent().value() instanceof HoverEvent.ShowEntity entity
-                        && concealed(entity.id())) {
-                    named.add(entity.id());
+        Team team = Bukkit.getScoreboardManager().getMainScoreboard().getEntryTeam(player.getName());
+        return team == null || team.getOption(Team.Option.DEATH_MESSAGE_VISIBILITY) == Team.OptionStatus.ALWAYS;
+    }
+
+    private boolean namesHidden(Component message) {
+        if (message == null) {
+            return false;
+        }
+        if (message.hoverEvent() != null && message.hoverEvent().value() instanceof HoverEvent.ShowEntity entity
+                && concealed(entity.id())) {
+            return true;
+        }
+        if (message instanceof TranslatableComponent text) {
+            for (var argument : text.arguments()) {
+                if (argument.value() instanceof Component name && namesHidden(name)) {
+                    return true;
                 }
             }
         }
-        return named;
-    }
-
-    private boolean canSeeAll(Player viewer, Set<UUID> hidden) {
-        for (UUID id : hidden) {
-            Player target = Bukkit.getPlayer(id);
-            if (target == null || !canSee.test(viewer, target)) {
-                return false;
-            }
-        }
-        return true;
+        return message.children().stream().anyMatch(this::namesHidden);
     }
 
     /** Leaves vanished players out of the server list's player count and sample. */

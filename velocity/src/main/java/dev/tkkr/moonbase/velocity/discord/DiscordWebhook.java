@@ -51,6 +51,11 @@ final class DiscordWebhook implements AutoCloseable {
         enqueue(new Post(render(username, message, 80), null, render(text, message, 2000), List.of()));
     }
 
+    void death(String victim, String server, String message, DiscordSettings settings) {
+        enqueue(new Post(render(settings.deathUsernameFormat, victim, server, "", message, 80, ""), null,
+                render(settings.deathMessageFormat, victim, server, "", message, 2000, ""), List.of()));
+    }
+
     void broadcast(ApprovedMessage message, DiscordSettings settings, String targets) {
         String username = targets.isEmpty() ? settings.broadcastUsernameFormat : settings.serverBroadcastUsernameFormat;
         String template = targets.isEmpty() ? settings.broadcastMessageFormat : settings.serverBroadcastMessageFormat;
@@ -70,13 +75,19 @@ final class DiscordWebhook implements AutoCloseable {
     }
 
     private static String render(String template, ApprovedMessage message, int limit, String targets) {
+        return render(template, message.senderName(), message.senderServerId(), message.routeDisplayName(),
+                message.content(), limit, targets);
+    }
+
+    private static String render(String template, String name, String server, String channel, String content,
+                                 int limit, String targets) {
         String result = PLACEHOLDER.matcher(template).replaceAll(match -> Matcher.quoteReplacement(
                 switch (match.group(1)) {
-                    case "name" -> message.senderName();
+                    case "name" -> name;
                     case "target_server" -> targets;
-                    case "server" -> message.senderServerId();
-                    case "channel" -> message.routeDisplayName();
-                    case "message" -> message.content();
+                    case "server" -> server;
+                    case "channel" -> channel;
+                    case "message" -> content;
                     default -> throw new IllegalStateException("Unknown webhook placeholder");
                 }));
         if (result.length() <= limit) {

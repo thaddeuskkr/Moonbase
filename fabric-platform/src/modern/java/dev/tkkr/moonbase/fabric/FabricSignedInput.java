@@ -9,13 +9,17 @@ final class FabricSignedInput {
     private FabricSignedInput() {
     }
 
+    static void send(net.minecraft.server.level.ServerPlayer player, byte[] data) {
+        ServerPlayNetworking.send(player, new ActionPayload(data));
+    }
+
     static void register() {
         PayloadTypeRegistry.serverboundPlay().register(ActionPayload.TYPE, ActionPayload.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(ActionPayload.TYPE, ActionPayload.CODEC);
         ServerPlayNetworking.registerGlobalReceiver(ActionPayload.TYPE, (payload, context) -> {
             byte[] reply = SignedInput.action(context.player(), payload.data());
             if (reply != null) {
-                ServerPlayNetworking.send(context.player(), new ActionPayload(reply));
+                send(context.player(), reply);
             }
         });
     }

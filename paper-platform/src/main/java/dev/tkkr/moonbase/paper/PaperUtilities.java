@@ -74,7 +74,7 @@ final class PaperUtilities implements UtilityCommands.Platform<Player>, Listener
     PaperUtilities(MoonbasePaperPlugin plugin, BackendLink link) throws IOException {
         this.plugin = plugin;
         this.link = link;
-        coverage = new PaperVanishCoverage(vanished, pending, this::canSee);
+        coverage = new PaperVanishCoverage(vanished, pending);
         commands = new UtilityCommands<>(this, link::settings, plugin.getDataPath(), link.networked(), Clock.systemUTC(),
                 plugin.getLogger()::warning);
         chat = link.networked() ? null : new StandaloneChat<>(this, link, plugin.getDataPath(), Clock.systemUTC(),
@@ -995,6 +995,13 @@ final class PaperUtilities implements UtilityCommands.Platform<Player>, Listener
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void death(PlayerDeathEvent event) {
         commands.died(event.getEntity());
+        if (!link.settings().relayDeaths() || !event.getShowDeathMessages()) {
+            return;
+        }
+        var message = event.deathMessage();
+        if (message != null && coverage.publicDeath(event.getEntity(), message)) {
+            plugin.relayDeath(event.getEntity(), io.papermc.paper.text.PaperComponents.plainTextSerializer().serialize(message));
+        }
     }
 
     void close() {

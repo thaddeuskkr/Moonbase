@@ -3,6 +3,7 @@ package dev.tkkr.moonbase.velocity.discord;
 import com.velocitypowered.api.command.CommandSource;
 import com.velocitypowered.api.proxy.Player;
 import com.velocitypowered.api.proxy.ProxyServer;
+import com.velocitypowered.api.proxy.ServerConnection;
 import dev.tkkr.moonbase.core.model.ApprovedMessage;
 import dev.tkkr.moonbase.core.model.RouteKind;
 import dev.tkkr.moonbase.velocity.config.DiscordSettings;
@@ -56,6 +57,19 @@ public final class DiscordIntegration implements AutoCloseable {
         if (next.botEnabled && bot == null) {
             bot = new DiscordBot(proxy, delivery, hidden, logger, next);
         }
+    }
+
+    public synchronized void death(ServerConnection connection, String message) {
+        Player victim = connection.getPlayer();
+        if (closed || webhooks.isEmpty() || message.isBlank() || !victim.isActive() || hidden.test(victim)) {
+            return;
+        }
+        String server = connection.getServerInfo().getName();
+        settings.webhooks().forEach((name, route) -> {
+            if (route.deaths() && route.servers().contains(server.toLowerCase(Locale.ROOT))) {
+                webhooks.get(name).death(victim.getUsername(), server, message, settings);
+            }
+        });
     }
 
     /** PlayerLifecycleListener already filters hidden sessions and creates the public vanish transitions. */

@@ -24,6 +24,10 @@ public final class SignedInput {
                         ? (BRIDGE.arm(player.getUUID(), value) ? "" : null) : MinecraftUtilities.action(player, type, value));
     }
 
+    static byte[] death(ServerPlayer victim, String text) {
+        return ACTIONS.death(victim.getUUID(), text);
+    }
+
     public static void disconnect(UUID actor) {
         if (BRIDGE != null) {
             BRIDGE.forget(actor);

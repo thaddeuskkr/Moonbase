@@ -26,6 +26,11 @@ final class ForgePlaceholderBridge {
     private ForgePlaceholderBridge() {
     }
 
+    static void sendAction(ServerPlayer player, byte[] data) {
+        player.connection.send(new ClientboundCustomPayloadPacket(ForgePayload.create(
+                net.minecraft.resources.Identifier.parse(BackendActions.CHANNEL), output -> output.writeBytes(data))));
+    }
+
     static void register() {
         for (String channel : new String[]{ITEM_CHANNEL, COORDINATE_CHANNEL, BackendActions.CHANNEL}) {
             ChannelBuilder.named(channel).optional().eventNetworkChannel().addListener(ForgePlaceholderBridge::handle);
@@ -45,12 +50,10 @@ final class ForgePlaceholderBridge {
             if (sender != null && data != null && data.readableBytes() <= BackendActions.MAX_BYTES) {
                 byte[] frame = new byte[data.readableBytes()];
                 data.readBytes(frame);
-                var id = event.getChannel();
                 context.enqueueWork(() -> {
                     byte[] reply = SignedInput.action(sender, frame);
                     if (reply != null) {
-                        sender.connection.send(new ClientboundCustomPayloadPacket(
-                                ForgePayload.create(id, output -> output.writeBytes(reply))));
+                        sendAction(sender, reply);
                     }
                 });
             }

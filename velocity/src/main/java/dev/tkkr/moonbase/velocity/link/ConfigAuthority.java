@@ -95,7 +95,8 @@ public final class ConfigAuthority implements AutoCloseable {
         });
         return new BackendSettings(config.formats.responsePrefix, config.utilities.enabled, backendMessages,
                 config.utilities.vanillaOverrides(server), config.utilities.settings(),
-                dev.tkkr.moonbase.utility.Announcements.DISABLED, config.commandRestrictions.settings()).encode();
+                dev.tkkr.moonbase.utility.Announcements.DISABLED, config.commandRestrictions.settings(),
+                dev.tkkr.moonbase.utility.CommandAliases.NONE, config.discord.relayDeaths(server)).encode();
     }
 
     public synchronized void update(AppConfig replacement) {

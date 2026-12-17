@@ -119,7 +119,7 @@ class VanishTabListTest {
     }
 
     @Test
-    void deathMessagesNamingAVanishedPlayerReachOnlyThoseWhoCanSeeThem() {
+    void hiddenVictimIsSilentAndHiddenAttackerLeavesOnlyTheCause() {
         UUID id = UUID.randomUUID();
         var hidden = mock(ServerPlayer.class);
         var viewer = mock(ServerPlayer.class);
@@ -136,6 +136,7 @@ class VanishTabListTest {
         when(playerList.getPlayer(id)).thenReturn(hidden);
         Component name = playerName("Hidden", id);
         Component victim = playerName("Victim", viewer.getUUID());
+        when(viewer.getDisplayName()).thenReturn(victim);
         Component died = Component.translatable("death.attack.generic", name);
         // A vanished killer is named in the second argument of someone else's death message.
         Component killed = Component.translatable("death.attack.player", victim, name);
@@ -147,8 +148,14 @@ class VanishTabListTest {
             assertTrue(MinecraftVanish.hideAnnouncement(server, died));
             assertTrue(MinecraftVanish.hideAnnouncement(server, killed));
             assertFalse(MinecraftVanish.hideAnnouncement(server, unrelated));
-            verify(hidden).sendSystemMessage(died);
-            verify(hidden).sendSystemMessage(killed);
+            assertEquals(Component.empty(), MinecraftVanish.deathMessage(hidden, died));
+            assertEquals(unrelated, MinecraftVanish.deathMessage(viewer, killed));
+            assertEquals(Component.translatable("death.attack.lava", victim), MinecraftVanish.deathMessage(viewer,
+                    Component.translatable("death.attack.lava.player", victim, name)));
+            assertEquals(Component.translatable("death.fell.accident.generic", victim), MinecraftVanish.deathMessage(viewer,
+                    Component.translatable("death.fell.assist.item", victim, name, Component.literal("Sword"))));
+            verify(hidden, never()).sendSystemMessage(died);
+            verify(hidden, never()).sendSystemMessage(killed);
             verify(viewer, never()).sendSystemMessage(died);
             verify(viewer, never()).sendSystemMessage(killed);
         } finally {

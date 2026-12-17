@@ -15,6 +15,25 @@ class BackendProtocolTest {
     private final byte[] secret = LinkAuthentication.secret("test-key-for-protocol-verification-only");
 
     @Test
+    void deathNoticesAreBoundToTheVictimAuthenticatedBoundedAndConsumedOnce() {
+        BackendActions bridge = new BackendActions(secret);
+        UUID victim = UUID.randomUUID();
+        byte[] frame = bridge.death(victim, "Alex fell from a high place");
+        assertNull(bridge.decode(victim, frame, false));
+        assertNull(bridge.decode(UUID.randomUUID(), frame, true));
+        var modified = frame.clone();
+        modified[modified.length - 1] ^= 1;
+        assertNull(bridge.decode(victim, modified, true));
+        var notice = bridge.decode(victim, frame, true);
+        assertEquals(Type.DEATH, notice.type());
+        assertEquals("Alex fell from a high place", notice.value());
+        assertNull(bridge.decode(victim, frame, true));
+        String longText = "雪".repeat(1999);
+        var truncated = bridge.death(victim, longText + "💀".repeat(2000));
+        assertEquals(longText, bridge.decode(victim, truncated, true).value());
+    }
+
+    @Test
     void signedCommandBindsToConnectionAndOriginalCommandAndConsumesOnce() {
         SignedCommands bridge = new SignedCommands();
         UUID sender = UUID.randomUUID();

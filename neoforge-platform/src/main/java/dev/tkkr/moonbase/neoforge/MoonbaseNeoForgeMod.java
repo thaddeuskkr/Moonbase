@@ -34,7 +34,7 @@ public final class MoonbaseNeoForgeMod {
         MinecraftUtilities.start(event.getServer(), LOGGER, "neoforge",
                 id -> net.neoforged.fml.ModList.get().getModContainerById(id)
                         .map(mod -> mod.getModInfo().getVersion().toString()).orElse(null),
-                MoonbaseNeoForgeMod::modsOf);
+                MoonbaseNeoForgeMod::modsOf, NeoForgeProxyPayload::sendAction);
     }
 
     private void stop(ServerStoppingEvent event) {

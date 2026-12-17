@@ -8,7 +8,8 @@ import org.bukkit.entity.Mob;
 import org.bukkit.entity.Player;
 import org.bukkit.event.entity.EntityTargetEvent;
 import org.bukkit.event.entity.EntityTargetLivingEntityEvent;
-import org.bukkit.scoreboard.Team;
+import org.bukkit.event.entity.PlayerDeathEvent;
+import net.kyori.adventure.text.Component;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
@@ -33,8 +34,7 @@ class PaperVanishCoverageTest {
     private final PaperVanishCoverage coverage;
 
     PaperVanishCoverageTest() {
-        coverage = new PaperVanishCoverage(vanished, pending, (viewer, target) -> !vanished.contains(target.getUniqueId()),
-                ranges::get);
+        coverage = new PaperVanishCoverage(vanished, pending, ranges::get);
     }
 
     @Test
@@ -89,12 +89,58 @@ class PaperVanishCoverageTest {
     }
 
     @Test
-    void teamRestrictionsMatchVanillaDeathDelivery() {
-        assertTrue(PaperVanishCoverage.receivesDeath(Team.OptionStatus.FOR_OTHER_TEAMS, true, false));
-        assertFalse(PaperVanishCoverage.receivesDeath(Team.OptionStatus.FOR_OTHER_TEAMS, true, true));
-        assertFalse(PaperVanishCoverage.receivesDeath(Team.OptionStatus.FOR_OTHER_TEAMS, false, false));
-        assertTrue(PaperVanishCoverage.receivesDeath(Team.OptionStatus.FOR_OWN_TEAM, false, false));
-        assertFalse(PaperVanishCoverage.receivesDeath(Team.OptionStatus.FOR_OWN_TEAM, true, false));
+    void hiddenVictimHasNoAnnouncementOrDeathScreenReason() {
+        Player victim = player();
+        var event = mock(PlayerDeathEvent.class);
+        when(event.getEntity()).thenReturn(victim);
+        vanished.add(victim.getUniqueId());
+        coverage.hideVanishedDeath(event);
+        verify(event).deathMessage(null);
+        verify(event).deathScreenMessageOverride(Component.empty());
+    }
+
+    @Test
+    void hiddenAttackerIsRemovedFromBothDeathMessages() {
+        Player victim = player();
+        Player killer = player();
+        var event = mock(PlayerDeathEvent.class);
+        when(event.getEntity()).thenReturn(victim);
+        when(victim.getKiller()).thenReturn(killer);
+        when(victim.displayName()).thenReturn(Component.text("Alex"));
+        var original = Component.translatable("death.fell.assist.item", victim.displayName(),
+                Component.text("Hidden"), Component.text("Weapon"));
+        when(event.deathMessage()).thenReturn(original);
+        when(event.deathScreenMessageOverride()).thenReturn(original);
+        pending.add(killer.getUniqueId());
+        coverage.hideVanishedDeath(event);
+        var safe = Component.translatable("death.fell.accident.generic", victim.displayName());
+        verify(event).deathMessage(safe);
+        verify(event).deathScreenMessageOverride(safe);
+    }
+
+    @Test
+    void aHiddenAttackerIsNotNamedByAnItemOrAnEnvironmentalCause() {
+        Player victim = player();
+        Player killer = player();
+        vanished.add(killer.getUniqueId());
+        when(victim.getKiller()).thenReturn(killer);
+        var name = Component.text("Alex");
+        when(victim.displayName()).thenReturn(name);
+        var cases = java.util.Map.of(
+                "death.attack.drown.player", "death.attack.drown",
+                "death.attack.onFire.item", "death.attack.onFire",
+                "death.attack.explosion.player.item", "death.attack.explosion",
+                "death.attack.player.item", "death.attack.generic",
+                "death.attack.arrow.item", "death.attack.generic",
+                "death.fell.finish.item", "death.fell.accident.generic");
+        cases.forEach((original, expected) -> {
+            var event = mock(PlayerDeathEvent.class);
+            when(event.getEntity()).thenReturn(victim);
+            when(event.deathMessage()).thenReturn(Component.translatable(original, name,
+                    Component.text("Hidden"), Component.text("Named item")));
+            coverage.hideVanishedDeath(event);
+            verify(event).deathMessage(Component.translatable(expected, name));
+        });
     }
 
     @Test

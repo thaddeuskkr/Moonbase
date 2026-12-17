@@ -2,6 +2,7 @@ package dev.tkkr.moonbase.minecraft;
 
 import dev.tkkr.moonbase.minecraft.mixin.ChunkMapAccessor;
 import dev.tkkr.moonbase.utility.UtilityCommands;
+import dev.tkkr.moonbase.utility.DeathMessages;
 import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.HoverEvent;
@@ -11,10 +12,8 @@ import net.minecraft.network.protocol.game.ClientboundPlayerInfoRemovePacket;
 import net.minecraft.network.protocol.game.ClientboundPlayerInfoUpdatePacket;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.server.players.PlayerList;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
-import net.minecraft.world.scores.Team;
 
 import java.util.Collection;
 import java.util.HashSet;
@@ -186,14 +185,16 @@ public final class MinecraftVanish {
     }
 
     /**
-     * Takes over a vanilla advancement announcement or death message that names a vanished player, showing it only to
-     * the console and to players who can see every vanished player it names. Returns whether vanilla's broadcast
-     * should be cancelled.
+     * Restrict hidden advancements to authorized viewers. Drop any unsanitized death broadcast that
+     * bypassed the normal death path.
      */
     public static boolean hideAnnouncement(MinecraftServer server, Component message) {
         Set<UUID> named = hiddenNamed(message);
         if (named.isEmpty()) {
             return false;
+        }
+        if (message.getContents() instanceof TranslatableContents text && text.getKey().startsWith(DEATH)) {
+            return true;
         }
         server.sendSystemMessage(message);
         for (ServerPlayer viewer : server.getPlayerList().getPlayers()) {
@@ -204,38 +205,24 @@ public final class MinecraftVanish {
         return true;
     }
 
-    /**
-     * Sends a team-restricted death message as vanilla does, to the player's team when {@code ownTeam} is set or else
-     * to everyone outside it, but leaves out players who cannot see a vanished player it names.
-     */
-    public static void broadcastToTeam(PlayerList list, Player player, Component message, boolean ownTeam) {
-        Set<UUID> named = hiddenNamed(message);
-        if (named.isEmpty()) {
-            if (ownTeam) {
-                list.broadcastSystemToTeam(player, message);
-            } else {
-                list.broadcastSystemToAllExceptTeam(player, message);
-            }
-            return;
+    /** Replace the reason before vanilla uses it for the death screen, team chat or public announcement. */
+    public static Component deathMessage(ServerPlayer victim, Component message) {
+        if (HIDDEN.isEmpty() && PENDING.isEmpty()) {
+            return message;
         }
-        Team team = player.getTeam();
-        if (!ownTeam && team == null) {
-            hideAnnouncement(list.getServer(), message);
-            return;
+        if (concealed(victim.getUUID())) {
+            return Component.empty();
         }
-        if (team == null) {
-            return;
+        if (hiddenNamed(message).isEmpty()
+                && !(victim.getKillCredit() instanceof ServerPlayer killer && concealed(killer.getUUID()))) {
+            return message;
         }
-        for (ServerPlayer viewer : list.getPlayers()) {
-            boolean teammate = viewer.getTeam() == team;
-            if ((ownTeam ? teammate && viewer != player : !teammate) && canSeeAll(list.getServer(), viewer, named)) {
-                viewer.sendSystemMessage(message);
-            }
-        }
+        String key = message.getContents() instanceof TranslatableContents text ? text.getKey() : "";
+        return Component.translatable(DeathMessages.withoutAttacker(key), victim.getDisplayName());
     }
 
     /** The vanished players an advancement announcement or death message names, through its arguments. */
-    private static Set<UUID> hiddenNamed(Component message) {
+    static Set<UUID> hiddenNamed(Component message) {
         if ((PENDING.isEmpty() && HIDDEN.isEmpty()) || !(message.getContents() instanceof TranslatableContents text)
                 || !(text.getKey().startsWith(ADVANCEMENT) || text.getKey().startsWith(DEATH))) {
             return Set.of();

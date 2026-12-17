@@ -17,6 +17,9 @@ discord:
   presence-username-format: 'Moonbase'
   join-message-format: '🟢 **<name>** joined <server>'
   leave-message-format: '🔴 **<name>** left <server>'
+  # Public death notices use the webhook avatar. <message> is the backend's death text.
+  death-username-format: 'Moonbase'
+  death-message-format: '💀 <message>'
   # Broadcasts use the webhook avatar. <target_server> lists only targets on this route.
   broadcast-username-format: 'Broadcast'
   broadcast-message-format: '<message>'
@@ -44,6 +47,7 @@ discord:
   #     channels: [global, local] # Use [] to omit player chat.
   #     joins: true # Entering this group of servers (default false)
   #     leaves: true # Leaving this group of servers (default false)
+  #     deaths: true # Public player deaths on these backends (default true)
   #     broadcasts: true # /broadcast (default false)
   #     server-broadcasts: true # /serverbroadcast (default false)
   #     command-channels: ['323456789012345678']

@@ -24,6 +24,8 @@ public final class DiscordSettings {
     public String presenceUsernameFormat = "Moonbase";
     public String joinMessageFormat = "🟢 **<name>** joined <server>";
     public String leaveMessageFormat = "🔴 **<name>** left <server>";
+    public String deathUsernameFormat = "Moonbase";
+    public String deathMessageFormat = "💀 <message>";
     public String broadcastUsernameFormat = "Broadcast";
     public String broadcastMessageFormat = "<message>";
     public String serverBroadcastUsernameFormat = "Broadcast";
@@ -39,6 +41,7 @@ public final class DiscordSettings {
         public List<String> servers = List.of();
         public boolean joins;
         public boolean leaves;
+        public boolean deaths = true;
         public boolean broadcasts;
         public boolean serverBroadcasts;
         public String webhookUrl;
@@ -55,7 +58,7 @@ public final class DiscordSettings {
     }
 
     public record Outbound(Set<String> servers, Set<String> channels, URI endpoint,
-                           boolean broadcasts, boolean serverBroadcasts, boolean joins, boolean leaves) {
+                           boolean broadcasts, boolean serverBroadcasts, boolean joins, boolean leaves, boolean deaths) {
         public boolean forwards(String server, String channel) {
             return servers.contains(server.toLowerCase(Locale.ROOT)) && channels.contains(channel);
         }
@@ -94,6 +97,11 @@ public final class DiscordSettings {
 
     public Map<String, Set<String>> commandBackends() {
         return commandBackends;
+    }
+
+    public boolean relayDeaths(String server) {
+        String key = server.toLowerCase(Locale.ROOT);
+        return webhooks.values().stream().anyMatch(route -> route.deaths() && route.servers().contains(key));
     }
 
     public Map<String, Outbound> webhooks() {
@@ -140,6 +148,10 @@ public final class DiscordSettings {
                 || joinMessageFormat == null || joinMessageFormat.isBlank()
                 || leaveMessageFormat == null || leaveMessageFormat.isBlank())) {
             throw new IllegalArgumentException("Discord presence formats cannot be blank");
+        }
+        if (webhookEnabled && (deathUsernameFormat == null || deathUsernameFormat.isBlank()
+                || deathMessageFormat == null || deathMessageFormat.isBlank())) {
+            throw new IllegalArgumentException("Discord death formats cannot be blank");
         }
         if (webhookEnabled && (broadcastUsernameFormat == null || broadcastUsernameFormat.isBlank()
                 || broadcastMessageFormat == null || broadcastMessageFormat.isBlank()
@@ -207,8 +219,8 @@ public final class DiscordSettings {
     private static Outbound outbound(Route route, Set<String> group, String where, ChannelRegistry registry,
                                      Function<String, String> environment, Set<String> webhookIds) {
         if (route.channels == null || (route.channels.isEmpty() && !route.broadcasts && !route.serverBroadcasts
-                && !route.joins && !route.leaves)) {
-            throw new IllegalArgumentException(where + " needs chat channels, broadcasts or presence notifications");
+                && !route.joins && !route.leaves && !route.deaths)) {
+            throw new IllegalArgumentException(where + " needs chat channels, broadcasts, presence or death notifications");
         }
         var ids = route.channels.stream().map(name -> channelId(registry, name, where + ".channels"))
                 .collect(Collectors.toUnmodifiableSet());
@@ -231,7 +243,7 @@ public final class DiscordSettings {
             throw new IllegalArgumentException(where + " repeats a Discord webhook. Combine its servers in one route.");
         }
         return new Outbound(group, ids, URI.create(url + "?wait=true"), route.broadcasts, route.serverBroadcasts,
-                route.joins, route.leaves);
+                route.joins, route.leaves, route.deaths);
     }
 
     private static String channelId(ChannelRegistry registry, String name, String where) {

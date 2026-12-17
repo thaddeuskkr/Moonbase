@@ -73,6 +73,7 @@ public final class MinecraftUtilities implements UtilityCommands.Platform<Server
     private java.util.function.Function<Class<?>, java.util.Collection<String>> modsOf;
     private final MinecraftServer server;
     private final BackendLink link;
+    private java.util.function.BiConsumer<ServerPlayer, byte[]> sendAction;
     private final UtilityCommands<ServerPlayer> commands;
     private final StandaloneChat<ServerPlayer> chat;
     private final java.util.concurrent.ScheduledExecutorService checkpoints;
@@ -108,7 +109,8 @@ public final class MinecraftUtilities implements UtilityCommands.Platform<Server
      */
     public static void start(MinecraftServer server, org.slf4j.Logger logger, String platform,
                              java.util.function.Function<String, String> modVersion,
-                             java.util.function.Function<Class<?>, java.util.Collection<String>> modsOf) {
+                             java.util.function.Function<Class<?>, java.util.Collection<String>> modsOf,
+                             java.util.function.BiConsumer<ServerPlayer, byte[]> sendAction) {
         Path directory = Path.of("config", "moonbase");
         sourceContexts = !platform.equals("fabric");
         BackendLink link = null;
@@ -119,6 +121,7 @@ public final class MinecraftUtilities implements UtilityCommands.Platform<Server
             }
             runtime = new MinecraftUtilities(server, directory, link, logger::warn);
             runtime.modsOf = modsOf;
+            runtime.sendAction = sendAction;
             PlasmoVoiceVanish.start(logger);
         } catch (IOException | RuntimeException error) {
             if (link != null) {
@@ -172,6 +175,13 @@ public final class MinecraftUtilities implements UtilityCommands.Platform<Server
     public static void rememberTeleport(ServerPlayer player, Position original) {
         if (runtime != null && original != null && !original.equals(runtime.position(player))) {
             runtime.commands.recordPrevious(player, original);
+        }
+    }
+
+    public static void publicDeath(ServerPlayer victim, Component message) {
+        if (runtime != null && runtime.link.settings().relayDeaths()
+                && !MinecraftVanish.concealed(victim.getUUID()) && MinecraftVanish.hiddenNamed(message).isEmpty()) {
+            runtime.sendAction.accept(victim, SignedInput.death(victim, message.getString()));
         }
     }
 

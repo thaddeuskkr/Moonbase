@@ -71,6 +71,12 @@ public final class MoonbasePaperPlugin extends JavaPlugin implements Listener, P
         getSLF4JLogger().info("Moonbase Paper bridge enabled");
     }
 
+    void relayDeath(Player victim, String text) {
+        if (actions != null && !text.isBlank()) {
+            victim.sendPluginMessage(this, BackendActions.CHANNEL, actions.death(victim.getUniqueId(), text));
+        }
+    }
+
     void initializeUtilities(BackendLink backendLink) throws IOException {
         utilities = new PaperUtilities(this, backendLink);
     }

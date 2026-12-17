@@ -29,7 +29,7 @@ public final class MoonbaseForgeMod {
         ServerStartingEvent.BUS.addListener(event -> MinecraftUtilities.start(event.getServer(), LOGGER, "forge",
                 id -> net.minecraftforge.fml.ModList.getModContainerById(id)
                         .map(mod -> mod.getModInfo().getVersion().toString()).orElse(null),
-                MoonbaseForgeMod::modsOf));
+                MoonbaseForgeMod::modsOf, ForgePlaceholderBridge::sendAction));
         ServerStoppingEvent.BUS.addListener(event -> MinecraftUtilities.stop());
         RegisterCommandsEvent.BUS.addListener(event -> MinecraftUtilities.register(event.getDispatcher()));
         PlayerEvent.PlayerLoggedInEvent.BUS.addListener(event -> {

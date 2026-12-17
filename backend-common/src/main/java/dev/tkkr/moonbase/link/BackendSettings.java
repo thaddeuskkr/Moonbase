@@ -28,9 +28,15 @@ import java.util.TreeSet;
  */
 public record BackendSettings(String prefix, boolean utilitiesEnabled, Map<String, String> messages,
                               Set<String> vanillaOverrides, UtilitySettings utilities, Announcements announcements,
-                              CommandRestrictions commands, CommandAliases aliases) {
+                              CommandRestrictions commands, CommandAliases aliases, boolean relayDeaths) {
     public static final int MAX_BYTES = 64 * 1024;
     public static final BackendSettings UNAVAILABLE = new BackendSettings("", false, Map.of());
+
+    public BackendSettings(String prefix, boolean utilitiesEnabled, Map<String, String> messages,
+                           Set<String> vanillaOverrides, UtilitySettings utilities, Announcements announcements,
+                           CommandRestrictions commands, CommandAliases aliases) {
+        this(prefix, utilitiesEnabled, messages, vanillaOverrides, utilities, announcements, commands, aliases, false);
+    }
 
     public BackendSettings {
         messages = Map.copyOf(messages);
@@ -78,6 +84,9 @@ public record BackendSettings(String prefix, boolean utilitiesEnabled, Map<Strin
         values.setProperty("prefix", prefix);
         values.setProperty("utilities-enabled", String.valueOf(utilitiesEnabled));
         values.setProperty("vanilla-overrides", String.join(",", new TreeSet<>(vanillaOverrides)));
+        if (relayDeaths) {
+            values.setProperty("relay-deaths", "true");
+        }
         utilities.write(values);
         commands.write(values);
         aliases.write(values);
@@ -118,7 +127,7 @@ public record BackendSettings(String prefix, boolean utilitiesEnabled, Map<Strin
         try {
             return new BackendSettings(prefix, Boolean.parseBoolean(utilities), messages, overrides,
                     UtilitySettings.read(values), Announcements.read(values), CommandRestrictions.read(values),
-                    CommandAliases.read(values));
+                    CommandAliases.read(values), Boolean.parseBoolean(values.getProperty("relay-deaths")));
         } catch (IllegalArgumentException malformed) {
             throw new IOException("Invalid backend configuration: " + malformed.getMessage(), malformed);
         }

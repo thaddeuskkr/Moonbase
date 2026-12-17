@@ -36,6 +36,11 @@ public record NeoForgeProxyPayload(Identifier channel, byte[] data) implements C
                 });
     }
 
+    static void sendAction(ServerPlayer player, byte[] data) {
+        player.connection.send(new ClientboundCustomPayloadPacket(
+                new NeoForgeProxyPayload(Identifier.parse(BackendActions.CHANNEL), data)));
+    }
+
     public void handle(ServerPlayer player) {
         byte[] reply;
         try {

@@ -111,6 +111,7 @@ public final class NetworkUtilities implements AutoCloseable {
     /** Each linked server's latest compatibility report, or null when it has not reported. */
     private final java.util.function.Function<String, dev.tkkr.moonbase.link.BackendCompatibility> reports;
     private final Set<UUID> hidden = ConcurrentHashMap.newKeySet();
+    private volatile java.util.function.BiConsumer<ServerConnection, String> deathNotice = (connection, message) -> { };
     /** Told when a player vanishes ({@code true}) or reappears, to announce a leave or a join. */
     private volatile java.util.function.BiConsumer<Player, Boolean> visibilityChanged = (player, vanished) -> { };
     private volatile AppConfig.Utilities settings;
@@ -192,6 +193,10 @@ public final class NetworkUtilities implements AutoCloseable {
 
     public boolean canSee(Player viewer, Player target) {
         return viewer == target || !hidden(target) || access.hasPermission(viewer, UtilityCommands.VANISH_SEE);
+    }
+
+    public void onDeath(java.util.function.BiConsumer<ServerConnection, String> listener) {
+        deathNotice = listener;
     }
 
     /** Sets what announces a player's leave when they vanish and their join when they reappear. */
@@ -1010,6 +1015,12 @@ public final class NetworkUtilities implements AutoCloseable {
         }
         Action reply = actions.decode(connection.getPlayer().getUniqueId(), event.getData(), true);
         if (reply == null) {
+            return;
+        }
+        if (reply.type() == Type.DEATH) {
+            if (connection.getPlayer().getCurrentServer().orElse(null) == connection) {
+                deathNotice.accept(connection, reply.value());
+            }
             return;
         }
         Pending sent = pending.get(reply.request());

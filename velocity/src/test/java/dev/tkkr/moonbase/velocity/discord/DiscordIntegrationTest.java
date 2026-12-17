@@ -15,6 +15,8 @@ import dev.tkkr.moonbase.core.model.RouteKind;
 import dev.tkkr.moonbase.core.service.ChannelRegistry;
 import dev.tkkr.moonbase.core.service.MessageTransport;
 import dev.tkkr.moonbase.velocity.service.NetworkMessageService;
+import dev.tkkr.moonbase.link.BackendSettings;
+import dev.tkkr.moonbase.velocity.link.ConfigAuthority;
 import dev.tkkr.moonbase.velocity.config.ConfigLoader;
 import dev.tkkr.moonbase.velocity.config.DiscordSettings;
 import net.dv8tion.jda.api.entities.Guild;
@@ -173,6 +175,61 @@ class DiscordIntegrationTest {
             }
             bridge.configure(new DiscordSettings());
             publish.accept(chat(UUID.randomUUID(), RouteKind.CHANNEL, "lobby", "stale"));
+            assertNull(posts.poll(250, TimeUnit.MILLISECONDS));
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void deathNoticesDefaultOnRespectRouteOptOutAndCannotPing() throws Exception {
+        java.nio.file.Files.writeString(directory.resolve("config.yml"), """
+                discord:
+                  webhook-enabled: true
+                  death-username-format: 'Deaths | <server>'
+                  death-message-format: '💀 <message> (<name>)'
+                  routes:
+                    smp:
+                      servers: [lobby, survival]
+                      channels: []
+                      webhook-url: 'https://discord.com/api/webhooks/12345/fake'
+                    quiet:
+                      servers: [lobby, build]
+                      deaths: false
+                      webhook-url: 'https://discord.com/api/webhooks/98765/fake'
+                """);
+        var config = new ConfigLoader().load(directory);
+        assertTrue(BackendSettings.decode(ConfigAuthority.encode(config, "Lobby")).relayDeaths());
+        assertFalse(BackendSettings.decode(ConfigAuthority.encode(config, "build")).relayDeaths());
+        var posts = new LinkedBlockingQueue<JsonNode>();
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", exchange -> {
+            try (exchange) {
+                posts.add(new ObjectMapper().readTree(exchange.getRequestBody()));
+                exchange.sendResponseHeaders(204, -1);
+            }
+        });
+        server.start();
+        var hidden = new AtomicBoolean(true);
+        var player = stub(Player.class, Map.of("isActive", true, "getUsername", "Alex"));
+        var lobby = stub(ServerConnection.class, Map.of("getPlayer", player,
+                "getServerInfo", new ServerInfo("Lobby", new InetSocketAddress(25565))));
+        var build = stub(ServerConnection.class, Map.of("getPlayer", player,
+                "getServerInfo", new ServerInfo("build", new InetSocketAddress(25566))));
+        try (var bridge = new DiscordIntegration(null, null, p -> hidden.get(), LoggerFactory.getLogger(getClass()))) {
+            bridge.configure(config.discord, (name, endpoint) ->
+                    URI.create("http://127.0.0.1:" + server.getAddress().getPort()));
+            bridge.death(lobby, "hidden");
+            hidden.set(false);
+            bridge.death(build, "wrong backend");
+            bridge.death(lobby, " ");
+            bridge.death(lobby, "Alex was slain using @everyone <name>");
+            var post = posts.poll(5, TimeUnit.SECONDS);
+            assertNotNull(post);
+            assertEquals("Deaths | Lobby", post.get("username").asText());
+            assertEquals("💀 Alex was slain using @everyone <name> (Alex)", post.get("content").asText());
+            assertEquals("[]", post.at("/allowed_mentions/parse").toString());
+            assertFalse(post.has("avatar_url"));
             assertNull(posts.poll(250, TimeUnit.MILLISECONDS));
         } finally {
             server.stop(0);

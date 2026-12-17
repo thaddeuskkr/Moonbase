@@ -64,6 +64,7 @@ discord:
       channels: [global, local]
       joins: true
       leaves: true
+      deaths: true
       broadcasts: true
       server-broadcasts: true
       talkback:
@@ -94,7 +95,7 @@ To customize outgoing posts, edit these two lines under the Minecraft channel in
   discord-message-format: '**<server>** <message>'
 ```
 
-**Join and leave notifications.** Set `joins: true` and `leaves: true` independently on each webhook route. Both default to false. For a notifications-only channel, use `channels: []` and omit `talkback`.
+**Join and leave notifications.** Set `joins: true` and `leaves: true` independently on each webhook route. Both default to false. For join and leave notices alone, set `channels: []` and `deaths: false`, omit `talkback`, and leave broadcasts disabled.
 
 A route announces a player entering or leaving its group of backends. Moving between lobby and survival in the SMP example stays quiet. Vanishing appears as leaving, and reappearing as joining. Actual joins, switches and disconnects while vanished stay hidden.
 
@@ -106,7 +107,16 @@ The webhook uses its own avatar. Customize these defaults under `discord` using 
   leave-message-format: '🔴 **<name>** left <server>'
 ```
 
-**Broadcasts.** Each webhook route has two independent switches, both off by default. Set `channels: []` for a webhook that only receives broadcasts.
+**Death messages.** Webhook routes forward public player deaths from their backends by default, including existing routes that omit `deaths`. Set `deaths: false` to opt out on a route. For a death-only webhook, set `channels: []` and leave the other notifications disabled. Update Velocity and the linked backend jars together. The Discord bot is optional.
+
+The webhook uses its own avatar and suppresses pings. Team-restricted and disabled death messages stay in Minecraft. Vanished victims produce no death notice. When a vanished attacker is involved, the message keeps the environmental cause where possible. For example, “Alex was doomed to fall by Steve” becomes “Alex fell from a high place”. A direct kill becomes “Alex died”. Under `discord`, customize the username and text with `<name>` (victim), `<server>` (backend) and `<message>` (the backend's death text).
+
+```yaml
+  death-username-format: 'Moonbase'
+  death-message-format: '💀 <message>'
+```
+
+**Broadcasts.** Each webhook route has two independent switches, both off by default. For a broadcast-only webhook, set `channels: []` and `deaths: false`, and leave joins and leaves disabled.
 
 - `broadcasts: true` forwards `/broadcast` from the console or a visible player, regardless of the sender's backend.
 - `server-broadcasts: true` forwards `/serverbroadcast` and `/sbc` when at least one target belongs to the route. Each webhook gets one post listing only its own targets. With the example above, `/sbc survival,lobby,creative Restarting` posts **[survival, lobby]** Restarting to SMP and **[creative]** Restarting to creative.
@@ -185,7 +195,7 @@ Use `/moonbase help` to see the commands available to you.
 **Utilities**
 - `/help` lists the commands most players need, such as `/msg`, `/r`, `/tpa`, `/home`, and `/spawn`. Click a command to run it or fill it in. Edit the list with `backend.help` in `messages.yml`, one chat line per line, or `message.help` in a standalone server's `config.properties` with `\n` between lines. The first line gets the response prefix.
 - `/ping`, `/whois`, `/getpos`, `/near`, `/compass`, `/depth`, `/serverinfo`, `/motd`, `/rules`, `/fly`, `/god`, `/speed`, `/walkspeed`, `/flyspeed`, `/heal`, `/feed`, `/rest`, `/repair`, `/extinguish`, `/lightning`, `/gamemode`, `/time`, `/weather`, `/item`, `/give`, `/itemdb`, `/itemname`, `/itemlore`, `/exp`, `/enchant`, `/more`, `/hat`, `/clearinventory`, workstations, `/invsee` (read-only), `/unlimited`, and `/suicide`.
-- `/vanish [on|off]` hides you across the network; without an argument it toggles, and asking for the state you are already in changes nothing. Other players see your leave message when you vanish and your join message when you reappear. `moonbase.vanish.see` lets staff see vanished players. Advancements you earn while vanished, and death messages that name you, go only to you, to staff who can see you, and to the console. Players with `moonbase.vanish.join` join vanished, without a join message; grant it without a server context on Velocity, because it is checked before the player reaches a server. On Fabric, Forge, and NeoForge, both permissions need LuckPerms. Operators don't get either one by default.
+- `/vanish [on|off]` hides you across the network; without an argument it toggles, and asking for the state you are already in changes nothing. Other players see your leave message when you vanish and your join message when you reappear. `moonbase.vanish.see` lets staff see vanished players. Advancements you earn while vanished go only to you, to staff who can see you, and to the console. Your death is never announced while vanished, and your death screen shows no reason. If you kill another player while vanished, their death message omits your name and weapon, including on their death screen and for staff. Environmental causes such as falls and drowning are preserved. Players with `moonbase.vanish.join` join vanished, without a join message; grant it without a server context on Velocity, because it is checked before the player reaches a server. On Fabric, Forge, and NeoForge, both permissions need LuckPerms. Operators don't get either one by default.
 - A vanished player is also left out of other players' locator bar, vanilla `/list` and `/minecraft:list`, and the server list's player count and sample, on every backend and on Velocity. Mobs don't target vanished players, and drop them as a target when they vanish. On Fabric, Forge, and NeoForge, mobs also stop watching them, and the sleeping-player count leaves them out; a vanished player sleeping alone still counts, so they can skip the night. Paper has no API for those two: there, mobs may still look at a vanished player, and a vanished player never holds up the night but is included in the "players sleeping" count while someone sleeps. Players who can't see you also don't hear the sounds you make or see the cracks while you mine, on every backend. On Fabric, Forge, and NeoForge this also covers attacks, the level-up sound, and anything else that happens on your tick or in reply to your actions, and chests, barrels, ender chests, and shulker boxes open without a sound or moving lid, which also keeps trapped chests and sculk sensors quiet. On Paper, attack and level-up sounds and container lids can still give you away. Blocks you change, redstone you trigger, and entities you create, such as arrows and dropped items, stay visible.
 - On a linked network, a player who arrives on a server stays hidden from the players there until Velocity confirms whether they are vanished, which normally takes a few milliseconds. Upgrade Velocity and the backends together: with an older Velocity, arriving players appear after 5 seconds.
 - `/lightning [player]` (or `/smite`, `/shock`, `/strike`, `/thor`) strikes lightning at the block you are looking at, up to 128 blocks away, or at the targeted players, who are told they were smitten.
