@@ -131,13 +131,33 @@ Keep the persisted `PRIVATE` value for hidden password groups. Use `GroupVisibil
 
 ## AFK and statistics
 
-Poll the native idle duration and player counters on the game thread every three seconds. Linked backends send signed `PRESENCE` samples on each player's own connection. Velocity accepts only the current player and backend, adds proxy chat and command activity and expires the cached statistics after 15 seconds. Standalone servers decide AFK locally. `TabAfk` provides `%moonbase_afk%` where TAB runs, leaving LuckPerms and TAB's own formatting intact.
+Poll the native idle duration and player counters on the game thread every three seconds. Linked backends send signed `PRESENCE` samples on each player's own connection. Velocity accepts only the current player and backend, adds proxy chat and command activity and expires the cached statistics after 15 seconds. Standalone servers decide AFK locally. Save the last public `PlayerStats` with the activity record. Only accept samples from the active session and backend, and keep hidden samples out of public snapshots. `TabAfk` provides `%moonbase_afk%` where TAB runs, leaving LuckPerms and TAB's own formatting intact.
 
 ## Personal settings
 
 `SettingsPanel` handles both authorities. Only accept explicit state changes after checking current permissions, membership or ignore ownership. Staff controls reuse session state. Personal notice overrides and per-group delivery preferences live in social storage. Existing DM, invite and teleport settings keep their own stores. Velocity sends `PREFERENCES` over the authenticated action link on player load, backend switch and settings changes. `MENU` asks the current backend for permitted travel controls. These actions require matching artifacts.
 
+`DialogSettings` defines the public menu nodes. Check the parent and relevant section on each personal route at the authority, including chat fallback changes and friend shortcuts. Keep menu permissions out of underlying commands and command-originated travel confirmations. Linked backend home buttons relay their resolved selection for Velocity approval. Only a signed `HOME_ACTION` returns a terminal menu selection to the current backend, which checks the local command. Upgrade linked jars together. Leaderboards use a fixed ten entries per page with a period selector.
+
 `/fullbright [on|off]` and the Fullbright button share the opt-in `fullbright` social preference. Velocity checks the current server permission and appends a third flag to `PREFERENCES` when enabled. Two flags mean fullbright is off. Backends refresh client-only Night Vision on the three-second player sample, even with AFK disabled. When turning it off, send the player's current real Night Vision effect if present.
+
+`DialogPack` registers a static menu at data pack discovery through Paper bootstrap or the mod-loader folder source. The linked startup fetch must precede the compatibility report. Do not send another empty report on a live reload. `SettingsDialogs` builds per-player pages at the chat authority. Paper maps `DialogPage` to its public API and mods decode it with the vanilla dialog codec. The shared pause menu only opens configured sections. Keep `pause: false` and `after_action: none` on both the static hub and personal pages. Back is a regular button because Escape runs the exit action after closing. Done and terminal actions clear the dialog explicitly. Each setting button saves a single explicit value, then renders the current state. Use form inputs for values that require a submission. `DialogActions` binds every personal route to a one-use native click ID on the current backend. Keep routes server-side. Only read the fields expected by that button. Paper handles `PlayerCustomClickEvent` and the mod loaders use `DialogClickMixin` after the vanilla thread check. `DIALOG` carries a private page layout and `HOME_MENU` asks the current backend to build one from local data. `DIALOG_CLICK` forwards only resolved proxy selections on the authenticated link. Recheck permissions and command restrictions at the authority without dispatching a player command. The fourth `PREFERENCES` flag enables travel confirmation, the fifth enables private death coordinates and the sixth selects chat for travel confirmations when the client lacks dialogs or has opted into `textmode`. Omit trailing zeros after the first two flags. Upgrade linked jars together.
+
+`SettingsPanel.FORMS` and `CYCLES` supply both the command grammar and personal pages. Keep explicit audience changes in `SettingsPanel.save`. Chat `on` restores the existing filter. Use `SocialCommands` for the chat lists, `PlayerPicker` for target resolution and `FriendActions` for shared mutations. Text mode is a stored preference. Typed confirmation markers must parse through `CommandSyntax` even for bed and back.
+
+`DialogSettings.submenus` derives Settings from the configured Teleport, Friends, Chat and Gameplay sections. Keep their existing permission nodes. `PlayerPicker` renders the paged online list for Teleport, Send Friend Request and Invite Player. The group picker uses the displayed group UUID and `groupInviteTargets` for a bulk eligibility check. Recheck active invitations and membership capacity inside the write lock or transaction for picker clicks. Named commands can still renew invitations. `TeleportMenu` rechecks each direction on click and confirmation. `FriendDialogs` keeps the originating Friends page separate from the picker page. Check candidate UUIDs with `SocialRepository.friendRequestTargets` in bulk and recheck visibility at submission. On Velocity, `PlayerStateService.teleportFilter` batches friendship and shared-group reads for the picker. Sending still goes through the normal request and compatibility checks. `Friendship.check` applies the recipient’s new-request preference inside the friendship transaction. Request and acceptance alert preferences only affect notifications.
+
+`GroupDialogs` binds group and roster operations to UUIDs, checks current membership and delegates mutations to the same repository as commands. `GroupDialogs.Actions` applies authority-specific selection, cache, voice and notification changes. Group delivery toggles are keyed by group UUID under Settings → Chat Settings → Subscribed Channels.
+
+`FriendDialogs` shows only accepted friendships as online, subject to the viewer’s vanish permissions. `Friendship` validates and writes matching pairs of preference keys under one lock or transaction. Both MariaDB and file restore preserve mutual legacy grants and place one-way entries under private previous contacts. Never write relationship keys through ordinary preference setters. Recheck cross-proxy grants for restricted audiences.
+
+Friend actions bind to the friend’s UUID and recheck visibility, friendship and permissions on submission. Pass the selected player directly to the teleport request handler to avoid prefix matches. Offline mail uses a UUID-bound `MailCommands.Recipient` and the same authorization and cooldown as the command. Friend messages, mail and group passwords use a separate field on the authenticated `DIALOG_CLICK` link. Keep passwords out of routes, command invocations, logs and response messages. The backend reads the field only for the button that submits it. Use the existing `GroupPasswords` validation, `GroupPrivacy` and repository join checks.
+
+`RequestAudience` filters visits, summons, private messages (including offline mail) and group invitations. The existing enable flags store OFF. Save the two audience flags together before enabling a feature. A missing filter means Anyone. The recipient’s UUID-based Friends list is independent of teleport trust. Match any shared group, including inactive memberships. Recheck shared membership for MariaDB-backed sessions and check invitation filters under the repository lock. Simple toggles show ON or OFF. The server chooses the next audience and validates it against the current value.
+
+Combat tags belong to the backend game thread and expire on the clock. Paper observes uncancelled final damage and mod loaders observe `CombatTracker.recordDamage`. Apply the logout death before the player save and before loader disconnect callbacks forget the session. Keep shutdown cleanup separate. The combat timer and coordinates share one action bar.
+
+Gameplay preferences use the same social store. Save a slider or cycle value in one preference update with `Gameplay.flags`. The active authority applies the personal AFK timeout only while automatic detection is enabled. The signed `PREFERENCES` flags can carry an optional `:hud:threshold:time:weather` suffix. When needed, a final `:HIDE` hides the combat countdown or `:EXEMPT` carries Velocity's contextual `moonbase.bypass.combat_log` grant. Only the display preference comes from social storage. An absent suffix resets the backend to server defaults. Upgrade the proxy and backends together. `GameplayEffects` checks opted-in players on the game thread. Paper uses personal time and weather. Mod loaders replace only the recipient's outgoing clock and weather packets and clear the override on disconnect.
 
 ## Operator diagnostics
 
@@ -265,9 +285,114 @@ Offline-mode simulated clients on standalone Paper 26.3 build 273 verified `/cha
 - The standalone Paper 26.3 build 273 smoke test passed with two simulated clients, including trusted visits, revocation, mail, vanish, group dialogs and fullbright.
 - Two offline-mode clients used modern forwarding through Velocity 4.3.1 to Paper 26.3 build 273 and then Fabric 26.3 with Loader 0.20.1 and Fabric API 0.169.0. A temporary proxy listener cancelled one `/say` and replaced another on each backend. The observer received only the replacement and the next unchanged message. Velocity classified these packets as `SIGNED_WITHOUT_ARGS`. The run also checked `/playtime` and `/playtimetop -today` on the proxy. It did not use authenticated clients.
 
+### Native settings menu
+
+Simulated offline-mode clients sent native custom click packets on standalone Paper 26.3 build 273, Forge 66.1.11 and NeoForge 26.3.0.119. Paper verified the custom title, controls, chat fallback, player profiles, playtime rankings and personal and group home confirmations. Forge and NeoForge covered profile lookup, rankings, gameplay settings and saving, renaming and deleting a home.
+
+Offline-mode Velocity 4.3.1 with modern forwarding verified native form submissions on Paper 26.3 and opening personal pages after switching to Fabric 26.3. Velocity 4.4.1 in offline mode with modern forwarding to Fabric 26.4 (Loader 0.20.1 and Fabric API 0.169.2) verified the original six sections, typed inputs, the chat fallback and the home lifecycle. The test checked native click IDs and the absence of command actions in dialog packets. The 26.4 client code routes those events through `sendCustomAction`. Graphical rendering and authenticated clients remain unverified for these menus.
+
+The earlier single-option controls ran with two simulated players on standalone Paper 26.3 build 273 and on offline-mode Velocity 4.4.1 with modern forwarding to Fabric 26.4. Packet checks covered native single-option inputs, the absence of checkboxes, colors, adding a friend, allowing a visit without automatic acceptance and blocking a summon independently. The Velocity check also sent a private message through Friends or Group and verified rejection after removing the friend. A local MariaDB 13.1.2 test database exercised invitation filters and friend removal alongside the file-backed tests.
+
+### Immediate settings and group menus
+
+Two simulated clients on standalone Paper 26.3 build 273 and offline-mode Velocity 4.4.1 with modern forwarding to Fabric 26.4 checked creation, invitations, acceptance, banning, unbanning and disbanding. Both runs verified that a muted group message stayed hidden and the next message arrived after enabling that group under Subscribed channels.
+
+The Fabric 26.4 run also covered all eight sections, Back, malformed input recovery, immediate saves across reconnect, public joining, renaming, selection of roster entries, promotion, demotion, removal, transfer, leaving and invitation revocation. Six page updates contained no clear-dialog packet. Done sent one. Standalone Forge and NeoForge 26.3 and a Velocity 4.3.1 switch from Paper to Fabric 26.3 passed the updated native click checks. These are packet-level tests. The graphical transitions and authenticated login remain unverified for this change.
+
+### Friendships and group password dialogs
+
+Two simulated offline-mode players on standalone Paper 26.3 build 273 and Velocity 4.4.1 with modern forwarding to Fabric 26.4 verified friend requests, decline, acceptance, online status and removal. Both runs created password-protected groups, changed the password, rejected the old password, enabled listing and joined through Browse groups. The test passwords were absent from the checked logs and saved social state.
+
+The Velocity run also checked presence across reconnects, Friends-only direct messages before and after removal, setting a password on a public group, joining a hidden group by name and removing the password. MariaDB tests exercised simultaneous opposite requests and migration of one-way contacts. The tests used protocol clients and did not verify graphical rendering.
+
 ## Publishing
 
 - Set the release version in `gradle.properties` using `projectVersion`. Use a plain major.minor.patch version for new releases so GitHub and Modrinth publish stable releases with a matching `vX.Y.Z` Git tag. Keep the Modrinth loader, game version, dependency, and filename mapping in `gradle/modrinth/targets.json` in sync with the build targets. Paper and Purpur use one Modrinth version when their supported game versions match.
 - Configure the repository's `modrinth` Actions environment with `MODRINTH_PROJECT_ID` as a variable and `MODRINTH_TOKEN` as a secret. Use a Modrinth personal access token with permission to create versions on the chosen project. Keep the project set to dedicated servers only and set its license to match the repository.
 - Push a `projectVersion` change to `main` to publish to Modrinth and create the matching GitHub release. CI compares the version at the previous `main` tip with the version at the new tip. For a credential-free Modrinth preview, run **Moonbase CI** from GitHub Actions with **preview** checked. Rerun the original version-change workflow to retry a failed release. The GitHub release also attaches a copy of each jar with the `-<version>` suffix removed, for the README's latest-release links; the job fails if a jar name does not end in the release version. Commit subjects since the preceding version tag supply the changelog.
 - To verify locally, run `./gradlew check releaseArtifacts`, then `python3 .github/scripts/publish_modrinth.py build/releases /path/to/changelog.md`. A live retry resumes when prior uploads match the expected version, loader, game versions, release channel, and jar hash. If a version already exists with different bytes, bump `projectVersion`.
+
+### Online friend actions
+
+Two simulated players on standalone Paper 26.3 build 273 and offline-mode Velocity 4.4.1 with modern forwarding to Fabric 26.4 opened a friend’s stats, went Back, sent a literal slash-prefixed message and invited the friend to a group. Both runs verified that shared groups disappear from the picker. Paper also checked a blocked summon and both invitation entry points. The linked run checked replies, visit confirmation, both teleport request directions and rejection of open message drafts after logout or friendship removal. These were protocol tests without a graphical client.
+
+### Offline friends and gameplay
+
+Simulated players on standalone Paper 26.3 build 273 and offline-mode Velocity 4.4.1 with modern forwarding to Fabric 26.4 verified last online, saved profile counters and native mail delivery after reconnect. Paper exercised the Power tools button. The linked test verified a player without the power tool permission could not see that control, then checked private death coordinates after reconnecting and dying. File and MariaDB tests covered freezing public counters at vanish and ignoring samples from stale sessions. Graphical client rendering was not tested.
+
+### Gameplay preferences
+
+Two simulated clients on standalone Paper 26.3 build 273, Fabric 26.4, Forge 26.3 and NeoForge 26.3 verified the grey Back label, both native sliders, coordinates and a warning for a damaged offhand pickaxe. Packet checks verified that only the player who selected noon and rain received the fixed clock and precipitation. Offline-mode Velocity 4.4.1 with modern forwarding to Fabric 26.4 passed the same checks and verified saved thresholds, HUD and time after reconnect, plus both slider resets. After setting a one-minute timeout just after login, an idle player received the AFK notice 64 seconds after login and successfully returned with `/afk off`. These were protocol checks without graphical rendering.
+
+### Menu tooltips
+
+Protocol clients verified native button tooltips on standalone Paper 26.3 build 273 and offline-mode Velocity 4.4.1 with modern forwarding to Fabric 26.4. The Paper smoke test checks the generated pause menu and counts tooltip fields on every multi-action page it visits. The linked test checked the hub and opened all eight sections. Mouse hover rendering was not checked in a graphical client.
+
+### Friend teleport auto-accept
+
+The friend toggle uses the same UUID-based teleport preferences as the legacy chat command. It accepts allowed `/tpa` requests only. Removing a friendship through the menu clears individual auto-accept in both directions. The global setting remains separate.
+
+Simulated clients on standalone Paper 26.3 build 273 and offline-mode Velocity 4.4.1 with modern forwarding to Fabric 26.4 verified both request labels, the confirmation tooltip, automatic `/tpa`, manual `/tpahere`, offline changes, reconnect and revocation by the other friend. The linked run used one proxy. A raw `/tpa` sent immediately after `/mail read` was reported as unknown on the preview with a 50 ms command rate limit. Spacing the commands by 120 ms and using the native friend request button both passed.
+
+### Chat notification defaults
+
+A fresh simulated client through offline-mode Velocity 4.4.1 and Fabric 26.4 received green ON labels for both Death messages and Advancements in Chat settings. The same preview verified online and offline friends and pending requests on the Friends page. These checks inspected the dialog packets.
+
+### Friends list layout
+
+Simulated clients on standalone Paper 26.3 build 273 and offline-mode Velocity with modern forwarding to Fabric 26.4 opened the first friend directly below the summary, used Back from the separate request form, sent a request and tested decline, acceptance and removal. A shared test checks that Back and submission retain the second list page. Graphical rendering was not checked.
+
+### Native menu icons
+
+`DialogIcon` uses Minecraft item atlas sprites and ID-only player profiles. Keep icon selection independent of custom labels. Paper decodes the same literal components through Adventure. Check each new sprite under `assets/minecraft/textures/item` in every supported client version.
+
+The 34 item textures were checked in the 26.1 through 26.4 client jars. Simulated clients verified native icon and head packets on standalone Paper 26.3 build 273 and Fabric 26.4. Offline-mode Velocity 4.4.1 with modern forwarding to Fabric 26.4 verified all eight hub icons, player UUIDs in stats and friend buttons, and a full 20-head leaderboard. These checks did not exercise graphical rendering or authenticated skin retrieval.
+
+
+### Menu permissions and leaderboard paging
+
+Offline-mode Velocity 4.4.1 with modern forwarding to Fabric 26.4 and LuckPerms verified a master denial with an explicit child grant, dashboard filtering, and revocation while Homes and Gameplay were open. Denying the relevant menu sections left `/sethome`, `/fullbright` and `/playtimetop` usable. A simulated player on the preview verified ten rows, the second page starting at rank 11 and changing period returning to page one. Standalone Paper 26.3 build 273 passed the smoke suite. These checks inspected packets, without graphical rendering or authenticated login.
+
+### Bed travel from Homes
+
+The Homes button uses the bare `bed` selection so a saved home named Bed stays independent. The initial click requires Homes access. The `bed !confirm` follow-up stays local, just like confirmation after typing `/bed`. Simulated clients on standalone Paper 26.3 build 273 and offline-mode Velocity 4.4.1 with modern forwarding to Fabric 26.4 verified missing and set respawn points. The linked run also verified confirmation. The test used a command-set spawn point and inspected packets.
+
+### Combat logging
+
+Fabric runs session cleanup at the head of `PlayerList.remove`. Fabric API can fire its disconnect event on channel inactivity, before the game thread reaches `ServerGamePacketListenerImpl.onDisconnect` and checks the tag.
+
+Simulated offline clients on standalone Paper 26.3 build 273, Forge 66.1.11 and NeoForge 26.3.0.119 verified both action bars, hiding the countdown in Gameplay and an item drop on logout. Offline-mode Velocity 4.3.1 with modern forwarding to Fabric 26.3 also verified a nine-second override, a server-specific LuckPerms bypass, ignored generic damage and retained inventory after reconnect for exempt and expired players. Tests used player-attributed damage commands and inspected packets and world state. Graphical rendering and authenticated login were not tested.
+
+### Friendship and teleport consent
+
+Simulated offline-mode clients passed the standalone Paper 26.3 build 273 smoke suite. A separate run used Velocity 4.4.1 with modern forwarding to Paper 26.3 build 273, LuckPerms, LibertyBans and MariaDB 13.1.2. It verified friend request decline and acceptance, a private message from the friend menu, automatic approval for a trusted visitor and a return to manual approval after removal. Cross-proxy revocation was tested with two MariaDB stores sharing a database. The network run used one proxy and did not cover authenticated login or graphical rendering.
+
+### Settings submenus and teleport picker
+
+Simulated offline-mode clients verified the shared Settings menu, AFK timeout, friend request opt-out and both teleport request directions on standalone Paper 26.3 build 273. The same build behind Velocity 4.4.1 with modern forwarding, LuckPerms, LibertyBans and MariaDB 13.1.2 passed with both players on one backend and with a player on each of two backends. With lobby in `no-outgoing`, the lobby player could only summon and the other player could only visit. Audience restrictions hid the lobby player until a friendship was accepted. The cross-server checks covered denial in both directions. An accepted visit switched the visitor to the lobby, confirmed arrival at the host and reopened Friends Settings on the new backend. Client jars for 26.1 through 26.4 and 26.4.1 contain the new item sprites. Authenticated login and graphical rendering were not tested.
+
+### Friend request player picker
+
+Simulated offline-mode clients on standalone Paper 26.3 build 273 verified opt-out, rejection of a stale click, sending from the player list, decline and acceptance. On Velocity 4.4.1 with modern forwarding to Fabric 26.4, a simulated client verified the two preview players’ names and heads, sorting, Refresh, Back and the Teleport picker. Authenticated login and graphical rendering were not tested.
+
+### Group invitation player picker
+
+Simulated offline-mode clients on standalone Paper 26.3 build 273 sent an invitation by selecting a player head, verified the pending recipient disappeared from the list, declined the invitation and accepted a new one sent from the friend menu. On Velocity 4.4.1 with modern forwarding to Fabric 26.4, a simulated client verified player heads, sorting, Refresh and Back for a temporary group and opened the Friends and Teleport lists. Authenticated login and graphical rendering were not tested.
+
+### Command access without dialogs
+
+Simulated offline-mode clients passed the standalone Paper 26.3 build 273 smoke suite. The command-only checks covered text mode, AFK timeout, durability threshold, time, weather, teleport audience selection, bed confirmation and sending and declining a friend request. The same sequence passed on Velocity 4.4.1 with modern forwarding to Fabric 26.4, along with restoring the native menu, accepting a friend request, granting auto-accept, removing a friend and revoking trust, listing teleport destinations and sending a group invitation. The preview uses a 50 ms command rate limit. A rapid command sequence returned an unknown command, then passed with 500 ms intervals. The tests used modern protocols in text mode. They did not cover a translated legacy client, authenticated login or graphical rendering.
+
+### Change Channel shortcut
+
+Simulated offline-mode clients verified the main menu shortcut and Back on standalone Paper 26.3 build 273 and Velocity 4.4.1 with modern forwarding to Fabric 26.4. The linked test also checked the generated two-column menu’s last row, switched between Global and Local, and verified that Back from the nested shortcut returns to Chat Settings. Authenticated login and graphical rendering were not tested.
+
+### Join Group Voice shortcut
+
+Simulated offline-mode clients using Plasmo Voice 2.2.1 and Groups 2.0.0-beta.2 verified the shortcut on standalone Paper 26.3 build 273 and on Velocity 4.4.1 with modern forwarding to Paper. Joining the starred group and joining another group from its details preserved text selection. An outsider saw a generic listing and needed a password. On the proxy a stale click after a kick failed the membership check. The proxy logged a missing backend AES key during connection, then both voice clients connected. These checks covered room membership and access, without testing audio playback, graphical rendering or authenticated login.
+
+### Chat, mail and teleport regression checks
+
+Simulated offline-mode clients passed the standalone Paper 26.3 build 273 smoke suite. The temporary world disables natural mob spawning because a slime killed an idle client during offline friend checks. Hard difficulty remains enabled for the lightning checks.
+
+Two simulated clients on Velocity 4.4.1 with modern forwarding to Paper 26.3 build 273 verified global chat, shared coordinates, a two-diamond item link, rejection of extra `/tpauto` arguments, disabling auto-accept, requesting and accepting a teleport, `/msg`, `/reply`, mail delivery and reading, and `/playtime`. The run used a single backend and offline-mode login. Authenticated login and graphical rendering were not tested.

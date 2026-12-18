@@ -1,6 +1,7 @@
 package dev.tkkr.moonbase.velocity.storage;
 
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 
 /** Teleport availability and auto-accept settings, read for players connected to this proxy. */
@@ -8,6 +9,11 @@ public interface TeleportPreferenceStore extends AutoCloseable {
     dev.tkkr.moonbase.utility.TeleportPreferences.Preference get(UUID player);
 
     CompletionStage<Void> trust(UUID player, UUID target, boolean allow);
+
+    /** Check consent just before creating the request. Shared stores can refresh individual grants here. */
+    default CompletionStage<Boolean> accepts(UUID player, UUID requester, boolean here) {
+        return CompletableFuture.completedFuture(get(player).accepts(requester, here));
+    }
 
     default boolean autoAccept(UUID player) {
         return get(player).autoAccept();

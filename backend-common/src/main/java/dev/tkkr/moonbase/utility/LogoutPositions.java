@@ -1,11 +1,11 @@
 package dev.tkkr.moonbase.utility;
 
+import dev.tkkr.moonbase.core.service.AtomicFiles;
 import dev.tkkr.moonbase.utility.UtilityCommands.Position;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.util.UUID;
 
 final class LogoutPositions {
@@ -47,14 +47,7 @@ final class LogoutPositions {
     void write(UUID id, Position position, boolean concealed) throws IOException {
         Position visible = concealed ? publicPosition(id, false) : null;
         String snapshot = !concealed ? "public" : visible == null ? "private" : visible.encode();
-        Files.createDirectories(directory);
-        Path temporary = Files.createTempFile(directory, ".logout-", ".tmp");
-        try {
-            Files.writeString(temporary, position.encode() + "\n" + snapshot);
-            Files.move(temporary, directory.resolve(id.toString()),
-                    StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-        } finally {
-            Files.deleteIfExists(temporary);
-        }
+        AtomicFiles.replace(directory.resolve(id.toString()),
+                temporary -> Files.writeString(temporary, position.encode() + "\n" + snapshot));
     }
 }

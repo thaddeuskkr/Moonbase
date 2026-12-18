@@ -38,8 +38,8 @@ public final class NetworkMessageService {
             if (!(source instanceof Player player)) {
                 return placeholders.enrich(source, null, message);
             }
-            return itemLinks.enrich(player, message.withFormatting(formatting.allowed(player)))
-                    .thenCompose(enriched -> coordinates.enrich(player, enriched))
+            return itemLinks.enrich(player, origin, message.withFormatting(formatting.allowed(player)))
+                    .thenCompose(enriched -> coordinates.enrich(player, origin, enriched))
                     .thenCompose(enriched -> placeholders.enrich(player, origin, enriched));
         });
     }

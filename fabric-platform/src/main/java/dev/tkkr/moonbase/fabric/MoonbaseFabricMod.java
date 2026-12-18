@@ -29,9 +29,6 @@ public final class MoonbaseFabricMod implements DedicatedServerModInitializer {
         ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> {
             MinecraftUtilities.joined(handler.getPlayer());
         });
-        ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> {
-            MinecraftUtilities.disconnect(handler.getPlayer());
-        });
         if (BackendLink.configured()) {
             FabricSignedInput.register();
         }

@@ -2,13 +2,13 @@ package dev.tkkr.moonbase.velocity.storage;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
+import dev.tkkr.moonbase.core.service.AtomicFiles;
 import dev.tkkr.moonbase.core.service.InMemorySocialRepository;
 import org.slf4j.Logger;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -39,14 +39,8 @@ public final class FileSocialRepository extends InMemorySocialRepository {
             if (state == null) {
                 return;
             }
-            Path temp = Files.createTempFile(file.getParent(), ".moonbase-social-", ".tmp");
-            try {
-                mapper.writeValue(temp.toFile(), state);
-                Files.move(temp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-                savedRevision = state.revision();
-            } finally {
-                Files.deleteIfExists(temp);
-            }
+            AtomicFiles.replace(file, temporary -> mapper.writeValue(temporary.toFile(), state));
+            savedRevision = state.revision();
         } catch (IOException error) {
             logger.error("Could not save Moonbase social state", error);
         }

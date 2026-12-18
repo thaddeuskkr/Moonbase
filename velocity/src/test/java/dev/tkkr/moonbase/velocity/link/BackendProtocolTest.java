@@ -16,6 +16,18 @@ class BackendProtocolTest {
     private final byte[] secret = LinkAuthentication.secret("test-key-for-protocol-verification-only");
 
     @Test
+    void dialogClicksRequireTheCorrectCarrierDirectionAndUniqueId() {
+        BackendActions bridge = new BackendActions(secret);
+        UUID player = UUID.randomUUID();
+        var action = new Action(Type.DIALOG_CLICK, "settings ui chat");
+        byte[] frame = bridge.encode(player, action);
+        assertNull(bridge.decode(UUID.randomUUID(), frame, true));
+        assertNull(bridge.decode(player, frame, false));
+        assertEquals(action, bridge.decode(player, frame, true));
+        assertNull(bridge.decode(player, frame, true));
+    }
+
+    @Test
     void powerToolClicksAreAuthenticatedOneWayAndConsumedOnce() {
         BackendActions bridge = new BackendActions(secret);
         UUID id = UUID.randomUUID();

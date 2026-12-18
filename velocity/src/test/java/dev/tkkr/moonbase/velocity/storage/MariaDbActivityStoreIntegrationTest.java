@@ -1,14 +1,11 @@
 package dev.tkkr.moonbase.velocity.storage;
 
+import dev.tkkr.moonbase.MutableClock;
 import dev.tkkr.moonbase.utility.PlayerActivity;
-import dev.tkkr.moonbase.velocity.config.AppConfig;
-import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.slf4j.helpers.NOPLogger;
 
 import java.sql.Connection;
-import java.sql.DriverManager;
 import java.sql.Statement;
 import java.time.Clock;
 import java.time.Duration;
@@ -23,58 +20,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
-/** Runs only when the MOONBASE_TEST_MARIADB_* environment variables are supplied. */
-class MariaDbActivityStoreIntegrationTest {
-    private static final class MutableClock extends Clock {
-        private volatile Instant now = Instant.parse("2026-01-01T00:00:00Z");
-
-        void advance(long seconds) {
-            now = now.plus(Duration.ofSeconds(seconds));
-        }
-
-        @Override public ZoneId getZone() { return ZoneOffset.UTC; }
-        @Override public Clock withZone(ZoneId zone) { return this; }
-        @Override public Instant instant() { return now; }
-    }
-
-    private AppConfig.MariaDb config;
-    private MariaDbSocialRepository repository;
-    private final MutableClock clock = new MutableClock();
-
-    @BeforeEach
-    void connect() throws Exception {
-        String jdbcUrl = System.getenv("MOONBASE_TEST_MARIADB_URL");
-        assumeTrue(jdbcUrl != null && !jdbcUrl.isBlank(), "MariaDB integration environment is not configured");
-        config = new AppConfig.MariaDb();
-        config.jdbcUrl = jdbcUrl;
-        config.username = System.getenv("MOONBASE_TEST_MARIADB_USERNAME");
-        config.password = System.getenv("MOONBASE_TEST_MARIADB_PASSWORD");
-        config.tablePrefix = "moonbase_it_" + UUID.randomUUID().toString().substring(0, 8);
-        config.maximumPoolSize = 4;
-        config.minimumIdle = 0;
-        config.workerThreads = 2;
-        config.maxQueuedOperations = 64;
-        repository = new MariaDbSocialRepository(config, "global");
-    }
-
-    @AfterEach
-    void dropTables() throws Exception {
-        if (repository != null) {
-            repository.close();
-        }
-        if (config == null) {
-            return;
-        }
-        try (Connection connection = DriverManager.getConnection(config.jdbcUrl, config.username, config.password);
-             Statement statement = connection.createStatement()) {
-            for (String suffix : List.of("player_activity", "playtime_days", "playtime", "activity_commits", "teleport_preferences", "preferences", "group_bans", "group_invites",
-                    "group_members", "ignores", "groups", "player_settings", "players")) {
-                statement.executeUpdate("DROP TABLE IF EXISTS `" + config.tablePrefix + "_" + suffix + "`");
-            }
-        }
-    }
+class MariaDbActivityStoreIntegrationTest extends MariaDbIntegrationTest {
+    private final MutableClock clock = new MutableClock(Instant.parse("2026-01-01T00:00:00Z"));
 
     private MariaDbActivityStore store() throws Exception {
         return new MariaDbActivityStore(repository.dataSource(), config, clock, NOPLogger.NOP_LOGGER);
@@ -194,10 +142,10 @@ class MariaDbActivityStoreIntegrationTest {
         try (var store = store()) {
             store.connect(id, "Alice", "lobby", id);
             settle(store);
-            clock.now = clock.now.plusNanos(500_500_000);
+            clock.advance(Duration.ofNanos(500_500_000));
             store.checkpoint();
             settle(store);
-            clock.now = clock.now.plusNanos(499_500_000);
+            clock.advance(Duration.ofNanos(499_500_000));
             store.disconnect(id, id);
             settle(store);
             assertEquals(1000, view(store, "Alice").totalMillis());
@@ -293,7 +241,12 @@ class MariaDbActivityStoreIntegrationTest {
         try (var one = store(); var two = store()) {
             one.connect(player, "Alice", "lobby", session);
             clock.advance(12);
+            var stats = new dev.tkkr.moonbase.utility.PlayerStats(2, 10, 20, 200, 157);
+            one.sample(player, session, "lobby", stats);
+            one.sample(player, new Object(), "lobby", null);
+            one.sample(player, session, "other", null);
             one.hidden(player, true);
+            one.sample(player, session, "lobby", null);
             Instant vanished = clock.instant();
             clock.advance(30);
             one.connect(player, "Alice", "private", session, true);
@@ -303,6 +256,7 @@ class MariaDbActivityStoreIntegrationTest {
             assertTrue(remote.hidden());
             var frozen = remote.view().lastVisible();
             assertEquals(vanished, frozen.lastSeen());
+            assertEquals(stats, frozen.stats());
             assertEquals(12000L, two.ranking("-today", 0, 10, player).toCompletableFuture().join().self().millis());
             assertEquals(12000L, one.ranking(null, 0, 10, player).toCompletableFuture().join().self().millis());
             assertFalse(frozen.online());
@@ -323,6 +277,23 @@ class MariaDbActivityStoreIntegrationTest {
     }
 
     @Test
+    void hiddenReplacementFreezesTheSessionBeforeItsLateDisconnect() throws Exception {
+        UUID id = UUID.randomUUID();
+        try (var one = store(); var two = store()) {
+            one.connect(id, "Alice", "lobby", id);
+            settle(one);
+            clock.advance(7);
+            var logout = clock.instant();
+            one.connect(id, "Alice", "private", new Object(), true);
+            one.disconnect(id, id);
+            settle(one);
+            var visible = view(two, "Alice").lastVisible();
+            assertEquals(logout, visible.lastSeen());
+            assertEquals(Map.of("lobby", 7000L), visible.serverMillis());
+        }
+    }
+
+    @Test
     void hiddenJoinPreservesPreviousPublicLogoutAndDoesNotInventHistory() throws Exception {
         UUID id = UUID.randomUUID();
         Object session = new Object();
@@ -339,71 +310,6 @@ class MariaDbActivityStoreIntegrationTest {
             assertEquals(logout, visible.lastSeen());
             assertEquals(Map.of("lobby", 7000L), visible.serverMillis());
             assertNull(view(two, "Bob").lastVisible());
-        }
-    }
-
-    @Test
-    void pendingTeleportPreferencesCannotGrantConsent() throws Exception {
-        UUID id = UUID.randomUUID();
-        var pool = repository.dataSource();
-        try (var store = new MariaDbTeleportPreferenceStore(pool, config, NOPLogger.NOP_LOGGER)) {
-            store.load(id);
-            assertTrue(store.update(id, true, true).toCompletableFuture().join());
-            assertTrue(store.autoAccept(id));
-            // Hold all four connections so the next login cannot finish its read yet.
-            try (var a = pool.getConnection(); var b = pool.getConnection();
-                 var c = pool.getConnection(); var d = pool.getConnection()) {
-                store.load(id);
-                assertFalse(store.autoAccept(id));
-                assertFalse(store.allowsTeleport(id));
-            }
-            store.trust(id, UUID.randomUUID(), false).toCompletableFuture().join();
-            assertTrue(store.autoAccept(id));
-            assertTrue(store.allowsTeleport(id));
-        }
-    }
-
-    @Test
-    void existingTeleportPreferencesSurviveTrustMigration() throws Exception {
-        UUID owner = UUID.randomUUID(), visitor = UUID.randomUUID();
-        String table = config.tablePrefix + "_teleport_preferences";
-        try (Connection connection = repository.dataSource().getConnection();
-             Statement statement = connection.createStatement()) {
-            statement.executeUpdate("CREATE TABLE " + table + " (player_id CHAR(36) PRIMARY KEY,"
-                    + " auto_accept BOOLEAN NOT NULL, teleport_enabled BOOLEAN NOT NULL, updated_at BIGINT NOT NULL)");
-            statement.executeUpdate("INSERT INTO " + table + " VALUES ('" + owner + "', TRUE, FALSE, 0)");
-        }
-        try (var preferences = new MariaDbTeleportPreferenceStore(repository.dataSource(), config, NOPLogger.NOP_LOGGER)) {
-            preferences.load(owner);
-            preferences.trust(owner, visitor, true).toCompletableFuture().join();
-            assertTrue(preferences.autoAccept(owner));
-            assertFalse(preferences.allowsTeleport(owner));
-            assertTrue(preferences.get(owner).trusted().contains(visitor));
-            assertFalse(preferences.get(owner).accepts(visitor, false));
-        }
-    }
-
-    @Test
-    void teleportPreferencesFollowThePlayerBetweenProxies() throws Exception {
-        UUID player = UUID.randomUUID();
-        try (var one = new MariaDbTeleportPreferenceStore(repository.dataSource(), config, NOPLogger.NOP_LOGGER);
-             var two = new MariaDbTeleportPreferenceStore(repository.dataSource(), config, NOPLogger.NOP_LOGGER)) {
-            UUID visitor = UUID.randomUUID();
-            one.load(player);
-            one.trust(player, visitor, true).toCompletableFuture().join();
-            assertTrue(one.update(player, true, true).toCompletableFuture().join());
-            assertFalse(one.update(player, false, false).toCompletableFuture().join());
-            assertTrue(one.autoAccept(player));
-            assertFalse(one.allowsTeleport(player));
-
-            one.forget(player);
-            two.load(player);
-            assertTrue(two.update(player, false, null).toCompletableFuture().join());
-            assertTrue(two.autoAccept(player));
-            assertTrue(two.allowsTeleport(player));
-            assertTrue(two.get(player).trusted().contains(visitor));
-            two.trust(player, visitor, false).toCompletableFuture().join();
-            assertTrue(two.get(player).trusted().isEmpty());
         }
     }
 }

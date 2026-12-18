@@ -41,8 +41,16 @@ public record YamlDefaults(Path path, String contents, boolean changed) {
     private static final Map<String, Map<String, String>> SUPERSEDED = Map.of("config.yml", Map.of(
             "formats.social-spy", "<color:#767676><bold>SS</bold> [<target> @ <server>]</color> "
                     + "<prefix><name><suffix><color:#767676><bold>»</bold></color> <message>",
+            "utilities.settings-menu.title", "Moonbase Settings",
+            "utilities.settings-menu.buttons", "[homes=Homes, stats=Player stats, leaders=Leaderboards, teleport=Teleport settings, friends=Friends, groups=Groups, chat=Chat settings, gameplay=Gameplay settings]",
             "utilities.vanilla-overrides", "[gamemode, give, time, weather, clear, xp, enchant, tp, list]"),
             "messages.yml", Map.ofEntries(
+            Map.entry("backend.travel-confirm", "<yellow><question></yellow> <click:run_command:\"<command>\"><green>[Confirm]</green></click>"),
+            Map.entry("backend.friend-request", "<yellow><player> sent a friend request. Open Friends → Friend requests.</yellow>"),
+            Map.entry("backend.settings-trusted-full", "<red>Remove a visitor before adding another.</red>"),
+            Map.entry("backend.settings-trusted-help", "<gray>Trusted visitors can /tpa to you. They cannot summon you.</gray> <click:suggest_command:\"/moonbase settings trusted add \"><hover:show_text:\"Enter a full player name\"><green>[Add]</green></hover></click>"),
+            Map.entry("backend.settings-trusted-remove", "<white><player></white> <click:run_command:\"/moonbase settings trusted remove <id>\"><hover:show_text:\"Stop automatic visits\"><yellow>[Remove]</yellow></hover></click>"),
+            Map.entry("backend.settings-back", "<click:run_command:\"/moonbase settings\"><hover:show_text:\"Personal preferences\"><green>[Back to settings]</green></hover></click>"),
             Map.entry("discord.usage",
                     "<gray>Use /moonbase discord to link or /moonbase discord unlink to disconnect.</gray>"),
             Map.entry("discord.code",
@@ -274,9 +282,18 @@ public record YamlDefaults(Path path, String contents, boolean changed) {
                               MappingNode defaultsMapping, Function<String, String> discordFormat) throws IOException {
         String file = path.getFileName().toString();
         boolean upgraded = upgrade(currentMapping, defaultsMapping, "", SUPERSEDED.getOrDefault(file, Map.of()));
+        if (file.equals("config.yml")) {
+            for (String buttons : List.of(
+                    "[homes=Homes, stats=Player stats, leaders=Leaderboards, teleport=Teleport settings, chat=Chat settings, gameplay=Gameplay settings]",
+                    "[homes=Homes, stats=Player Stats, leaders=Leaderboards, teleport=Teleport Settings, friends=Friends, groups=Groups, chat=Chat Settings, gameplay=Gameplay Settings]")) {
+                upgraded |= upgrade(currentMapping, defaultsMapping, "", Map.of("utilities.settings-menu.buttons", buttons));
+            }
+        }
         if (file.equals("messages.yml")) {
             upgraded |= upgrade(currentMapping, defaultsMapping, "", PREVIOUS_CLICKABLE_DEFAULTS);
             upgraded |= upgrade(currentMapping, defaultsMapping, "", Map.ofEntries(
+                    Map.entry("backend.tpauto-disabled", "<yellow>Auto-accept for everyone is off. Your trusted visitors list still applies.</yellow>"),
+                    Map.entry("backend.tpauto-disabled-other", "<yellow>Auto-accept for everyone is off for <player>. Their trusted visitors list still applies.</yellow>"),
                     Map.entry("backend.seen-offline",
                             "<gray>Player <player> has been offline since <date> (UTC), last seen on <server>.</gray>"),
                     Map.entry("backend.whois-offline",

@@ -8,6 +8,9 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.function.Predicate;
 
+import static dev.tkkr.moonbase.utility.DialogIcon.head;
+import static dev.tkkr.moonbase.utility.DialogIcon.item;
+
 public final class ActivityCommands {
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm:ss", java.util.Locale.ROOT);
 
@@ -114,6 +117,38 @@ public final class ActivityCommands {
                 "relative", relative(Duration.between(view.lastSeen(), now)), "duration", format(view.totalMillis()));
     }
 
+    /** Offline cards must never use a hidden player's real logout or the time of a live heartbeat. */
+    public static String lastSeen(PlayerActivity.View view, Instant now, ZoneId timezone) {
+        if (view != null && view.hidden()) view = view.lastVisible();
+        if (view == null || view.online()) return "Last online unknown";
+        var values = activityValues(view, now, timezone);
+        return "Last online " + values.get("relative") + " · " + values.get("time") + " " + values.get("timezone");
+    }
+
+    public static String profileDialog(String title, PlayerActivity.View view, UUID self, UUID friend, Predicate<UUID> visible,
+                                       Predicate<String> available, ZoneId timezone, Predicate<UUID> away,
+                                       java.util.function.Function<UUID, PlayerStats> stats) {
+        var page = new DialogPage(title, 2, friend == null ? SettingsDialogs.ROOT : FriendDialogs.view(friend));
+        profile(view, self, visible, available, timezone, (key, fallback, values) -> {
+            switch (key) {
+                case "profile-online", "profile-away" -> page.line(head(view.id()), values.get("player")
+                        + (key.equals("profile-away") ? "  ·  AFK" : "  ·  Online") + "  ·  " + values.get("server"));
+                case "profile-offline" -> {
+                    page.line(head(view.id()), values.get("player") + "  ·  Offline  ·  " + values.get("server"));
+                    if (available.test("seen")) page.line("Last online " + values.get("relative"));
+                }
+                case "activity-unknown" -> page.line("No recorded activity for that player.");
+                case "profile-time" -> page.line("Playtime  ·  " + values.get("duration"));
+                case "profile-combat" -> page.line("Kills " + values.get("kills") + "  ·  Mobs " + values.get("mobs")
+                        + "  ·  Deaths " + values.get("deaths"));
+                case "profile-travel" -> page.line("On foot " + values.get("metres") + " m  ·  Jumps " + values.get("jumps"));
+            }
+        }, Instant.now(), away, stats);
+        if (friend != null) return page.json();
+        return page.text("Player Name", 32).action(item("spyglass"), "Look Up Player", "Show stats for the name above.", DialogPage.UI + "stats $(name)")
+                .action(head(self), "My Stats", "Go back to your own stats.", DialogPage.UI + "stats").json();
+    }
+
     public static void profile(PlayerActivity.View view, UUID self, Predicate<UUID> visible,
                                Predicate<String> available, ZoneId timezone, Messages messages, Instant now) {
         profile(view, self, visible, available, timezone, messages, now, ignored -> false, ignored -> null);
@@ -144,15 +179,13 @@ public final class ActivityCommands {
             messages.send("profile-time", ClickArguments.run("/playtime <player>", "[Playtime]", "green")
                     + " <gray><duration></gray>", values);
         }
-        if (view.online()) {
-            PlayerStats counters = stats.apply(view.id());
-            if (counters != null) {
-                messages.send("profile-combat", "<gray>Players killed <white><kills></white> · Mobs <white><mobs></white> · Deaths <white><deaths></white></gray>",
-                        Map.of("kills", Integer.toString(counters.kills()), "mobs", Integer.toString(counters.mobs()),
-                                "deaths", Integer.toString(counters.deaths())));
-                messages.send("profile-travel", "<gray>On foot <white><metres> m</white> · Jumps <white><jumps></white></gray>",
-                        Map.of("metres", Long.toString(counters.metres()), "jumps", Integer.toString(counters.jumps())));
-            }
+        PlayerStats counters = view.online() ? stats.apply(view.id()) : view.stats();
+        if (counters != null) {
+            messages.send("profile-combat", "<gray>Players killed <white><kills></white> · Mobs <white><mobs></white> · Deaths <white><deaths></white></gray>",
+                    Map.of("kills", Integer.toString(counters.kills()), "mobs", Integer.toString(counters.mobs()),
+                            "deaths", Integer.toString(counters.deaths())));
+            messages.send("profile-travel", "<gray>On foot <white><metres> m</white> · Jumps <white><jumps></white></gray>",
+                    Map.of("metres", Long.toString(counters.metres()), "jumps", Integer.toString(counters.jumps())));
         }
         if (own && view.online() && available.test("afk")) {
             if (away.test(view.id())) {

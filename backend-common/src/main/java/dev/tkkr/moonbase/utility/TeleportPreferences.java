@@ -1,9 +1,10 @@
 package dev.tkkr.moonbase.utility;
 
+import dev.tkkr.moonbase.core.service.AtomicFiles;
+
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Properties;
@@ -27,7 +28,7 @@ public final class TeleportPreferences {
 
         public String description() {
             return !enabled ? "Blocked" : autoAccept ? "Auto-accept everyone"
-                    : "Enabled · " + trusted.size() + " trusted visitors";
+                    : "Enabled · " + trusted.size() + " players on auto-accept";
         }
 
         public Preference trust(UUID target, boolean allow) {
@@ -142,17 +143,7 @@ public final class TeleportPreferences {
                     : preference.enabled() ? "manual" : "disabled";
             data.setProperty(id.toString(), preference.trusted().isEmpty() ? mode : mode + ":" + preference.encodeTrusted());
         });
-        Path directory = path.toAbsolutePath().getParent();
-        Files.createDirectories(directory);
-        Path temporary = Files.createTempFile(directory, ".teleport-preferences-", ".tmp");
-        try {
-            try (var writer = Files.newBufferedWriter(temporary)) {
-                data.store(writer, "Moonbase teleport preferences");
-            }
-            Files.move(temporary, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-            players = Map.copyOf(updated);
-        } finally {
-            Files.deleteIfExists(temporary);
-        }
+        AtomicFiles.store(path, data, "Moonbase teleport preferences");
+        players = Map.copyOf(updated);
     }
 }

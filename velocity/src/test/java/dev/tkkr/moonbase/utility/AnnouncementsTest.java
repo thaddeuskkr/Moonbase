@@ -1,14 +1,12 @@
 package dev.tkkr.moonbase.utility;
 
+import dev.tkkr.moonbase.MutableClock;
 import dev.tkkr.moonbase.link.BackendSettings;
 import org.junit.jupiter.api.Test;
 
 import java.lang.reflect.Proxy;
-import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
-import java.time.ZoneId;
-import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -129,12 +127,7 @@ class AnnouncementsTest {
 
     @Test
     void standaloneAnnouncerWaitsForTheIntervalAndEnoughPlayers() {
-        var now = new AtomicReference<>(Instant.parse("2026-12-10T00:00:00Z"));
-        var clock = new Clock() {
-            @Override public ZoneId getZone() { return ZoneOffset.UTC; }
-            @Override public Clock withZone(ZoneId zone) { return this; }
-            @Override public Instant instant() { return now.get(); }
-        };
+        var clock = new MutableClock(Instant.parse("2026-12-10T00:00:00Z"));
         var players = new ArrayList<>(List.of("Alice"));
         var sent = new ArrayList<String>();
         var settings = new AtomicReference<>(new Announcements(true, 60, false, 2, "[P] ",
@@ -142,15 +135,15 @@ class AnnouncementsTest {
         var announcer = new StandaloneAnnouncer<>(platform(players, sent), settings::get, clock);
 
         announcer.tick();
-        now.set(now.get().plus(Duration.ofSeconds(60)));
+        clock.advance(60);
         announcer.tick();
         assertEquals(List.of(), sent, "one player is below min-players");
 
         players.add("Bob");
-        now.set(now.get().plus(Duration.ofSeconds(59)));
+        clock.advance(59);
         announcer.tick();
         assertEquals(List.of(), sent);
-        now.set(now.get().plus(Duration.ofSeconds(1)));
+        clock.advance(1);
         announcer.tick();
         assertEquals(List.of("Alice: [P] hi <player> (<online>) {online=2, player=Alice, server=}",
                 "Alice: [P] second (<online>) {online=2, player=Alice, server=}",
@@ -159,15 +152,15 @@ class AnnouncementsTest {
 
         sent.clear();
         settings.set(new Announcements(true, 10, false, 1, "", "<message>", settings.get().messages()));
-        now.set(now.get().plus(Duration.ofSeconds(1)));
+        clock.advance(1);
         announcer.tick();
-        now.set(now.get().plus(Duration.ofSeconds(10)));
+        clock.advance(10);
         announcer.tick();
         assertEquals(4, sent.size(), "a shorter interval applies from the next tick");
 
         sent.clear();
         settings.set(Announcements.DISABLED);
-        now.set(now.get().plus(Duration.ofHours(1)));
+        clock.advance(Duration.ofHours(1));
         announcer.tick();
         assertEquals(List.of(), sent);
     }

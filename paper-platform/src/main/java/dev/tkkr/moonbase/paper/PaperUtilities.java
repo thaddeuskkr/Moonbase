@@ -2,6 +2,8 @@ package dev.tkkr.moonbase.paper;
 
 import dev.tkkr.moonbase.link.BackendLink;
 import dev.tkkr.moonbase.link.BackendActions;
+import dev.tkkr.moonbase.utility.DialogSettings;
+import dev.tkkr.moonbase.utility.Gameplay;
 import dev.tkkr.moonbase.utility.ClickArguments;
 import dev.tkkr.moonbase.utility.UtilityCommands;
 import dev.tkkr.moonbase.utility.PlayerStats;
@@ -27,6 +29,7 @@ import org.bukkit.GameMode;
 import org.bukkit.FluidCollisionMode;
 import org.bukkit.Statistic;
 import org.bukkit.event.entity.EntityChangeBlockEvent;
+import org.bukkit.event.entity.EntityDamageEvent;
 import org.bukkit.event.entity.EntityInteractEvent;
 import org.bukkit.event.entity.PlayerDeathEvent;
 import org.bukkit.event.block.BlockPlaceEvent;
@@ -106,6 +109,9 @@ final class PaperUtilities implements UtilityCommands.Platform<Player>, Listener
         }
         plugin.getServer().getScheduler().runTaskTimer(plugin,
                 () -> commands.samplePlayers(plugin::relayPresence), 20, 60);
+        plugin.getServer().getScheduler().runTaskTimer(plugin, commands::gameplayTick, 10, 10);
+        for (String node : DialogSettings.PERMISSIONS) registerPermission(node, PermissionDefault.TRUE);
+        for (String key : Gameplay.PERMISSIONS) registerPermission(Gameplay.permission(key), PermissionDefault.TRUE);
         var commandNames = UtilityCommands.backendCommands(link.networked());
         for (String alias : commandNames) {
             String permission = permission(alias);
@@ -118,7 +124,7 @@ final class PaperUtilities implements UtilityCommands.Platform<Player>, Listener
                 registerPermission("moonbase.channel." + channel + ".receive", PermissionDefault.TRUE);
             }
         }
-        for (String permission : new String[]{VANISH_SEE, UtilityCommands.VANISH_JOIN, "moonbase.sudo.exempt", "moonbase.socialspy.default"}) {
+        for (String permission : new String[]{VANISH_SEE, UtilityCommands.VANISH_JOIN, Gameplay.COMBAT_BYPASS, "moonbase.sudo.exempt", "moonbase.socialspy.default"}) {
             registerPermission(permission, PermissionDefault.FALSE);
         }
         plugin.getLifecycleManager().registerEventHandler(LifecycleEvents.COMMANDS, event -> {
@@ -380,6 +386,28 @@ final class PaperUtilities implements UtilityCommands.Platform<Player>, Listener
         if (chat != null && player.isOnline()) {
             chat.intercept(player, message);
         }
+    }
+
+    @EventHandler
+    public void dialogClick(io.papermc.paper.event.player.PlayerCustomClickEvent event) {
+        String id = event.getIdentifier().asString();
+        if (!id.startsWith(dev.tkkr.moonbase.utility.DialogActions.PREFIX)
+                || !(event.getCommonConnection() instanceof io.papermc.paper.connection.PlayerGameConnection connection)) return;
+        Player player = connection.getPlayer();
+        var fields = event.getDialogResponseView();
+        commands.dialogClick(player, id, (key, kind) -> {
+            if (fields == null) return null;
+            return kind.equals("number") ? java.util.Objects.toString(fields.getFloat(key), null) : fields.getText(key);
+        }, chat, action -> plugin.relayDialogClick(player, action));
+    }
+
+    @Override public void closeDialog(Player player) {
+        player.closeDialog();
+    }
+
+    @Override public boolean dialog(Player player, String json) {
+        PaperDialogs.show(player, json);
+        return true;
     }
 
     @Override public UUID id(Player player) { return player.getUniqueId(); }
@@ -834,6 +862,44 @@ final class PaperUtilities implements UtilityCommands.Platform<Player>, Listener
     }
 
     @Override
+    public void environment(Player player, Gameplay previous, Gameplay next) {
+        if (previous.time() != next.time()) {
+            if (next.time() == Gameplay.Time.SERVER) player.resetPlayerTime();
+            else player.setPlayerTime(next.time().ticks, false);
+        }
+        if (previous.weather() != next.weather()) {
+            switch (next.weather()) {
+                case SERVER -> player.resetPlayerWeather();
+                case CLEAR -> player.setPlayerWeather(org.bukkit.WeatherType.CLEAR);
+                case RAIN -> player.setPlayerWeather(org.bukkit.WeatherType.DOWNFALL);
+            }
+        }
+    }
+
+    @Override
+    public void actionBar(Player player, String text) {
+        player.sendActionBar(Component.text(text));
+    }
+
+    private static final java.util.List<EquipmentSlot> GEAR = java.util.List.of(EquipmentSlot.HAND, EquipmentSlot.OFF_HAND,
+            EquipmentSlot.HEAD, EquipmentSlot.CHEST, EquipmentSlot.LEGS, EquipmentSlot.FEET);
+
+    @Override
+    public java.util.List<Gameplay.Gear> gear(Player player) {
+        var result = new java.util.ArrayList<Gameplay.Gear>();
+        var plain = net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer.plainText();
+        for (var slot : GEAR) {
+            ItemStack item = player.getInventory().getItem(slot);
+            if (item == null || item.isEmpty() || !(item.getItemMeta() instanceof Damageable damage)
+                    || !damage.hasDamage() || damage.isUnbreakable()) continue;
+            int max = damage.hasMaxDamage() ? damage.getMaxDamage() : item.getType().getMaxDurability();
+            result.add(new Gameplay.Gear(slot.name(), item.getType().getKey().toString(),
+                    plain.serialize(item.effectiveName()), Math.max(0, max - damage.getDamage()), max));
+        }
+        return result;
+    }
+
+    @Override
     public void fullbright(Player player, boolean enabled) {
         PotionEffect effect = enabled
                 ? new PotionEffect(PotionEffectType.NIGHT_VISION, PotionEffect.INFINITE_DURATION, 0, false, false, false)
@@ -1137,8 +1203,17 @@ final class PaperUtilities implements UtilityCommands.Platform<Player>, Listener
         }
     }
 
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void combat(EntityDamageEvent event) {
+        if (event.getEntity() instanceof Player victim && event.getFinalDamage() > 0
+                && event.getDamageSource().getCausingEntity() instanceof Player attacker && !attacker.isDead()) {
+            commands.combatHit(attacker, victim);
+        }
+    }
+
     @EventHandler
     public void quit(PlayerQuitEvent event) {
+        if (!Bukkit.isStopping() && !event.getPlayer().isDead()) commands.combatLogout(event.getPlayer());
         commands.disconnected(event.getPlayer());
         if (chat != null) {
             chat.disconnected(event.getPlayer());

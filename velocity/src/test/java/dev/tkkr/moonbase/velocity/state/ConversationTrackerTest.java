@@ -2,6 +2,7 @@ package dev.tkkr.moonbase.velocity.state;
 
 import org.junit.jupiter.api.Test;
 
+import java.util.Set;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -9,32 +10,22 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ConversationTrackerTest {
     @Test
-    void outgoingConversationUpdatesOnlyTheSenderUntilTheMessageIsAccepted() {
-        ConversationTracker tracker = new ConversationTracker();
+    void delayedRecipientDeliveryCannotOverwriteTheSendersNewerTarget() {
+        var tracker = new ConversationTracker();
         UUID sender = UUID.randomUUID();
-        UUID recipient = UUID.randomUUID();
+        UUID first = UUID.randomUUID();
+        UUID second = UUID.randomUUID();
+        var recipients = Set.of(sender, first);
 
-        tracker.recordOutgoing(sender, recipient);
+        tracker.delivered(sender, sender, recipients);
+        assertEquals(first, tracker.partner(sender).orElseThrow());
+        assertTrue(tracker.partner(first).isEmpty());
+        tracker.delivered(second, sender, recipients);
+        assertTrue(tracker.partner(second).isEmpty());
 
-        assertEquals(recipient, tracker.partner(sender).orElseThrow());
-        assertTrue(tracker.partner(recipient).isEmpty());
-
-        tracker.recordIncoming(recipient, sender);
-
-        assertEquals(sender, tracker.partner(recipient).orElseThrow());
-    }
-
-    @Test
-    void anOlderCompletionCannotOverwriteTheSendersNewerTarget() {
-        ConversationTracker tracker = new ConversationTracker();
-        UUID sender = UUID.randomUUID();
-        UUID firstRecipient = UUID.randomUUID();
-        UUID secondRecipient = UUID.randomUUID();
-
-        tracker.recordOutgoing(sender, firstRecipient);
-        tracker.recordOutgoing(sender, secondRecipient);
-        tracker.recordIncoming(firstRecipient, sender);
-
-        assertEquals(secondRecipient, tracker.partner(sender).orElseThrow());
+        tracker.delivered(sender, sender, Set.of(sender, second));
+        tracker.delivered(first, sender, recipients);
+        assertEquals(sender, tracker.partner(first).orElseThrow());
+        assertEquals(second, tracker.partner(sender).orElseThrow());
     }
 }

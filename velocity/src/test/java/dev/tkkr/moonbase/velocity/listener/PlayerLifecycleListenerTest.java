@@ -120,7 +120,7 @@ class PlayerLifecycleListenerTest {
         fixture.listener.onServerPostConnect(new ServerPostConnectEvent(currentPlayer, null));
         fixture.states.activate(playerId);
         fixture.states.load(playerId).toCompletableFuture().join();
-        fixture.conversations.recordOutgoing(playerId, conversationPartner);
+        fixture.conversations.delivered(playerId, conversationPartner, Set.of(playerId, conversationPartner));
         fixture.spies.set(playerId, true);
         fixture.transport.published.clear();
 
@@ -144,7 +144,7 @@ class PlayerLifecycleListenerTest {
         fixture.listener.onServerPostConnect(new ServerPostConnectEvent(player, null));
         fixture.states.activate(playerId);
         fixture.states.load(playerId).toCompletableFuture().join();
-        fixture.conversations.recordOutgoing(playerId, conversationPartner);
+        fixture.conversations.delivered(playerId, conversationPartner, Set.of(playerId, conversationPartner));
         fixture.spies.set(playerId, true);
         fixture.transport.published.clear();
 

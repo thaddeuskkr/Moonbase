@@ -207,7 +207,22 @@ public final class AppConfig {
         public boolean motdOnJoin = DEFAULTS.motdOnJoin();
         public Mail mail = new Mail();
         public List<String> preferencesOff = new ArrayList<>();
+        public static final class SettingsMenu {
+            public boolean enabled = true;
+            public String title = DEFAULTS.menu().title();
+            public int columns = DEFAULTS.menu().columns();
+            public boolean quickActions;
+            public boolean serverLinks;
+            public List<String> buttons = DEFAULTS.menu().buttons();
+
+            dev.tkkr.moonbase.utility.DialogSettings settings() {
+                return new dev.tkkr.moonbase.utility.DialogSettings(enabled, title, columns, quickActions, serverLinks, buttons);
+            }
+        }
+
+        public SettingsMenu settingsMenu = new SettingsMenu();
         public int afkSeconds = DEFAULTS.afkSeconds();
+        public int combatLogSeconds = DEFAULTS.combatLogSeconds();
         public String timezone = DEFAULTS.timezone().getId();
         public int groupHomeLimit = DEFAULTS.groupHomeLimit();
         public int groupInviteMinutes = DEFAULTS.groupInviteMinutes();
@@ -300,7 +315,7 @@ public final class AppConfig {
                         new UtilitySettings.Mail(mail.maxMessages, mail.maxPerSender, mail.expiryDays,
                                 mail.sendCooldownSeconds),
                         playtimeTopPageSize, groupInviteMinutes, groupHomeLimit, new java.util.HashSet<>(preferencesOff),
-                        UtilitySettings.parseTimezone(timezone), afkSeconds);
+                        UtilitySettings.parseTimezone(timezone), afkSeconds, combatLogSeconds, settingsMenu.settings());
             } catch (IllegalArgumentException | NullPointerException invalid) {
                 throw new IllegalArgumentException("utilities." + invalid.getMessage(), invalid);
             }

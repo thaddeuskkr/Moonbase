@@ -1,5 +1,6 @@
 package dev.tkkr.moonbase.velocity.storage;
 
+import dev.tkkr.moonbase.utility.PlayerStats;
 import dev.tkkr.moonbase.utility.PlayerActivity;
 
 import java.util.UUID;
@@ -23,6 +24,9 @@ public interface ActivityStore extends AutoCloseable {
     void connect(UUID id, String name, String server, Object session, boolean hidden);
 
     void disconnect(UUID id, Object session);
+
+    /** Update only a current public session, using its backend's lifetime counters. */
+    default void sample(UUID id, Object session, String server, PlayerStats stats) {}
 
     /** Records whether a player connected to this proxy is vanished. */
     void hidden(UUID id, boolean hidden);

@@ -1,5 +1,7 @@
 package dev.tkkr.moonbase.velocity.storage;
 
+import dev.tkkr.moonbase.core.service.Friendship;
+import dev.tkkr.moonbase.core.service.RequestAudience;
 import dev.tkkr.moonbase.core.model.GroupAction;
 import dev.tkkr.moonbase.core.model.GroupException;
 import dev.tkkr.moonbase.core.model.GroupFailure;
@@ -13,6 +15,7 @@ import org.junit.jupiter.api.Test;
 
 import java.time.Instant;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.CompletionStage;
@@ -25,6 +28,79 @@ class GroupManagementTest {
         checkManagement(new InMemorySocialRepository());
         checkLimits(new InMemorySocialRepository());
         checkInvitations(new InMemorySocialRepository());
+    }
+
+    @Test
+    void localFriendships() {
+        checkFriends(new InMemorySocialRepository());
+    }
+
+    @Test
+    void friendAndRequestLimitsCountOnlyActiveEntriesInTheRelevantList() {
+        UUID actor = UUID.randomUUID(), other = UUID.randomUUID();
+        for (var kind : Friendship.ListKind.values()) {
+            var entries = new java.util.HashMap<String, Boolean>();
+            for (int i = 0; i < RequestAudience.MAX_FRIENDS; i++) entries.put(kind.key(UUID.randomUUID()), true);
+            entries.put(kind.key(UUID.randomUUID()), false);
+            entries.put("sounds", true);
+            assertEquals(RequestAudience.MAX_FRIENDS, kind.count(entries));
+            assertEquals(kind == Friendship.ListKind.FRIENDS || kind == Friendship.ListKind.SENT
+                            ? Friendship.Result.FULL : Friendship.Result.CHANGED,
+                    Friendship.REQUEST.check(actor, other, entries, Map.of(), false));
+            assertEquals(kind == Friendship.ListKind.FRIENDS || kind == Friendship.ListKind.RECEIVED
+                            ? Friendship.Result.FULL : Friendship.Result.CHANGED,
+                    Friendship.REQUEST.check(actor, other, Map.of(), entries, false));
+        }
+    }
+
+    static void checkFriends(SocialRepository db) {
+        UUID a = UUID.randomUUID(), b = UUID.randomUUID();
+        UUID eligible = UUID.randomUUID();
+        var candidates = Set.of(a, b, eligible);
+        assertEquals(Set.of(b, eligible), await(db.friendRequestTargets(a, candidates)));
+        assertEquals(Set.of(), await(db.friendRequestTargets(a, Set.of())));
+        var changed = Friendship.Result.CHANGED;
+        var denied = Friendship.Result.UNAVAILABLE;
+        assertEquals(denied, await(db.friendship(a, a, Friendship.REQUEST)));
+        assertEquals(denied, await(db.friendship(a, b, Friendship.ACCEPT)));
+        await(db.setPreference(b, Friendship.REQUESTS, false));
+        assertEquals(Set.of(eligible), await(db.friendRequestTargets(a, candidates)));
+        assertEquals(denied, await(db.friendship(a, b, Friendship.REQUEST)));
+        assertTrue(Friendship.ListKind.SENT.players(await(db.preferences(a))).isEmpty());
+        await(db.setPreference(b, Friendship.REQUESTS, true));
+        await(db.setIgnoring(b, a, true));
+        assertEquals(Set.of(eligible), await(db.friendRequestTargets(a, candidates)));
+        assertEquals(Set.of(eligible), await(db.friendRequestTargets(b, candidates)));
+        assertEquals(denied, await(db.friendship(a, b, Friendship.REQUEST)));
+        await(db.setIgnoring(b, a, false));
+        assertEquals(changed, await(db.friendship(a, b, Friendship.REQUEST)));
+        assertEquals(Set.of(eligible), await(db.friendRequestTargets(a, candidates)));
+        assertEquals(Set.of(eligible), await(db.friendRequestTargets(b, candidates)));
+        assertEquals(Friendship.Result.PENDING, await(db.friendship(b, a, Friendship.REQUEST)));
+        assertEquals(denied, await(db.friendship(a, b, Friendship.ACCEPT)));
+        assertTrue(RequestAudience.friends(await(db.preferences(b))).isEmpty());
+        assertEquals(changed, await(db.friendship(a, b, Friendship.CANCEL)));
+        assertEquals(denied, await(db.friendship(b, a, Friendship.ACCEPT)));
+        await(db.friendship(a, b, Friendship.REQUEST));
+        assertEquals(changed, await(db.friendship(b, a, Friendship.DECLINE)));
+        assertEquals(Map.of(), await(db.preferences(a)));
+        assertEquals(Map.of(Friendship.REQUESTS, true), await(db.preferences(b)));
+        await(db.friendship(a, b, Friendship.REQUEST));
+        await(db.setIgnoring(a, b, true));
+        assertEquals(denied, await(db.friendship(b, a, Friendship.ACCEPT)));
+        await(db.setIgnoring(a, b, false));
+        await(db.setPreference(b, Friendship.REQUESTS, false));
+        assertEquals(changed, await(db.friendship(b, a, Friendship.ACCEPT)));
+        await(db.setPreference(b, Friendship.REQUESTS, true));
+        assertEquals(Map.of(RequestAudience.friend(a), true, Friendship.REQUESTS, true), await(db.preferences(b)));
+        assertEquals(Map.of(RequestAudience.friend(b), true), await(db.preferences(a)));
+        assertEquals(Set.of(eligible), await(db.friendRequestTargets(a, candidates)));
+        assertEquals(Friendship.Result.ALREADY_FRIENDS, await(db.friendship(a, b, Friendship.REQUEST)));
+        assertEquals(changed, await(db.friendship(a, b, Friendship.REMOVE)));
+        assertEquals(Set.of(b, eligible), await(db.friendRequestTargets(a, candidates)));
+        assertEquals(Map.of(), await(db.preferences(a)));
+        assertEquals(Map.of(Friendship.REQUESTS, true), await(db.preferences(b)));
+        assertEquals(denied, await(db.friendship(b, a, Friendship.ACCEPT)));
     }
 
     static void checkManagement(SocialRepository db) {
@@ -101,12 +177,42 @@ class GroupManagementTest {
         await(db.setPreference(guest, "group-" + id, false));
         await(db.setPreference(guest, "sounds", true));
         assertEquals(java.util.Map.of("sounds", true, "group-" + id, false), await(db.preferences(guest)));
+        var candidates = Set.of(owner, manager, guest);
+        assertEquals(Set.of(guest), await(db.groupInviteTargets(id, manager, candidates, now)));
+        assertTrue(await(db.groupInviteTargets(id, guest, candidates, now)).isEmpty(), "only members may invite");
         assertTrue(await(db.invitesEnabled(guest)));
         await(db.setInvitesEnabled(guest, false));
-        assertEquals(false, await(db.invitesEnabled(guest)));
+        assertFalse(await(db.invitesEnabled(guest)));
+        assertTrue(await(db.groupInviteTargets(id, manager, candidates, now)).isEmpty());
         denied(GroupFailure.INVITES_DISABLED, db.invite(id, owner, guest, now.plusSeconds(300)));
         await(db.setInvitesEnabled(guest, true));
+        await(db.setPreferences(guest, RequestAudience.FRIENDS.flags("invites")));
+        denied(GroupFailure.INVITES_DISABLED, db.invite(id, manager, guest, now.plusSeconds(300)));
+        await(db.friendship(manager, guest, Friendship.REQUEST));
+        assertTrue(await(db.groupInviteTargets(id, manager, candidates, now)).isEmpty());
+        denied(GroupFailure.INVITES_DISABLED, db.invite(id, manager, guest, now.plusSeconds(300)));
+        await(db.friendship(guest, manager, Friendship.ACCEPT));
+        assertEquals(Set.of(guest), await(db.groupInviteTargets(id, manager, candidates, now)));
+        await(db.invite(id, manager, guest, now.plusSeconds(300), now));
+        assertTrue(await(db.groupInviteTargets(id, manager, candidates, now)).isEmpty());
+        denied(GroupFailure.INVALID_TARGET, db.invite(id, manager, guest, now.plusSeconds(600), now));
+        await(db.declineInvite(guest, "Crew", now));
+        await(db.friendship(guest, manager, Friendship.REMOVE));
+        assertFalse(await(db.preferences(guest)).containsKey(RequestAudience.friend(manager)));
+        await(db.setPreferences(guest, RequestAudience.BOTH.flags("invites")));
+        denied(GroupFailure.INVITES_DISABLED, db.invite(id, manager, guest, now.plusSeconds(300)));
+        assertTrue(await(db.groupInviteTargets(id, manager, candidates, now)).isEmpty());
+        var shared = await(db.createGroup(manager, "Shared", GroupVisibility.PUBLIC, null));
+        await(db.joinGroup(guest, "Shared", null, false, now));
+        assertEquals(Set.of(guest), await(db.groupInviteTargets(id, manager, candidates, now)));
+        await(db.setPreferences(guest, RequestAudience.GROUP.flags("invites")));
+        assertEquals(Set.of(guest), await(db.groupInviteTargets(id, manager, candidates, now)));
+        assertTrue(await(db.groupInviteTargets(id, owner, candidates, now)).isEmpty());
+        await(db.manage(guest, shared.id(), GroupAction.LEAVE, guest, null));
+        await(db.setPreferences(guest, RequestAudience.ANYONE.flags("invites")));
         await(db.setIgnoring(guest, owner, true));
+        assertTrue(await(db.groupInviteTargets(id, owner, candidates, now)).isEmpty());
+        assertEquals(Set.of(guest), await(db.groupInviteTargets(id, manager, candidates, now)));
         denied(GroupFailure.INVITES_DISABLED, db.invite(id, owner, guest, now.plusSeconds(300)));
         await(db.invite(id, manager, guest, now.plusSeconds(300)));
         assertEquals(manager, await(db.invitations(guest, now)).getFirst().inviter());
@@ -123,6 +229,7 @@ class GroupManagementTest {
         denied(GroupFailure.NOT_AUTHORIZED, db.manage(manager, id, GroupAction.BAN, guest, null));
         await(db.manage(owner, id, GroupAction.BAN, guest, null));
         assertTrue(await(db.invitations(guest, now)).isEmpty());
+        assertTrue(await(db.groupInviteTargets(id, manager, candidates, now)).isEmpty());
         denied(GroupFailure.BANNED, db.invite(id, manager, guest, now.plusSeconds(300)));
         await(db.changePrivacy(owner, id, privacy("privacy public")));
         denied(GroupFailure.BANNED, db.joinGroup(guest, "CrewTwo", null, true, now));
@@ -135,6 +242,7 @@ class GroupManagementTest {
         assertTrue(await(db.bannedPlayers(id)).contains(guest));
         await(db.manage(owner, id, GroupAction.UNBAN, guest, null));
         await(db.invite(id, manager, guest, now.plusSeconds(300)));
+        assertEquals(Set.of(guest), await(db.groupInviteTargets(id, manager, candidates, now.plusSeconds(300))));
         assertTrue(await(db.invitations(guest, now.plusSeconds(300))).isEmpty());
     }
 
@@ -155,7 +263,11 @@ class GroupManagementTest {
             await(db.joinGroup(player, group.name(), null, false, Instant.now()));
             denied(GroupFailure.OWNER_LIMIT, db.manage(other, group.id(), GroupAction.TRANSFER, player, null));
         }
-        await(db.createGroup(UUID.randomUUID(), "Extra", GroupVisibility.PUBLIC, null));
+        UUID inviter = UUID.randomUUID();
+        var extra = await(db.createGroup(inviter, "Extra", GroupVisibility.PUBLIC, null));
+        Instant now = Instant.now();
+        assertTrue(await(db.groupInviteTargets(extra.id(), inviter, Set.of(player), now)).isEmpty());
+        denied(GroupFailure.MEMBER_LIMIT, db.invite(extra.id(), inviter, player, now.plusSeconds(300), now));
         denied(GroupFailure.MEMBER_LIMIT, db.joinGroup(player, "Extra", null, false, Instant.now()));
         assertEquals(10, await(db.memberships(player)).size());
     }

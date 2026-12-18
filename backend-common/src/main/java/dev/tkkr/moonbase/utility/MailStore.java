@@ -9,7 +9,7 @@ import java.util.concurrent.CompletionStage;
 
 /**
  * Offline mail. Velocity keeps it for a linked network, in MariaDB when it is in use, and standalone backends keep
- * their own. Every operation drops letters older than the configured expiry first.
+ * their own. Sending and reading drop expired letters first.
  */
 public interface MailStore extends AutoCloseable {
     /** A stored message. {@code text} is the sender's plain text, shown as a literal placeholder. */
@@ -53,6 +53,8 @@ public interface MailStore extends AutoCloseable {
 
     /** The oldest send time a letter may have and still be kept, or null when letters never expire. */
     static Instant cutoff(Instant now, UtilitySettings.Mail limits) {
-        return limits.expiryDays() == 0 ? null : now.minus(Duration.ofDays(limits.expiryDays()));
+        // Both stores persist timestamps in milliseconds. Reopening a mailbox must not change the expiry boundary.
+        return limits.expiryDays() == 0 ? null
+                : Instant.ofEpochMilli(now.toEpochMilli()).minus(Duration.ofDays(limits.expiryDays()));
     }
 }

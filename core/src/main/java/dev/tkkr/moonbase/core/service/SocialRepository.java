@@ -94,6 +94,16 @@ public interface SocialRepository extends AutoCloseable {
 
     CompletionStage<Set<UUID>> groupMembers(UUID groupId);
 
+    /** All groups count for request audiences, including inactive memberships. */
+    default CompletionStage<Set<UUID>> sharedGroupPlayers(UUID player) {
+        return memberships(player).thenCompose(all -> {
+            var members = all.stream().map(m -> groupMembers(m.group().id()).toCompletableFuture()).toList();
+            return CompletableFuture.allOf(members.toArray(CompletableFuture[]::new)).thenApply(unused ->
+                    members.stream().map(CompletableFuture::join).filter(ids -> ids.contains(player))
+                            .flatMap(Set::stream).collect(java.util.stream.Collectors.toUnmodifiableSet()));
+        });
+    }
+
     CompletionStage<Set<UUID>> groupInvitees(UUID groupId, Instant now);
 
     CompletionStage<Optional<UUID>> knownPlayer(String username);
@@ -108,17 +118,39 @@ public interface SocialRepository extends AutoCloseable {
 
     CompletionStage<Void> declineInvite(UUID player, String groupName, Instant now);
 
+    default CompletionStage<Boolean> friends(UUID player, UUID other) {
+        return preferences(player).thenApply(values -> values.getOrDefault(RequestAudience.friend(other), false));
+    }
+
+    /** Check a picker snapshot in bulk. The final request is validated again under the friendship lock. */
+    CompletionStage<Set<UUID>> friendRequestTargets(UUID actor, Set<UUID> candidates);
+
+    CompletionStage<Friendship.Result> friendship(UUID actor, UUID other, Friendship action);
+
     CompletionStage<Boolean> invitesEnabled(UUID player);
 
     CompletionStage<Map<String, Boolean>> preferences(UUID player);
 
-    CompletionStage<Void> setPreference(UUID player, String key, boolean enabled);
+    default CompletionStage<Void> setPreference(UUID player, String key, boolean enabled) {
+        return setPreferences(player, Map.of(key, enabled));
+    }
+
+    /** Replace related flags together, so a partially updated audience can never allow everyone. */
+    CompletionStage<Void> setPreferences(UUID player, Map<String, Boolean> changes);
 
     CompletionStage<Void> setInvitesEnabled(UUID player, boolean enabled);
 
     CompletionStage<Set<UUID>> bannedPlayers(UUID groupId);
 
-    CompletionStage<Void> invite(UUID groupId, UUID inviterId, UUID invitedId, Instant expiresAt);
+    /** Eligible online candidates for one group, including audiences shared through inactive memberships. */
+    CompletionStage<Set<UUID>> groupInviteTargets(UUID groupId, UUID actor, Set<UUID> candidates, Instant now);
+
+    /** Named commands may renew an invitation. A picker click must still be a new invitation when it commits. */
+    default CompletionStage<Void> invite(UUID groupId, UUID inviterId, UUID invitedId, Instant expiresAt) {
+        return invite(groupId, inviterId, invitedId, expiresAt, null);
+    }
+
+    CompletionStage<Void> invite(UUID groupId, UUID inviterId, UUID invitedId, Instant expiresAt, Instant requireNewAt);
 
     CompletionStage<Group> acceptInvite(UUID invitedId, String groupName, Instant now);
 

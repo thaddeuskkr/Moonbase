@@ -1,5 +1,7 @@
 package dev.tkkr.moonbase.velocity.state;
 
+import dev.tkkr.moonbase.core.service.Friendship;
+import dev.tkkr.moonbase.core.service.RequestAudience;
 import dev.tkkr.moonbase.core.model.ChannelDefinition;
 import dev.tkkr.moonbase.core.model.ChannelScope;
 import dev.tkkr.moonbase.core.model.GroupMembership;
@@ -8,8 +10,11 @@ import dev.tkkr.moonbase.core.model.PlayerSettings;
 import dev.tkkr.moonbase.core.model.PlayerSocialState;
 import dev.tkkr.moonbase.core.service.ChannelRegistry;
 import dev.tkkr.moonbase.core.service.InMemorySocialRepository;
+import dev.tkkr.moonbase.velocity.config.ConfigLoader;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
+import java.nio.file.Path;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -28,6 +33,123 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class PlayerStateServiceTest {
+    @Test
+    void deathAndAdvancementChatStartOnAndRespectOptOuts(@TempDir Path directory) throws Exception {
+        var defaults = new ConfigLoader().load(directory).utilities.settings().preferencesOff();
+        var states = new PlayerStateService(new InMemorySocialRepository(), channels(channel("global")), "global");
+        states.configurePreferences(defaults, ignored -> {});
+        var player = UUID.randomUUID();
+        states.activate(player);
+        states.load(player).toCompletableFuture().join();
+        for (String notice : List.of("deaths", "advancements")) {
+            assertTrue(states.enabled(player, notice));
+            states.setPreference(player, notice, false).toCompletableFuture().join();
+        }
+        states.configurePreferences(defaults, ignored -> {});
+        assertFalse(states.enabled(player, "deaths"));
+        assertFalse(states.enabled(player, "advancements"));
+    }
+
+    @Test
+    void audienceUsesAnySharedGroupAndChecksOfflineMailAndRevocation() {
+        var db = new InMemorySocialRepository();
+        var states = new PlayerStateService(db, channels(channel("global")), "global", true);
+        UUID owner = UUID.randomUUID(), sender = UUID.randomUUID();
+        db.createGroup(owner, "Selected", GroupVisibility.PUBLIC, null).toCompletableFuture().join();
+        var shared = db.createGroup(sender, "Shared", GroupVisibility.PUBLIC, null).toCompletableFuture().join();
+        db.joinGroup(owner, "Shared", null, false, Instant.now()).toCompletableFuture().join();
+        for (UUID id : List.of(owner, sender)) {
+            states.activate(id);
+            states.load(id).toCompletableFuture().join();
+        }
+        for (var mode : RequestAudience.values()) {
+            if (mode == RequestAudience.OFF) continue;
+            states.setAudience(owner, "dmtoggle", mode).toCompletableFuture().join();
+            assertEquals(mode != RequestAudience.FRIENDS, states.directState(owner, sender, "global")
+                    .toCompletableFuture().join().settings().directMessagesEnabled());
+        }
+        states.setAudience(sender, "visits", RequestAudience.GROUP).toCompletableFuture().join();
+        states.setAudience(sender, "summons", RequestAudience.FRIENDS).toCompletableFuture().join();
+        var directions = states.teleportFilter(owner, List.of(sender)).toCompletableFuture().join();
+        assertTrue(directions.test(sender, "visits"), "inactive memberships count");
+        assertFalse(directions.test(sender, "summons"));
+        db.manage(owner, shared.id(), dev.tkkr.moonbase.core.model.GroupAction.LEAVE, owner, null)
+                .toCompletableFuture().join();
+        assertFalse(states.allows(owner, sender, "dmtoggle").toCompletableFuture().join());
+        db.friendship(sender, owner, Friendship.REQUEST).toCompletableFuture().join();
+        db.friendship(owner, sender, Friendship.ACCEPT).toCompletableFuture().join();
+        directions = states.teleportFilter(owner, List.of(sender)).toCompletableFuture().join();
+        assertFalse(directions.test(sender, "visits"));
+        assertTrue(directions.test(sender, "summons"));
+        assertTrue(states.allows(owner, sender, "dmtoggle").toCompletableFuture().join());
+        states.setAudience(owner, "visits", RequestAudience.GROUP).toCompletableFuture().join();
+        assertFalse(states.allows(owner, sender, "visits").toCompletableFuture().join());
+        assertTrue(states.allows(owner, sender, "summons").toCompletableFuture().join());
+        db.friendship(sender, owner, Friendship.REMOVE).toCompletableFuture().join();
+        assertFalse(states.allows(owner, sender, "dmtoggle").toCompletableFuture().join());
+        assertFalse(states.allowsNow(owner, sender, "dmtoggle"));
+        db.friendship(sender, owner, Friendship.REQUEST).toCompletableFuture().join();
+        db.friendship(owner, sender, Friendship.ACCEPT).toCompletableFuture().join();
+        states.remove(owner);
+        assertTrue(states.directState(owner, sender, "global").toCompletableFuture().join().settings().directMessagesEnabled());
+        db.friendship(sender, owner, Friendship.REMOVE).toCompletableFuture().join();
+        assertFalse(states.directState(owner, sender, "global").toCompletableFuture().join().settings().directMessagesEnabled());
+    }
+
+    private static PlayerStateService delayedFriendCheck(UUID recipient, String key, CompletableFuture<Boolean> first) {
+        var repository = new InMemorySocialRepository() {
+            int reads;
+
+            @Override
+            public CompletionStage<Boolean> friends(UUID player, UUID other) {
+                return ++reads == 1 ? first : super.friends(player, other);
+            }
+        };
+        var states = new PlayerStateService(repository, channels(channel("global")), "global", true);
+        states.activate(recipient);
+        states.load(recipient).toCompletableFuture().join();
+        states.setAudience(recipient, key, RequestAudience.FRIENDS).toCompletableFuture().join();
+        return states;
+    }
+
+    @Test
+    void lateFriendReadCannotRestoreAccessAfterANewerDenial() {
+        UUID recipient = UUID.randomUUID(), sender = UUID.randomUUID();
+        var first = new CompletableFuture<Boolean>();
+        var states = delayedFriendCheck(recipient, "visits", first);
+        var earlier = states.allows(recipient, sender, "visits").toCompletableFuture();
+        assertFalse(states.allows(recipient, sender, "visits").toCompletableFuture().join());
+        first.complete(true);
+        assertFalse(earlier.join());
+        assertFalse(states.allowsNow(recipient, sender, "visits"));
+    }
+
+    @Test
+    void pendingFriendCheckRespectsNewIgnoreAndDirectMessageSettings() {
+        UUID recipient = UUID.randomUUID(), sender = UUID.randomUUID();
+        var result = new CompletableFuture<Boolean>();
+        var states = delayedFriendCheck(recipient, "dmtoggle", result);
+        var pending = states.directState(recipient, sender, "global").toCompletableFuture();
+        states.setIgnoring(recipient, sender, true).toCompletableFuture().join();
+        states.directMessages(recipient, false).toCompletableFuture().join();
+        result.complete(true);
+        assertTrue(pending.join().ignoringSender());
+        assertFalse(pending.join().settings().directMessagesEnabled());
+    }
+
+    @Test
+    void onlyChangesToThisFriendshipInvalidateItsPendingLookup() {
+        UUID recipient = UUID.randomUUID(), sender = UUID.randomUUID();
+        for (UUID removed : List.of(sender, UUID.randomUUID())) {
+            var result = new CompletableFuture<Boolean>();
+            var states = delayedFriendCheck(recipient, "visits", result);
+            var pending = states.allows(recipient, sender, "visits").toCompletableFuture();
+            states.friendChanged(removed, recipient, Friendship.REMOVE);
+            result.complete(true);
+            assertEquals(!removed.equals(sender), pending.join());
+        }
+    }
+
     @Test
     void namedLoginLoadRecordsThePlayersLatestUsername() {
         UUID playerId = UUID.randomUUID();
@@ -304,6 +426,7 @@ class PlayerStateServiceTest {
 
         assertThrows(CompletionException.class, load::join);
         assertFalse(states.isLoaded(playerId));
+        assertFalse(states.directEnabled(playerId));
     }
 
     @Test

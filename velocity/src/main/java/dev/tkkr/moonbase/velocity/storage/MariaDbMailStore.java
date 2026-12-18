@@ -9,6 +9,7 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.SQLTransactionRollbackException;
 import java.sql.Statement;
 import java.time.Clock;
 import java.time.Instant;
@@ -68,48 +69,52 @@ public final class MariaDbMailStore implements MailStore {
     @Override
     public CompletionStage<Delivery> send(Letter letter, UtilitySettings.Mail limits) {
         return supply(() -> {
-            try (Connection connection = dataSource.getConnection()) {
-                connection.setAutoCommit(false);
-                try {
-                    expire(connection, letter.recipient(), limits);
-                    int total = 0;
-                    int fromSender = 0;
-                    try (PreparedStatement statement = connection.prepareStatement(
-                            "SELECT sender_id FROM " + table + " WHERE recipient_id = ? FOR UPDATE")) {
-                        statement.setString(1, letter.recipient().toString());
-                        try (ResultSet result = statement.executeQuery()) {
-                            while (result.next()) {
-                                total++;
-                                if (letter.sender().toString().equals(result.getString(1))) {
-                                    fromSender++;
-                                }
-                            }
-                        }
-                    }
-                    Delivery delivery = total >= limits.maxMessages() ? Delivery.MAILBOX_FULL
-                            : fromSender >= limits.maxPerSender() ? Delivery.SENDER_LIMIT : Delivery.SENT;
-                    if (delivery == Delivery.SENT) {
-                        try (PreparedStatement statement = connection.prepareStatement("INSERT INTO " + table
-                                + " (letter_id, recipient_id, sender_id, sender_name, sent_at, body, is_read)"
-                                + " VALUES (?, ?, ?, ?, ?, ?, ?)")) {
-                            statement.setString(1, letter.id().toString());
-                            statement.setString(2, letter.recipient().toString());
-                            statement.setString(3, letter.sender().toString());
-                            statement.setString(4, letter.senderName());
-                            statement.setLong(5, letter.sent().toEpochMilli());
-                            statement.setString(6, letter.text());
-                            statement.setBoolean(7, letter.read());
-                            statement.executeUpdate();
-                        }
-                    }
-                    connection.commit();
-                    return delivery;
-                } catch (SQLException | RuntimeException failure) {
-                    rollback(connection, failure);
-                    throw failure;
+            // Concurrent first deliveries can deadlock on an empty mailbox's index gap.
+            // Retry only transactions MariaDB explicitly rolled back, never an uncertain commit.
+            for (int attempt = 1; ; attempt++) {
+                try (Connection connection = dataSource.getConnection()) {
+                    return MariaDbTransaction.run(connection, tx -> deliver(tx, letter, limits));
+                } catch (SQLTransactionRollbackException conflict) {
+                    if (attempt >= 3 || !"40001".equals(conflict.getSQLState())) throw conflict;
                 }
             }
         });
+    }
+
+    private Delivery deliver(Connection connection, Letter letter, UtilitySettings.Mail limits) throws SQLException {
+        expire(connection, letter.recipient(), limits);
+        String sender = letter.sender().toString();
+        int total = 0;
+        int fromSender = 0;
+        try (PreparedStatement statement = connection.prepareStatement(
+                "SELECT sender_id FROM " + table + " WHERE recipient_id = ? FOR UPDATE")) {
+            statement.setString(1, letter.recipient().toString());
+            try (ResultSet result = statement.executeQuery()) {
+                while (result.next()) {
+                    total++;
+                    if (sender.equals(result.getString(1))) {
+                        fromSender++;
+                    }
+                }
+            }
+        }
+        Delivery delivery = total >= limits.maxMessages() ? Delivery.MAILBOX_FULL
+                : fromSender >= limits.maxPerSender() ? Delivery.SENDER_LIMIT : Delivery.SENT;
+        if (delivery == Delivery.SENT) {
+            try (PreparedStatement statement = connection.prepareStatement("INSERT INTO " + table
+                    + " (letter_id, recipient_id, sender_id, sender_name, sent_at, body, is_read)"
+                    + " VALUES (?, ?, ?, ?, ?, ?, ?)")) {
+                statement.setString(1, letter.id().toString());
+                statement.setString(2, letter.recipient().toString());
+                statement.setString(3, sender);
+                statement.setString(4, letter.senderName());
+                statement.setLong(5, letter.sent().toEpochMilli());
+                statement.setString(6, letter.text());
+                statement.setBoolean(7, letter.read());
+                statement.executeUpdate();
+            }
+        }
+        return delivery;
     }
 
     @Override
@@ -204,14 +209,6 @@ public final class MariaDbMailStore implements MailStore {
             statement.setString(1, recipient.toString());
             statement.setLong(2, cutoff.toEpochMilli());
             statement.executeUpdate();
-        }
-    }
-
-    private static void rollback(Connection connection, Exception failure) {
-        try {
-            connection.rollback();
-        } catch (SQLException rollback) {
-            failure.addSuppressed(rollback);
         }
     }
 

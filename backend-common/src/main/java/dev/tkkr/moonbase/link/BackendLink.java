@@ -27,6 +27,17 @@ public final class BackendLink implements AutoCloseable {
     private final HttpClient client;
     private final ScheduledExecutorService executor;
     private volatile Snapshot snapshot;
+    private final java.util.concurrent.CountDownLatch firstPoll = new java.util.concurrent.CountDownLatch(1);
+
+    /** A bounded wait for early data pack discovery, before gameplay starts. */
+    public BackendSettings initialSettings() {
+        try {
+            if (networked) firstPoll.await(5, TimeUnit.SECONDS);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+        }
+        return settings();
+    }
     private record Report(byte[] bytes, String revision) {
         Report(byte[] bytes) {
             this(bytes, ConfigRequest.revision(bytes));
@@ -118,6 +129,8 @@ public final class BackendLink implements AutoCloseable {
                     }
                 } catch (InterruptedException stopped) {
                     Thread.currentThread().interrupt();
+                } finally {
+                    firstPoll.countDown();
                 }
             }
         }, 0, 3, TimeUnit.SECONDS);

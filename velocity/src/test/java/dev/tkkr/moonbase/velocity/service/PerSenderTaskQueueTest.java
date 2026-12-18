@@ -1,5 +1,6 @@
 package dev.tkkr.moonbase.velocity.service;
 
+import dev.tkkr.moonbase.MutableClock;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
@@ -7,11 +8,11 @@ import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.CompletionStage;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
-import java.time.ZoneId;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -98,11 +99,7 @@ class PerSenderTaskQueueTest {
         queue.submit(sender, () -> CompletableFuture.completedFuture("waiting"));
         var rejected = queue.submit(sender, () -> CompletableFuture.completedFuture("overflow"));
 
-        CompletionException error = assertThrows(CompletionException.class,
-                () -> rejected.toCompletableFuture().join());
-        PerSenderTaskQueue.QueueRejectedException cause = assertInstanceOf(
-                PerSenderTaskQueue.QueueRejectedException.class, error.getCause());
-        assertEquals(PerSenderTaskQueue.RejectionReason.FULL, cause.reason());
+        assertRejected(rejected, PerSenderTaskQueue.RejectionReason.FULL);
         gate.complete("first");
     }
 
@@ -114,7 +111,10 @@ class PerSenderTaskQueueTest {
         CompletableFuture<String> gate = new CompletableFuture<>();
         AtomicBoolean staleOperationStarted = new AtomicBoolean();
 
-        queue.submit(sender, () -> gate);
+        queue.submit(sender, lease -> {
+            assertTrue(lease.commit());
+            return gate;
+        });
         var stale = queue.submit(sender, () -> {
             staleOperationStarted.set(true);
             return CompletableFuture.completedFuture("stale");
@@ -122,11 +122,7 @@ class PerSenderTaskQueueTest {
         clock.advance(Duration.ofSeconds(2));
         gate.complete("first");
 
-        CompletionException error = assertThrows(CompletionException.class,
-                () -> stale.toCompletableFuture().join());
-        PerSenderTaskQueue.QueueRejectedException cause = assertInstanceOf(
-                PerSenderTaskQueue.QueueRejectedException.class, error.getCause());
-        assertEquals(PerSenderTaskQueue.RejectionReason.EXPIRED, cause.reason());
+        assertRejected(stale, PerSenderTaskQueue.RejectionReason.EXPIRED);
         assertFalse(staleOperationStarted.get());
     }
 
@@ -148,9 +144,7 @@ class PerSenderTaskQueueTest {
             return secondGate;
         });
         assertTrue(started.get(3, java.util.concurrent.TimeUnit.SECONDS));
-        var failure = assertThrows(CompletionException.class, first::join);
-        assertEquals(PerSenderTaskQueue.RejectionReason.EXPIRED,
-                assertInstanceOf(PerSenderTaskQueue.QueueRejectedException.class, failure.getCause()).reason());
+        assertRejected(first, PerSenderTaskQueue.RejectionReason.EXPIRED);
         var third = queue.submit(sender, () -> CompletableFuture.completedFuture("third"));
         gate.complete("late");
         assertFalse(delivered.get());
@@ -160,18 +154,36 @@ class PerSenderTaskQueueTest {
         assertEquals("third", third.toCompletableFuture().join());
     }
 
+    private static void assertRejected(CompletionStage<?> result, PerSenderTaskQueue.RejectionReason reason) {
+        var failure = assertThrows(CompletionException.class, result.toCompletableFuture()::join);
+        assertEquals(reason, assertInstanceOf(PerSenderTaskQueue.QueueRejectedException.class, failure.getCause()).reason());
+    }
+
     @Test
-    void committedWorkRunsPastTheDeadline() throws Exception {
-        var queue = new PerSenderTaskQueue(2, Duration.ofMillis(100), Clock.systemUTC());
+    void lateCommitIsRejectedEvenWhenTheTimerHasNotRun() {
+        var clock = new MutableClock(Instant.EPOCH);
+        var queue = new PerSenderTaskQueue(2, Duration.ofSeconds(5), clock);
+        var delivered = new AtomicBoolean();
+        var first = queue.submit(UUID.randomUUID(), lease -> {
+            clock.advance(5);
+            delivered.set(lease.commit());
+            return CompletableFuture.completedFuture("late");
+        });
+        assertFalse(delivered.get());
+        assertRejected(first, PerSenderTaskQueue.RejectionReason.EXPIRED);
+    }
+
+    @Test
+    void committedWorkRunsPastTheDeadline() {
+        var clock = new MutableClock(Instant.EPOCH);
+        var queue = new PerSenderTaskQueue(2, Duration.ofSeconds(5), clock);
         UUID sender = UUID.randomUUID();
         var publish = new CompletableFuture<String>();
-        var committed = new CompletableFuture<Boolean>();
         var first = queue.submit(sender, lease -> {
-            committed.complete(lease.commit());
+            assertTrue(lease.commit());
             return publish;
         }).toCompletableFuture();
-        assertTrue(committed.get(1, java.util.concurrent.TimeUnit.SECONDS));
-        Thread.sleep(300);
+        clock.advance(6);
         assertFalse(first.isDone());
         // Committed work still holds the sender's place in line.
         var second = queue.submit(sender, () -> CompletableFuture.completedFuture("second")).toCompletableFuture();
@@ -179,32 +191,5 @@ class PerSenderTaskQueueTest {
         publish.complete("delivered");
         assertEquals("delivered", first.join());
         assertEquals("second", second.join());
-    }
-
-    private static final class MutableClock extends Clock {
-        private Instant current;
-
-        private MutableClock(Instant current) {
-            this.current = current;
-        }
-
-        private void advance(Duration duration) {
-            current = current.plus(duration);
-        }
-
-        @Override
-        public ZoneId getZone() {
-            return ZoneId.of("UTC");
-        }
-
-        @Override
-        public Clock withZone(ZoneId zone) {
-            return this;
-        }
-
-        @Override
-        public Instant instant() {
-            return current;
-        }
     }
 }

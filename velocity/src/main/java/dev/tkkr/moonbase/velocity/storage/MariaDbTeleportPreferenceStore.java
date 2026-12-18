@@ -24,7 +24,7 @@ import java.util.concurrent.TimeUnit;
 
 /**
  * Teleport preferences shared by every proxy that uses the same MariaDB database. Settings are read when a player
- * joins this proxy and kept until they leave; only the proxy a player is connected to changes them.
+ * joins this proxy. Removing a friendship can revoke an individual grant from another proxy.
  */
 public final class MariaDbTeleportPreferenceStore implements TeleportPreferenceStore {
     @FunctionalInterface
@@ -76,6 +76,20 @@ public final class MariaDbTeleportPreferenceStore implements TeleportPreferenceS
     }
 
     @Override
+    public CompletionStage<Boolean> accepts(UUID player, UUID requester, boolean here) {
+        Session session = sessions.get(player);
+        if (session == null) return CompletableFuture.completedFuture(false);
+        Preference cached = session.preference;
+        // Only an individual grant can be revoked remotely while its owner stays connected.
+        boolean accepted = cached.accepts(requester, here);
+        if (!accepted || cached.autoAccept()) return CompletableFuture.completedFuture(accepted);
+        return supply(connection -> {
+            session.preference = read(connection, player);
+            return sessions.get(player) == session && session.preference.accepts(requester, here);
+        });
+    }
+
+    @Override
     public CompletionStage<Void> trust(UUID player, UUID target, boolean allow) {
         return change(player, current -> current.trust(target, allow)).thenAccept(saved -> {});
     }
@@ -107,9 +121,19 @@ public final class MariaDbTeleportPreferenceStore implements TeleportPreferenceS
     private CompletionStage<Preference> change(UUID player, java.util.function.UnaryOperator<Preference> change) {
         Session session = sessions.get(player);
         return supply(connection -> {
-            Preference current = read(connection, player);
-            Preference replacement = change.apply(current);
-            if (!replacement.equals(current)) save(connection, player, replacement);
+            // Serialize a remote revocation with local changes, even on the first write for this player.
+            Preference replacement = MariaDbTransaction.run(connection, tx -> {
+                try (var lock = tx.prepareStatement("INSERT INTO " + table
+                        + " (player_id, auto_accept, teleport_enabled, updated_at) VALUES (?, FALSE, TRUE, 0)"
+                        + " ON DUPLICATE KEY UPDATE player_id = player_id")) {
+                    lock.setString(1, player.toString());
+                    lock.executeUpdate();
+                }
+                Preference current = read(tx, player);
+                Preference next = change.apply(current);
+                if (!next.equals(current) || next.equals(TeleportPreferences.DEFAULT)) save(tx, player, next);
+                return next;
+            });
             if (session != null) session.preference = replacement;
             return replacement;
         });
@@ -124,17 +148,14 @@ public final class MariaDbTeleportPreferenceStore implements TeleportPreferenceS
             }
         } else {
             try (PreparedStatement statement = connection.prepareStatement("""
-                    INSERT INTO %s (player_id, auto_accept, teleport_enabled, updated_at, trusted)
-                    VALUES (?, ?, ?, ?, ?)
-                    ON DUPLICATE KEY UPDATE auto_accept = VALUE(auto_accept),
-                        teleport_enabled = VALUE(teleport_enabled), updated_at = VALUE(updated_at),
-                        trusted = VALUE(trusted)
+                    UPDATE %s SET auto_accept = ?, teleport_enabled = ?, updated_at = ?, trusted = ?
+                    WHERE player_id = ?
                     """.formatted(table))) {
-                statement.setString(1, player.toString());
-                statement.setBoolean(2, replacement.autoAccept());
-                statement.setBoolean(3, replacement.enabled());
-                statement.setLong(4, System.currentTimeMillis());
-                statement.setString(5, replacement.encodeTrusted());
+                statement.setBoolean(1, replacement.autoAccept());
+                statement.setBoolean(2, replacement.enabled());
+                statement.setLong(3, System.currentTimeMillis());
+                statement.setString(4, replacement.encodeTrusted());
+                statement.setString(5, player.toString());
                 statement.executeUpdate();
             }
         }

@@ -1,5 +1,7 @@
 package dev.tkkr.moonbase.utility;
 
+import dev.tkkr.moonbase.core.service.RequestAudience;
+
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -109,9 +111,8 @@ public final class CommandSyntax {
             Map.entry("give", List.of(Slot.of("player", Kind.PLAYER), Slot.of("item", Kind.ITEM),
                     Slot.of("amount", Kind.VALUE))),
             Map.entry("item", List.of(Slot.of("item", Kind.ITEM), Slot.of("amount", Kind.VALUE))),
-            Map.entry("settings", List.of(Slot.choice("setting", "notifications", "dmtoggle", "invites", "highlights", "sounds",
-                    "joins", "leaves", "deaths", "advancements", "groups", "ignored", "tptoggle", "tpauto", "trusted", "fullbright"),
-                    Slot.of("value", Kind.VALUE), Slot.of("selection", Kind.VALUE))),
+            Map.entry("back", List.of(Slot.of("confirmation", Kind.VALUE))),
+            Map.entry("bed", List.of(Slot.of("confirmation", Kind.VALUE))),
             Map.entry("discord", List.of(Slot.choice("action", "link", "unlink"))),
             Map.entry("staff", List.of(Slot.choice("control", "vanish", "socialspy"), Slot.choice("state", "on", "off"))),
             Map.entry("itemdb", List.of(Slot.of("item", Kind.ITEM))),
@@ -190,6 +191,7 @@ public final class CommandSyntax {
      * a literal, so clients show {@code /group invite <player>} rather than one argument list shared by every action.
      */
     private static final Map<String, Map<String, List<Slot>>> BRANCHES = Map.of(
+            "settings", settings(),
             "mail", ordered(
                     Map.entry("read", List.of(Slot.of("page", Kind.VALUE))),
                     Map.entry("send", List.of(PLAYER, Slot.of("message", Kind.TEXT))),
@@ -237,6 +239,35 @@ public final class CommandSyntax {
             Map.entry("leave", List.of()),
             Map.entry("chat", List.of(Slot.of("message", Kind.TEXT)))));
 
+    private static Map<String, List<Slot>> settings() {
+        var entries = new java.util.LinkedHashMap<String, List<Slot>>();
+        for (String key : List.of("text", "chat", "gameplay", "friends-settings", "teleport-settings", "notifications")) {
+            entries.put(key, List.of());
+        }
+        var toggle = new Slot("state", Kind.CHOICE, TOGGLE);
+        entries.put("textmode", List.of(toggle));
+        for (var form : SettingsPanel.FORMS.values()) {
+            for (String key : form) {
+                entries.put(key, List.of(RequestAudience.supports(key)
+                        ? Slot.choice("audience", "anyone", "friends", "group", "both", "off", "on") : toggle));
+            }
+        }
+        entries.put("timeout", List.of(Slot.choice("minutes", "reset")));
+        entries.put("threshold", List.of(Slot.choice("percent", "reset")));
+        SettingsPanel.CYCLES.forEach((key, choices) -> entries.put(key, List.of(new Slot("value", Kind.CHOICE,
+                choices.stream().map(choice -> choice.toLowerCase(Locale.ROOT)).toList()))));
+        entries.put("channels", List.of(Slot.of("channel", Kind.VALUE), toggle));
+        entries.put("groups", List.of(Slot.of("group", Kind.VALUE), toggle));
+        entries.put("trusted", List.of(Slot.choice("action|page", "add", "remove"), Slot.of("player", Kind.VALUE)));
+        entries.put("ignored", List.of(Slot.choice("action|page", "remove"), Slot.of("player", Kind.VALUE)));
+        entries.put("friends", List.of(Slot.choice("action", "list", "available", "request", "received", "sent",
+                "previous", "accept", "decline", "cancel", "forget", "view", "trust", "untrust", "remove"),
+                Slot.of("player|page", Kind.VALUE), Slot.of("confirmation", Kind.VALUE)));
+        entries.put("invite", List.of(Slot.of("group", Kind.VALUE), Slot.choice("action|page", "send"), Slot.of("player", Kind.VALUE)));
+        entries.put("teleport", List.of(Slot.of("page", Kind.VALUE)));
+        return java.util.Collections.unmodifiableMap(entries);
+    }
+
     /**
      * Commands whose first argument names another command, which takes that command's own arguments. Velocity builds
      * its {@code /moonbase} subcommands from the commands it registers instead.
@@ -252,7 +283,7 @@ public final class CommandSyntax {
             Map.entry("mail", "mail")));
 
     /** Commands that take no arguments at all. Anything not listed here or in {@link #SLOTS} keeps a free-form tail. */
-    private static final Set<String> NO_ARGUMENTS = Set.of("doctor", "reload", "back", "bed", "top", "bottom", "jump", "list",
+    private static final Set<String> NO_ARGUMENTS = Set.of("doctor", "reload", "top", "bottom", "jump", "list",
             "near", "motd", "rules", "help", "repair", "more", "hat", "serverinfo", "compass", "depth", "dmtoggle",
             "enderchest", "workbench", "anvil", "grindstone", "stonecutter", "cartographytable", "smithingtable", "loom",
             "wastebin", "suicide", "kittycannon", "powertooltoggle");

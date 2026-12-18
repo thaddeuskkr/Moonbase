@@ -17,11 +17,19 @@ public record GroupHome(UUID group, boolean manager, String command, String name
 
     public static GroupHome of(GroupMembership membership, String[] args) {
         String command = args[0].toLowerCase(Locale.ROOT);
-        if (args.length > 2) {
+        // A confirmation for a previous selection cannot send the player to another group's home.
+        boolean confirmed = command.equals("home") && args.length == 3
+                && args[2].equals("!confirm-" + membership.group().id());
+        if (args.length > 2 && !confirmed) {
             throw new IllegalArgumentException("Unexpected arguments");
         }
         return new GroupHome(membership.group().id(), membership.role() != GroupRole.MEMBER, command,
-                args.length == 2 ? args[1].toLowerCase(Locale.ROOT) : command.equals("homes") ? "1" : "home");
+                args.length >= 2 ? args[1].toLowerCase(Locale.ROOT) : command.equals("homes") ? "1" : "home");
+    }
+
+    public TravelDialogs.Confirmation confirmation() {
+        return new TravelDialogs.Confirmation("Teleport to group home " + name + "?",
+                "/moonbase:group home " + name + " !confirm-" + group);
     }
 
     public String encode() {

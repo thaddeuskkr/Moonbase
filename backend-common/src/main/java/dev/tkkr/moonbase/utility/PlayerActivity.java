@@ -1,9 +1,10 @@
 package dev.tkkr.moonbase.utility;
 
+import dev.tkkr.moonbase.core.service.AtomicFiles;
+
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -16,7 +17,13 @@ import java.util.UUID;
 /** Tracks time spent connected to a game server, splitting sessions on backend changes. */
 public final class PlayerActivity {
     public record View(UUID id, String name, String server, Instant lastSeen, boolean online,
-                       Map<String, Long> serverMillis, boolean hidden, View lastVisible, Map<String, Long> days) {
+                       Map<String, Long> serverMillis, boolean hidden, View lastVisible, Map<String, Long> days,
+                       PlayerStats stats) {
+        public View(UUID id, String name, String server, Instant lastSeen, boolean online,
+                    Map<String, Long> serverMillis, boolean hidden, View lastVisible, Map<String, Long> days) {
+            this(id, name, server, lastSeen, online, serverMillis, hidden, lastVisible, days, null);
+        }
+
         public View {
             days = days == null ? Map.of() : Map.copyOf(days);
         }
@@ -28,7 +35,7 @@ public final class PlayerActivity {
 
         /** Returns only activity visible before vanish, or null if there was no public session. */
         public View offline() {
-            return hidden ? lastVisible : new View(id, name, server, lastSeen, false, serverMillis, false, null, days);
+            return hidden ? lastVisible : new View(id, name, server, lastSeen, false, serverMillis, false, null, days, stats);
         }
 
         /** Select the logout record without exposing an online player's current backend. */
@@ -147,6 +154,7 @@ public final class PlayerActivity {
         Object session;
         boolean hidden;
         View lastVisible;
+        PlayerStats stats;
     }
 
     private final Clock clock;
@@ -178,6 +186,7 @@ public final class PlayerActivity {
                     field = field.substring("visible.".length());
                 }
                 switch (field) {
+                    case "stats" -> entry.stats = PlayerStats.decode(value);
                     case "hidden" -> entry.hidden = Boolean.parseBoolean(value);
                     case "name" -> entry.name = value;
                     case "server" -> entry.server = value;
@@ -202,7 +211,7 @@ public final class PlayerActivity {
                 Entry snapshot = snapshots.get(id);
                 if (snapshot != null) {
                     entry.lastVisible = new View(id, snapshot.name, snapshot.server, snapshot.lastSeen, false,
-                            Map.copyOf(snapshot.totals), false, null, snapshot.days);
+                            Map.copyOf(snapshot.totals), false, null, snapshot.days, snapshot.stats);
                 }
                 names.merge(key(entry.name), id, (first, second) ->
                         entries.get(first).lastSeen.isAfter(entries.get(second).lastSeen) ? first : second);
@@ -224,20 +233,30 @@ public final class PlayerActivity {
         }
         Instant now = clock.instant();
         if (entry.session != session) {
-            entry.lastVisible = hidden && entry.name != null ? find(id).offline() : null;
+            // A replacement login can arrive before the old disconnect.
+            if (entry.session != null) finish(entry, now);
+            entry.lastVisible = hidden && entry.name != null ? view(id, entry, now).offline() : null;
             entry.hidden = hidden;
+        } else {
+            settle(entry, now);
         }
-        settle(entry, now);
         if (entry.name != null) {
             names.remove(key(entry.name), id);
         }
         names.put(key(name), id);
         entry.name = name;
+        if (!server.equals(entry.server)) entry.stats = null;
         entry.server = server;
         entry.lastSeen = now;
         entry.started = now;
         entry.session = session;
         dirty = true;
+    }
+
+    public synchronized void sample(UUID id, Object session, String server, PlayerStats stats) {
+        Entry entry = entries.get(id);
+        if (entry == null || entry.session != session || entry.hidden || !server.equals(entry.server)) return;
+        entry.stats = stats;
     }
 
     /** Freeze the public logout record while continuing to account for the real session. */
@@ -246,9 +265,7 @@ public final class PlayerActivity {
         if (entry == null || entry.session == null || entry.hidden == hidden) {
             return;
         }
-        View current = find(id);
-        entry.lastVisible = hidden ? new View(id, entry.name, entry.server, clock.instant(), false,
-                current.serverMillis(), false, null, current.days()) : null;
+        entry.lastVisible = hidden ? find(id).offline() : null;
         entry.hidden = hidden;
         dirty = true;
     }
@@ -281,7 +298,7 @@ public final class PlayerActivity {
             var days = new HashMap<>(visible.days());
             if (days.keySet().removeIf(day -> day.compareTo(cutoff) < 0)) {
                 entry.lastVisible = new View(visible.id(), visible.name(), visible.server(), visible.lastSeen(),
-                        false, visible.serverMillis(), false, null, days);
+                        false, visible.serverMillis(), false, null, days, visible.stats());
                 dirty = true;
             }
         }
@@ -302,7 +319,8 @@ public final class PlayerActivity {
             PlaytimePeriod.add(days, entry.started, now);
             totals.merge(entry.server, PlaytimePeriod.elapsed(entry.started, now), Long::sum);
         }
-        return new View(id, entry.name, entry.server, entry.lastSeen, online, Map.copyOf(totals), entry.hidden, entry.lastVisible, days);
+        return new View(id, entry.name, entry.server, online ? now : entry.lastSeen, online,
+                Map.copyOf(totals), entry.hidden, entry.lastVisible, days, entry.stats);
     }
 
     /** Returns every recorded player, for importing this file into another store. */
@@ -339,7 +357,7 @@ public final class PlayerActivity {
                 return;
             }
             try {
-                write(data);
+                AtomicFiles.store(file, data, "Moonbase player activity");
             } catch (IOException failure) {
                 synchronized (this) {
                     dirty = true;
@@ -371,6 +389,7 @@ public final class PlayerActivity {
                 View visible = entry.lastVisible;
                 if (visible != null) {
                     data.setProperty(id + ".visible.name", visible.name());
+                    if (visible.stats() != null) data.setProperty(id + ".visible.stats", visible.stats().encode());
                     data.setProperty(id + ".visible.server", visible.server());
                     data.setProperty(id + ".visible.seen", Long.toString(visible.lastSeen().toEpochMilli()));
                     visible.days().forEach((day, millis) -> data.setProperty(id + ".visible.day." + day, millis.toString()));
@@ -379,6 +398,7 @@ public final class PlayerActivity {
                 }
             }
             data.setProperty(id + ".name", entry.name);
+            if (entry.stats != null) data.setProperty(id + ".stats", entry.stats.encode());
             data.setProperty(id + ".server", entry.server);
             data.setProperty(id + ".seen", Long.toString((online ? now : entry.lastSeen).toEpochMilli()));
             Map<String, Long> days = new HashMap<>(entry.days);
@@ -394,20 +414,6 @@ public final class PlayerActivity {
         });
         dirty = false;
         return data;
-    }
-
-    private void write(Properties data) throws IOException {
-        Path directory = file.toAbsolutePath().getParent();
-        Files.createDirectories(directory);
-        Path temporary = Files.createTempFile(directory, ".activity-", ".tmp");
-        try {
-            try (var writer = Files.newBufferedWriter(temporary)) {
-                data.store(writer, "Moonbase player activity");
-            }
-            Files.move(temporary, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-        } finally {
-            Files.deleteIfExists(temporary);
-        }
     }
 
     private void finish(Entry entry, Instant now) {

@@ -1,9 +1,10 @@
 package dev.tkkr.moonbase.utility;
 
+import dev.tkkr.moonbase.core.service.AtomicFiles;
+
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
@@ -59,6 +60,14 @@ public final class PowerTools {
 
     public Map<String, String> activeForPlayer(UUID id) {
         return paused.contains(id) ? Map.of() : forPlayer(id);
+    }
+
+    public boolean enabled(UUID id) {
+        return !paused.contains(id);
+    }
+
+    public synchronized void setEnabled(UUID id, boolean enabled) throws IOException {
+        if (enabled(id) != enabled) save(id, forPlayer(id), !enabled);
     }
 
     public synchronized void toggle(UUID id, ActivityCommands.Messages messages) throws IOException {
@@ -144,15 +153,7 @@ public final class PowerTools {
             }
         });
         tools.forEach((item, command) -> data.setProperty(id + "/" + item, command));
-        Path temp = Files.createTempFile(file.getParent(), "powertools", ".tmp");
-        try {
-            try (var writer = Files.newBufferedWriter(temp)) {
-                data.store(writer, "Moonbase power tools");
-            }
-            Files.move(temp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-        } finally {
-            Files.deleteIfExists(temp);
-        }
+        AtomicFiles.store(file, data, "Moonbase power tools");
         if (pause) {
             paused.add(id);
         } else {

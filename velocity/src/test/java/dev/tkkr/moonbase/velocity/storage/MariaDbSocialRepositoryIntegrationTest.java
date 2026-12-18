@@ -2,6 +2,8 @@ package dev.tkkr.moonbase.velocity.storage;
 
 import dev.tkkr.moonbase.core.model.ChannelDefinition;
 import dev.tkkr.moonbase.core.model.ChannelScope;
+import dev.tkkr.moonbase.core.service.Friendship;
+import dev.tkkr.moonbase.core.service.RequestAudience;
 import dev.tkkr.moonbase.core.service.ChannelRegistry;
 import dev.tkkr.moonbase.velocity.state.PlayerStateService;
 import dev.tkkr.moonbase.core.model.GroupException;
@@ -9,9 +11,6 @@ import dev.tkkr.moonbase.core.model.GroupAction;
 import dev.tkkr.moonbase.core.model.GroupFailure;
 import dev.tkkr.moonbase.core.model.GroupVisibility;
 import dev.tkkr.moonbase.core.service.GroupChannels;
-import dev.tkkr.moonbase.velocity.config.AppConfig;
-import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.sql.Connection;
@@ -29,48 +28,29 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
-/** Runs only when the MOONBASE_TEST_MARIADB_* environment variables are supplied. */
-class MariaDbSocialRepositoryIntegrationTest {
-    private AppConfig.MariaDb config;
-    private MariaDbSocialRepository repository;
-
-    @BeforeEach
-    void connect() throws Exception {
-        String jdbcUrl = System.getenv("MOONBASE_TEST_MARIADB_URL");
-        assumeTrue(jdbcUrl != null && !jdbcUrl.isBlank(),
-                "MariaDB integration environment is not configured");
-        config = new AppConfig.MariaDb();
-        config.jdbcUrl = jdbcUrl;
-        config.username = requiredEnvironment("MOONBASE_TEST_MARIADB_USERNAME");
-        config.password = requiredEnvironment("MOONBASE_TEST_MARIADB_PASSWORD");
-        config.tablePrefix = "moonbase_it_" + UUID.randomUUID().toString().substring(0, 8);
-        config.maximumPoolSize = 4;
-        config.minimumIdle = 0;
-        config.workerThreads = 4;
-        config.maxQueuedOperations = 64;
+class MariaDbSocialRepositoryIntegrationTest extends MariaDbIntegrationTest {
+    @Test
+    void friendsAreAtomicAndMigrationPreservesOnlyReciprocalGrants() throws Exception {
+        GroupManagementTest.checkFriends(repository);
+        UUID a = UUID.randomUUID(), b = UUID.randomUUID(), c = UUID.randomUUID();
+        var send = repository.friendship(a, b, Friendship.REQUEST);
+        var reverse = repository.friendship(b, a, Friendship.REQUEST);
+        assertEquals(Set.of(Friendship.Result.CHANGED, Friendship.Result.PENDING),
+                Set.of(send.toCompletableFuture().join(), reverse.toCompletableFuture().join()));
+        boolean incoming = Friendship.ListKind.RECEIVED.players(repository.preferences(a).toCompletableFuture().join()).contains(b);
+        repository.friendship(incoming ? a : b, incoming ? b : a, Friendship.ACCEPT).toCompletableFuture().join();
+        repository.close();
+        try (var connection = DriverManager.getConnection(config.jdbcUrl, config.username, config.password);
+             var statement = connection.prepareStatement("INSERT INTO " + config.tablePrefix + "_preferences VALUES (?, ?, TRUE)")) {
+            statement.setString(1, a.toString());
+            statement.setString(2, "friend-" + c);
+            statement.executeUpdate();
+        }
         repository = new MariaDbSocialRepository(config, "global");
-    }
-
-    @AfterEach
-    void disconnectAndDropTemporaryTables() throws Exception {
-        if (repository != null) {
-            repository.close();
-        }
-        if (config == null) {
-            return;
-        }
-        try (Connection connection = DriverManager.getConnection(
-                config.jdbcUrl, config.username, config.password);
-             Statement statement = connection.createStatement()) {
-            for (String suffix : List.of(
-                    "preferences", "group_bans", "group_invites", "group_members", "ignores", "groups", "player_settings",
-                    "players")) {
-                statement.executeUpdate("DROP TABLE IF EXISTS `"
-                        + config.tablePrefix + "_" + suffix + "`");
-            }
-        }
+        var prefs = repository.preferences(a).toCompletableFuture().join();
+        assertEquals(Set.of(c), Friendship.ListKind.PREVIOUS.players(prefs));
+        assertEquals(Set.of(b), Friendship.ListKind.FRIENDS.players(prefs));
     }
 
     @Test
@@ -96,7 +76,19 @@ class MariaDbSocialRepositoryIntegrationTest {
             }
             assertTrue(states.publicGroup(member).toCompletableFuture().join().isPresent());
             assertTrue(states.groupState(member).toCompletableFuture().join().isPresent());
+            states.setAudience(owner, "visits", RequestAudience.GROUP).toCompletableFuture().join();
+            states.setAudience(owner, "summons", RequestAudience.FRIENDS).toCompletableFuture().join();
+            var directions = states.teleportFilter(member, List.of(owner)).toCompletableFuture().join();
+            assertTrue(directions.test(owner, "visits"));
+            assertFalse(directions.test(owner, "summons"));
             repository.manage(owner, group.id(), GroupAction.KICK, member, null).toCompletableFuture().join();
+            repository.friendship(member, owner, Friendship.REQUEST).toCompletableFuture().join();
+            repository.friendship(owner, member, Friendship.ACCEPT).toCompletableFuture().join();
+            directions = states.teleportFilter(member, List.of(owner)).toCompletableFuture().join();
+            assertFalse(directions.test(owner, "visits"));
+            assertTrue(directions.test(owner, "summons"));
+            repository.friendship(member, owner, Friendship.REMOVE).toCompletableFuture().join();
+            assertFalse(states.teleportFilter(member, List.of(owner)).toCompletableFuture().join().test(owner, "summons"));
             assertTrue(states.groupState(member, group.id()).toCompletableFuture().join().isEmpty());
             assertTrue(states.publicGroup(member).toCompletableFuture().join().isEmpty());
             assertEquals(Set.of(owner), states.groupState(owner).toCompletableFuture().join().orElseThrow().members());
@@ -256,11 +248,5 @@ class MariaDbSocialRepositoryIntegrationTest {
         assertEquals(GroupFailure.ALREADY_MEMBER,
                 assertInstanceOf(GroupException.class, loser.getCause()).failure());
         assertTrue(repository.groupForMember(joiningPlayer).toCompletableFuture().join().isPresent());
-    }
-
-    private static String requiredEnvironment(String name) {
-        String value = System.getenv(name);
-        assumeTrue(value != null && !value.isBlank(), name + " is not configured");
-        return value;
     }
 }

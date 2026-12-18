@@ -1,5 +1,6 @@
 package dev.tkkr.moonbase.velocity.storage;
 
+import dev.tkkr.moonbase.utility.PlayerStats;
 import dev.tkkr.moonbase.utility.PlayerActivity;
 
 import java.io.IOException;
@@ -23,6 +24,11 @@ public final class FileActivityStore implements ActivityStore {
     @Override
     public void disconnect(UUID id, Object session) {
         activity.disconnect(id, session);
+    }
+
+    @Override
+    public void sample(UUID id, Object session, String server, PlayerStats stats) {
+        activity.sample(id, session, server, stats);
     }
 
     @Override

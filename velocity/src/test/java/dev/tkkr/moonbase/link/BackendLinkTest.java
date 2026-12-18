@@ -249,6 +249,7 @@ class BackendLinkTest {
         values.setProperty("mail.expiry-days", "0");
         values.setProperty("mail.send-cooldown-seconds", "60");
         values.setProperty("afk-seconds", "17");
+        values.setProperty("combat-log-seconds", "27");
         values.setProperty("timezone", "Asia/Singapore");
         values.setProperty("playtime-top-page-size", "15");
         var utilities = dev.tkkr.moonbase.utility.UtilitySettings.read(values);
@@ -267,6 +268,7 @@ class BackendLinkTest {
         assertEquals(new dev.tkkr.moonbase.utility.UtilitySettings.Mail(20, 4, 0, 60), decoded.utilities().mail());
         assertEquals("Asia/Singapore", decoded.utilities().timezone().getId());
         assertEquals(17, decoded.utilities().afkSeconds());
+        assertEquals(27, decoded.utilities().combatLogSeconds());
         assertEquals(15, decoded.utilities().playtimeTopPageSize());
     }
 

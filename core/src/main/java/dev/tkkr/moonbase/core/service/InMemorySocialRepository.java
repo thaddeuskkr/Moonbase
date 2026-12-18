@@ -76,7 +76,17 @@ public class InMemorySocialRepository implements SocialRepository {
         invites.putAll(snapshot.invites());
         ignores.putAll(snapshot.ignores());
         if (snapshot.preferences() != null) {
-            snapshot.preferences().forEach((id, values) -> preferences.put(id, Map.copyOf(values)));
+            // Previous versions let either player add a contact without asking. Preserve only mutual grants.
+            snapshot.preferences().forEach((id, values) -> {
+                var migrated = new HashMap<>(values);
+                for (UUID other : RequestAudience.friends(values)) {
+                    if (!snapshot.preferences().getOrDefault(other, Map.of()).getOrDefault(RequestAudience.friend(id), false)) {
+                        migrated.remove(RequestAudience.friend(other));
+                        migrated.put(Friendship.ListKind.PREVIOUS.key(other), true);
+                    }
+                }
+                preferences.put(id, Map.copyOf(migrated));
+            });
         }
         if (snapshot.invitesDisabled() != null) {
             invitesDisabled.addAll(snapshot.invitesDisabled());
@@ -178,22 +188,27 @@ public class InMemorySocialRepository implements SocialRepository {
     }
 
     @Override
-    public synchronized CompletionStage<Group> createGroup(
+    public CompletionStage<Group> createGroup(
             UUID ownerId,
             String name,
             GroupVisibility visibility,
             String password
     ) {
+        String normalizedName = GroupNames.normalize(name);
+        String passwordHash = visibility.requiresPassword() ? GroupPasswords.hash(password) : null;
+        return insertGroup(ownerId, name, visibility, normalizedName, passwordHash);
+    }
+
+    private synchronized CompletionStage<Group> insertGroup(UUID ownerId, String name, GroupVisibility visibility,
+                                                            String normalizedName, String passwordHash) {
         try {
             GroupAction.checkCapacity(all(ownerId), true, true);
         } catch (GroupException error) {
             return CompletableFuture.failedFuture(error);
         }
-        String normalizedName = GroupNames.normalize(name);
         if (groupNames.containsKey(normalizedName)) {
             return failed(GroupFailure.NAME_TAKEN, "A group with that name already exists");
         }
-        String passwordHash = visibility.requiresPassword() ? GroupPasswords.hash(password) : null;
         Group group = new Group(UUID.randomUUID(), name, normalizedName, ownerId, visibility,
                 passwordHash != null);
         groups.put(group.id(), new StoredGroup(group, passwordHash));
@@ -318,12 +333,35 @@ public class InMemorySocialRepository implements SocialRepository {
     }
 
     @Override
-    public synchronized CompletionStage<Void> setPreference(UUID player, String key, boolean enabled) {
-        var updated = new HashMap<>(preferences.getOrDefault(player, Map.of()));
-        updated.put(key, enabled);
-        preferences.put(player, Map.copyOf(updated));
+    public synchronized CompletionStage<Void> setPreferences(UUID player, Map<String, Boolean> changes) {
+        if (changes.keySet().stream().anyMatch(Friendship::relationship)) {
+            return CompletableFuture.failedFuture(new IllegalArgumentException("Use a two-player friendship action"));
+        }
+        preferences.put(player, Friendship.merge(preferences.getOrDefault(player, Map.of()), changes));
         revision++;
         return completed(null);
+    }
+
+    private boolean ignoredEitherWay(UUID actor, UUID other) {
+        return ignores.getOrDefault(actor, Set.of()).contains(other) || ignores.getOrDefault(other, Set.of()).contains(actor);
+    }
+
+    @Override
+    public synchronized CompletionStage<Set<UUID>> friendRequestTargets(UUID actor, Set<UUID> candidates) {
+        return completed(Friendship.requestTargets(actor, candidates, preferences, other -> ignoredEitherWay(actor, other)));
+    }
+
+    @Override
+    public synchronized CompletionStage<Friendship.Result> friendship(UUID actor, UUID other, Friendship action) {
+        var mine = preferences.getOrDefault(actor, Map.of());
+        var theirs = preferences.getOrDefault(other, Map.of());
+        var result = action.check(actor, other, mine, theirs, ignoredEitherWay(actor, other));
+        if (result == Friendship.Result.CHANGED) {
+            preferences.put(actor, Friendship.merge(mine, action.changes(other, true)));
+            preferences.put(other, Friendship.merge(theirs, action.changes(actor, false)));
+            revision++;
+        }
+        return completed(result);
     }
 
     @Override
@@ -352,18 +390,43 @@ public class InMemorySocialRepository implements SocialRepository {
                 .collect(java.util.stream.Collectors.toUnmodifiableSet()));
     }
 
+    private boolean acceptsInvites(UUID actor, UUID target) {
+        var prefs = preferences.getOrDefault(target, Map.of());
+        return !invitesDisabled.contains(target) && !ignores.getOrDefault(target, Set.of()).contains(actor)
+                && RequestAudience.read(prefs, "invites").allows(prefs, actor, () ->
+                !java.util.Collections.disjoint(memberships.getOrDefault(actor, Map.of()).keySet(),
+                        memberships.getOrDefault(target, Map.of()).keySet()));
+    }
+
+    @Override
+    public synchronized CompletionStage<Set<UUID>> groupInviteTargets(UUID groupId, UUID actor, Set<UUID> candidates, Instant now) {
+        if (!memberships.getOrDefault(actor, Map.of()).containsKey(groupId)) return completed(Set.of());
+        var banned = bans.getOrDefault(groupId, Set.of());
+        var eligible = new HashSet<UUID>();
+        for (UUID target : candidates) {
+            var groups = memberships.getOrDefault(target, Map.of());
+            var pending = invites.get(inviteId(target, groupId));
+            if (!groups.containsKey(groupId) && groups.size() < GroupAction.MAX_MEMBERSHIPS && !banned.contains(target)
+                    && (pending == null || !pending.expiresAt().isAfter(now)) && acceptsInvites(actor, target)) {
+                eligible.add(target);
+            }
+        }
+        return completed(Set.copyOf(eligible));
+    }
+
     @Override
     public synchronized CompletionStage<Void> invite(
             UUID groupId,
             UUID inviterId,
             UUID invitedId,
-            Instant expiresAt
+            Instant expiresAt,
+            Instant requireNewAt
     ) {
         GroupMembership inviter = memberships.getOrDefault(inviterId, Map.of()).get(groupId);
         if (inviter == null || !inviter.group().id().equals(groupId)) {
             return failed(GroupFailure.NOT_MEMBER, "Inviter is not a member of that group");
         }
-        if (invitesDisabled.contains(invitedId) || ignores.getOrDefault(invitedId, Set.of()).contains(inviterId)) {
+        if (!acceptsInvites(inviterId, invitedId)) {
             return failed(GroupFailure.INVITES_DISABLED, "That player is not accepting invitations.");
         }
         if (bans.getOrDefault(groupId, Set.of()).contains(invitedId)) {
@@ -371,6 +434,14 @@ public class InMemorySocialRepository implements SocialRepository {
         }
         if (memberships.getOrDefault(invitedId, Map.of()).containsKey(groupId)) {
             return failed(GroupFailure.ALREADY_MEMBER, "That player is already in this group");
+        }
+        if (requireNewAt != null) {
+            if (memberships.getOrDefault(invitedId, Map.of()).size() >= GroupAction.MAX_MEMBERSHIPS) {
+                return failed(GroupFailure.MEMBER_LIMIT, "That player cannot join another group.");
+            }
+            if (validInvite(invitedId, groupId, requireNewAt) != null) {
+                return failed(GroupFailure.INVALID_TARGET, "That player already has an invitation.");
+            }
         }
         invites.put(inviteId(invitedId, groupId), new Invite(groupId, inviterId, invitedId, expiresAt));
         revision++;

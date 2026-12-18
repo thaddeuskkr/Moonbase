@@ -29,6 +29,23 @@ class SyntaxCommandsTest {
     };
 
     @Test
+    void settingsAndTextConfirmationsReachTheDispatcher() throws Exception {
+        var dispatcher = new CommandDispatcher<CommandSource>();
+        for (String name : List.of("moonbase", "bed", "back", "tpa")) {
+            dispatcher.getRoot().addChild(SyntaxCommands.brigadier(name, name, command).getNode());
+        }
+        var source = source();
+        dispatcher.execute("moonbase settings friends remove Alex confirm", source);
+        dispatcher.execute("moonbase settings visits both", source);
+        dispatcher.execute("moonbase settings invite Crew send Alex", source);
+        dispatcher.execute("bed !confirm", source);
+        dispatcher.execute("back !confirm", source);
+        dispatcher.execute("tpa !confirm Alex", source);
+        assertEquals(List.of("moonbase [settings, friends, remove, Alex, confirm]", "moonbase [settings, visits, both]",
+                "moonbase [settings, invite, Crew, send, Alex]", "bed [!confirm]", "back [!confirm]", "tpa [!confirm, Alex]"), calls);
+    }
+
+    @Test
     void namesArgumentsAndPassesThemToTheCommand() throws Exception {
         var dispatcher = new CommandDispatcher<CommandSource>();
         dispatcher.getRoot().addChild(SyntaxCommands.brigadier("msg", "msg", command).getNode());

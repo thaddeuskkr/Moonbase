@@ -1,6 +1,10 @@
 package dev.tkkr.moonbase.utility;
 
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.ConcurrentHashMap;
 
 public final class UtilityArguments {
     private UtilityArguments() {
@@ -44,6 +48,22 @@ public final class UtilityArguments {
         UtilityCommands.Position at(int x, int y, int z);
     }
 
+    private record Column(int x, int z, int distanceSquared) {}
+
+    // The configured radius is 0–16. Reuse the sorted offsets across players and warmup checks.
+    private static final ConcurrentHashMap<Integer, List<Column>> COLUMNS = new ConcurrentHashMap<>();
+
+    private static List<Column> columns(int radius) {
+        var columns = new ArrayList<Column>();
+        for (int dx = -radius; dx <= radius; dx++) {
+            for (int dz = -radius; dz <= radius; dz++) {
+                columns.add(new Column(dx, dz, dx * dx + dz * dz));
+            }
+        }
+        columns.sort(Comparator.comparingInt(Column::distanceSquared));
+        return List.copyOf(columns);
+    }
+
     /**
      * Finds the safe spot nearest block ({@code x}, {@code y}, {@code z}): checks every column within {@code radius}
      * blocks horizontally, nearest first, at heights within {@code height} blocks of {@code y} and between
@@ -56,35 +76,38 @@ public final class UtilityArguments {
         if (bottom > top) {
             return null;
         }
-        var columns = new java.util.ArrayList<int[]>();
-        for (int dx = -radius; dx <= radius; dx++) {
-            for (int dz = -radius; dz <= radius; dz++) {
-                columns.add(new int[] {dx, dz, dx * dx + dz * dz});
-            }
-        }
-        columns.sort(java.util.Comparator.comparingInt(column -> column[2]));
         UtilityCommands.Position best = null;
         long bestDistance = Long.MAX_VALUE;
-        for (int[] column : columns) {
-            if (column[2] >= bestDistance) {
-                break;
-            }
-            int columnX = x + column[0];
-            int columnZ = z + column[1];
-            int[] found = new int[1];
-            var candidate = nearestLanding(y, bottom, top, candidateY -> {
-                found[0] = candidateY;
-                return spot.at(columnX, candidateY, columnZ);
-            });
+        for (Column column : COLUMNS.computeIfAbsent(radius, UtilityArguments::columns)) {
+            if (column.distanceSquared() >= bestDistance) break;
+            // A tie keeps the earlier column. Skip block checks too far above or below to improve it.
+            int reach = best == null ? height : (int) Math.sqrt(bestDistance - column.distanceSquared() - 1);
+            var candidate = nearestLanding(y, Math.max(bottom, y - reach), Math.min(top, y + reach),
+                    candidateY -> spot.at(x + column.x(), candidateY, z + column.z()));
             if (candidate != null) {
-                long distance = column[2] + (long) (found[0] - y) * (found[0] - y);
-                if (distance < bestDistance) {
-                    best = candidate;
-                    bestDistance = distance;
-                }
+                long dy = (long) Math.floor(candidate.y()) - y;
+                bestDistance = column.distanceSquared() + dy * dy;
+                best = candidate;
             }
         }
         return best;
+    }
+
+    /** Both authorities accept [player] [on|off]. A missing value toggles the current setting. */
+    public record TeleportToggle(String player, Boolean value) {
+        public static TeleportToggle parse(String[] args) {
+            if (args.length == 0) return new TeleportToggle(null, null);
+            Boolean first = toggle(args[0]);
+            if (args.length == 1) return first == null ? new TeleportToggle(args[0], null)
+                    : new TeleportToggle(null, first);
+            if (args.length != 2 || first != null) return null;
+            Boolean value = toggle(args[1]);
+            return value == null ? null : new TeleportToggle(args[0], value);
+        }
+    }
+
+    static Boolean toggle(String value) {
+        return value.equalsIgnoreCase("on") ? Boolean.TRUE : value.equalsIgnoreCase("off") ? Boolean.FALSE : null;
     }
 
     public static int itemCount(String[] args) {
@@ -122,20 +145,20 @@ public final class UtilityArguments {
         }
     }
 
-    public static <T> java.util.List<T> lore(java.util.List<T> existing, String[] args,
+    public static <T> List<T> lore(List<T> existing, String[] args,
                                             java.util.function.Function<String, T> text) {
         if (args.length == 0) {
             return null;
         }
         switch (args[0].toLowerCase(Locale.ROOT)) {
             case "clear" -> {
-                return args.length == 1 ? java.util.List.of() : null;
+                return args.length == 1 ? List.of() : null;
             }
             case "add" -> {
                 if (args.length < 2 || existing.size() >= 32) {
                     return null;
                 }
-                var updated = new java.util.ArrayList<>(existing);
+                var updated = new ArrayList<>(existing);
                 updated.add(text.apply(String.join(" ", java.util.Arrays.copyOfRange(args, 1, args.length))));
                 return updated;
             }
@@ -144,7 +167,7 @@ public final class UtilityArguments {
                 if (line < 1) {
                     return null;
                 }
-                var updated = new java.util.ArrayList<>(existing);
+                var updated = new ArrayList<>(existing);
                 updated.set(line - 1, text.apply(String.join(" ", java.util.Arrays.copyOfRange(args, 2, args.length))));
                 return updated;
             }

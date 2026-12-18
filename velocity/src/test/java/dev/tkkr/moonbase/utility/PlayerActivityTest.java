@@ -1,10 +1,11 @@
 package dev.tkkr.moonbase.utility;
 
+import dev.tkkr.moonbase.MutableClock;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Path;
-import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
@@ -19,13 +20,34 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class PlayerActivityTest {
-    @TempDir Path directory;
+    private final MutableClock clock = new MutableClock(Instant.parse("2026-12-10T00:00:00Z"));
+    private Path file;
+    private PlayerActivity activity;
+
+    @BeforeEach
+    void setUp(@TempDir Path directory) throws Exception {
+        file = directory.resolve("activity.properties");
+        activity = new PlayerActivity(file, clock);
+    }
+
+    @Test
+    void hiddenReplacementFreezesTheSessionBeforeItsLateDisconnect() throws Exception {
+        UUID id = UUID.randomUUID();
+        activity.connect(id, "Alice", "lobby", id);
+        clock.advance(7);
+        var logout = clock.instant();
+        activity.connect(id, "Alice", "private", new Object(), true);
+        clock.advance(3);
+        activity.disconnect(id, id);
+        activity.flush();
+        var stored = new PlayerActivity(file, clock).find(id);
+        assertEquals(10000, stored.totalMillis());
+        assertEquals(logout, stored.lastVisible().lastSeen());
+        assertEquals(Map.of("lobby", 7000L), stored.lastVisible().serverMillis());
+    }
 
     @Test
     void longSessionsKeepLifetimeButOnlyRecentDays() throws Exception {
-        var clock = new MutableClock();
-        var file = directory.resolve("activity.properties");
-        var activity = new PlayerActivity(file, clock);
         UUID id = UUID.randomUUID();
         activity.connect(id, "Alice", "lobby", id);
         clock.advance(Duration.ofDays(365).toSeconds() + 1);
@@ -52,9 +74,6 @@ class PlayerActivityTest {
 
     @Test
     void splitsBackendPlaytimeAndPersistsLogout() throws Exception {
-        var clock = new MutableClock();
-        var file = directory.resolve("activity.properties");
-        var activity = new PlayerActivity(file, clock);
         UUID player = UUID.randomUUID();
         Object session = new Object();
 
@@ -83,9 +102,6 @@ class PlayerActivityTest {
 
     @Test
     void retainsCheckpointWithoutCountingServerDowntimeOrOldDisconnect() throws Exception {
-        var clock = new MutableClock();
-        var file = directory.resolve("activity.properties");
-        var activity = new PlayerActivity(file, clock);
         UUID player = UUID.randomUUID();
         Object first = new Object();
         Object second = new Object();
@@ -110,8 +126,6 @@ class PlayerActivityTest {
 
     @Test
     void commandsRespectPrivacyAndSupportServerSpecificPlaytime() throws Exception {
-        var clock = new MutableClock();
-        var activity = new PlayerActivity(directory.resolve("activity.properties"), clock);
         UUID alice = UUID.randomUUID();
         UUID bob = UUID.randomUUID();
         activity.connect(alice, "Alice", "lobby", new Object());
@@ -134,8 +148,6 @@ class PlayerActivityTest {
 
     @Test
     void serverQueryCombinesCaseVariantsLikeTheLeaderboard() throws Exception {
-        var clock = new MutableClock();
-        var activity = new PlayerActivity(directory.resolve("activity.properties"), clock);
         UUID id = UUID.randomUUID();
         activity.connect(id, "Alice", "Lobby", id);
         clock.advance(10);
@@ -168,15 +180,16 @@ class PlayerActivityTest {
 
     @Test
     void hiddenActivityStaysAtThePublicLogoutAcrossSwitchesAndRestart() throws Exception {
-        var clock = new MutableClock();
-        var file = directory.resolve("activity.properties");
-        var activity = new PlayerActivity(file, clock);
         UUID viewer = UUID.randomUUID();
         UUID bob = UUID.randomUUID();
         Object session = new Object();
         activity.connect(bob, "Bob", "lobby", session);
         clock.advance(71);
+        var stats = new PlayerStats(1, 4, 100, 1200, 50);
+        activity.sample(bob, session, "lobby", stats);
+        activity.sample(bob, new Object(), "lobby", new PlayerStats(0, 0, 0, 0, 0));
         activity.hidden(bob, true);
+        activity.sample(bob, session, "lobby", new PlayerStats(5, 6, 7, 8, 9));
         var visible = Map.of("player", "Bob", "server", "lobby", "duration", "1m 11s",
                 "date", clock.instant().toString());
         clock.advance(30);
@@ -199,11 +212,14 @@ class PlayerActivityTest {
             assertEquals(java.util.List.of(command + "-offline", command + "-online"), replies);
         }
         var frozen = activity.find(bob).lastVisible();
+        assertEquals(stats, frozen.stats());
+        assertTrue(ActivityCommands.lastSeen(activity.find(bob), clock.instant(), UtilitySettings.DEFAULTS.timezone())
+                .contains("1 minute ago"));
         assertEquals(frozen.totalMillis(), activity.ranking("-today", 0, 10, bob).self().millis());
         var profile = new ArrayList<String>();
         ActivityCommands.profile(activity.find(bob), viewer, ignored -> false, "mail"::equals, UtilitySettings.DEFAULTS.timezone(),
                 (key, fallback, values) -> profile.add(key), clock.instant());
-        assertEquals(java.util.List.of("profile-offline", "profile-mail", "profile-back"), profile);
+        assertEquals(java.util.List.of("profile-offline", "profile-combat", "profile-travel", "profile-mail", "profile-back"), profile);
         activity.close();
         var reopened = new PlayerActivity(file, clock);
         assertEquals(frozen, reopened.find(bob).lastVisible());
@@ -216,8 +232,6 @@ class PlayerActivityTest {
 
     @Test
     void leaderboardRanksByTotalOrServerAndShowsTheReadersOwnPlace() throws Exception {
-        var clock = new MutableClock();
-        var activity = new PlayerActivity(directory.resolve("activity.properties"), clock);
         UUID alice = UUID.randomUUID();
         UUID bob = UUID.randomUUID();
         UUID carol = UUID.randomUUID();
@@ -279,13 +293,11 @@ class PlayerActivityTest {
 
     @Test
     void aSwitchBetweenMillisecondsKeepsLifetimeAndDailyTimeAligned() throws Exception {
-        var clock = new MutableClock();
-        var activity = new PlayerActivity(directory.resolve("activity.properties"), clock);
         UUID id = UUID.randomUUID();
         activity.connect(id, "Alice", "one", id);
-        clock.instant = clock.instant.plusNanos(500_500_000);
+        clock.advance(Duration.ofNanos(500_500_000));
         activity.connect(id, "Alice", "two", id);
-        clock.instant = clock.instant.plusNanos(499_500_000);
+        clock.advance(Duration.ofNanos(499_500_000));
         activity.disconnect(id, id);
         assertEquals(1000, activity.find(id).totalMillis());
         assertEquals(1000, activity.ranking("-today", 0, 10, id).self().millis());
@@ -293,9 +305,7 @@ class PlayerActivityTest {
 
     @Test
     void dailyWindowsSplitAtUtcMidnightAndSurviveRestart() throws Exception {
-        var clock = new MutableClock();
-        clock.instant = Instant.parse("2026-11-30T23:59:50Z");
-        Path file = directory.resolve("days.properties");
+        var clock = new MutableClock(Instant.parse("2026-11-30T23:59:50Z"));
         var activity = new PlayerActivity(file, clock);
         UUID id = UUID.randomUUID();
         Object session = new Object();
@@ -310,21 +320,5 @@ class PlayerActivityTest {
             assertEquals(25000, store.ranking("-week", 0, 10, id).self().millis());
             assertEquals(15000, store.ranking("-month", 0, 10, id).self().millis());
         }
-    }
-
-    private static final class MutableClock extends Clock {
-        private Instant instant = Instant.parse("2026-12-10T00:00:00Z");
-
-        void advance(long seconds) {
-            instant = instant.plus(Duration.ofSeconds(seconds));
-        }
-
-        @Override public ZoneId getZone() { return ZoneOffset.UTC; }
-
-        @Override public Clock withZone(ZoneId zone) {
-            return Clock.fixed(instant, zone);
-        }
-
-        @Override public Instant instant() { return instant; }
     }
 }

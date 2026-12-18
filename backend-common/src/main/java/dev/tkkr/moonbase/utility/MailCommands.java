@@ -85,10 +85,19 @@ public final class MailCommands {
         CompletionStage<Void> result = switch (action) {
             case "read" -> args.length > 2 ? usage(sender) : read(sender, args.length == 2 ? args[1] : "1");
             case "send" -> args.length < 3 ? usage(sender)
-                    : send(sender, args[1], String.join(" ", java.util.Arrays.copyOfRange(args, 2, args.length)));
+                    : send(sender, args[1], null, String.join(" ", java.util.Arrays.copyOfRange(args, 2, args.length)));
             case "clear" -> args.length > 2 ? usage(sender) : clear(sender, args.length == 2 ? args[1] : "all");
             default -> usage(sender);
         };
+        return reportFailures(sender, result);
+    }
+
+    /** The menu already resolved a confirmed friend. Never resolve a reused username again. */
+    public CompletionStage<Void> send(Sender sender, Recipient recipient, String text) {
+        return reportFailures(sender, send(sender, recipient.name(), recipient, text));
+    }
+
+    private CompletionStage<Void> reportFailures(Sender sender, CompletionStage<Void> result) {
         return result.exceptionally(failure -> {
             Throwable cause = failure instanceof CompletionException && failure.getCause() != null
                     ? failure.getCause() : failure;
@@ -185,7 +194,7 @@ public final class MailCommands {
         });
     }
 
-    private CompletionStage<Void> send(Sender sender, String name, String text) {
+    private CompletionStage<Void> send(Sender sender, String name, Recipient friend, String text) {
         if (name.length() > 64) {
             sender.send("mail-unknown-player", "<red>No player named <player> has played here before.</red>",
                     Map.of("player", name.substring(0, 64)));
@@ -193,7 +202,7 @@ public final class MailCommands {
         }
         int seconds = limits.get().sendCooldownSeconds();
         if (seconds == 0 || sender.allowed("moonbase.bypass.mail_cooldown")) {
-            return deliver(sender, name, text, false);
+            return deliver(sender, name, friend, text, false);
         }
         UUID id = sender.id();
         // Reserve through lookup, authorization and storage, even if the write takes longer than the cooldown.
@@ -205,7 +214,7 @@ public final class MailCommands {
                 sending.remove(id);
                 return waitForCooldown(sender, (remaining + 999) / 1000);
             }
-            return deliver(sender, name, text, true).whenComplete((unused, failure) -> sending.remove(id));
+            return deliver(sender, name, friend, text, true).whenComplete((unused, failure) -> sending.remove(id));
         } catch (RuntimeException failure) {
             sending.remove(id);
             throw failure;
@@ -218,8 +227,9 @@ public final class MailCommands {
         return done();
     }
 
-    private CompletionStage<Void> deliver(Sender sender, String name, String text, boolean reserved) {
-        return sender.find(name).thenCompose(recipient -> {
+    private CompletionStage<Void> deliver(Sender sender, String name, Recipient friend, String text, boolean reserved) {
+        var target = friend == null ? sender.find(name) : CompletableFuture.completedFuture(friend);
+        return target.thenCompose(recipient -> {
             if (recipient == null) {
                 sender.send("mail-unknown-player", "<red>No player named <player> has played here before.</red>",
                         Map.of("player", name));

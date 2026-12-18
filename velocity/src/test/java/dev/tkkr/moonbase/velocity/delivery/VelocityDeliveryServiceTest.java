@@ -108,7 +108,10 @@ class VelocityDeliveryServiceTest {
 
         denied.set(null);
         delivery.deliverDiscord(config.discord.talkback().get("123456789012345681"), "Sam", "hi");
-        assertEquals("[D/Builders] Sam - hi", PlainTextComponentSerializer.plainText().serialize(received.get()));
+        assertEquals("[D/Builders] Sam - hi", PlainTextComponentSerializer.plainText().serialize(received.getAndSet(null)));
+        states.setPreference(viewer.getUniqueId(), "channel-builders", false).toCompletableFuture().join();
+        delivery.deliverDiscord(config.discord.talkback().get("123456789012345681"), "Sam", "muted");
+        assertNull(received.get());
         assertNull(denied.get());
         assertNull(elsewhere.get());
     }
@@ -229,24 +232,35 @@ class VelocityDeliveryServiceTest {
         assertEquals("SS [Local @ survival] Alice » hello", plain(spyReceived.get()));
         assertNull(remoteReceived.get());
         assertEquals(0, remoteChannelChecks.get());
+
+        states.setPreference(localViewer.getUniqueId(), "channel-local", false).toCompletableFuture().join();
+        localReceived.set(null);
+        delivery.deliver(new ApprovedMessage(
+                UUID.randomUUID(), Instant.now(), RouteKind.CHANNEL,
+                "local", "Local", "local", ChannelScope.SERVER,
+                UUID.randomUUID(), "Alice", "survival", "", "", "muted", Set.of(), null, Set.of()));
+        assertNull(localReceived.get());
+        assertTrue(plain(spyReceived.get()).contains("muted"));
     }
 
     @Test
-    void socialSpyUsesTheDirectFormatForPrivateMessages() {
+    void onlyDeliveredDirectCopiesUpdateReplyTargetsAndSpiesUseTheirOwnFormat() {
         AtomicReference<Component> recipientReceived = new AtomicReference<>();
         AtomicReference<Component> spyReceived = new AtomicReference<>();
+        UUID senderId = UUID.randomUUID();
+        Player sender = playerOnServer(senderId, "survival", new AtomicReference<>());
         UUID recipientId = UUID.randomUUID();
         Player recipient = playerOnServer(recipientId, "survival", recipientReceived);
         Player spy = playerOnServer(UUID.randomUUID(), "lobby", spyReceived);
         ProxyServer proxy = (ProxyServer) Proxy.newProxyInstance(
                 ProxyServer.class.getClassLoader(), new Class<?>[]{ProxyServer.class},
                 (ignored, method, arguments) -> method.getName().equals("getPlayer")
-                        ? Optional.of(arguments[0].equals(recipientId) ? recipient : spy)
+                        ? Optional.of(arguments[0].equals(recipientId) ? recipient : arguments[0].equals(senderId) ? sender : spy)
                         : defaultValue(method.getReturnType()));
         ChannelRegistry channels = new ChannelRegistry(List.of(new ChannelDefinition(
                 "global", "Global", ChannelScope.GLOBAL, "send", "receive", "bypass", List.of(), "<message>")));
         PlayerStateService states = new PlayerStateService(new InMemorySocialRepository(), channels, "global");
-        for (Player player : List.of(recipient, spy)) {
+        for (Player player : List.of(sender, recipient, spy)) {
             states.activate(player.getUniqueId());
             states.load(player.getUniqueId()).toCompletableFuture().join();
         }
@@ -258,13 +272,32 @@ class VelocityDeliveryServiceTest {
                 proxy, channels, (player, permission) -> permission.equals(Permissions.command("socialspy")),
                 config.formats, config.notifications, config.mentions, config.itemLinks, config.coordinates,
                 new PlayerFormattingService(), states, spies, 50, Duration.ofSeconds(30));
-        ApprovedMessage message = new ApprovedMessage(
+        spies.set(recipientId, true);
+        var conversations = delivery.conversations();
+        java.util.function.Supplier<ApprovedMessage> direct = () -> new ApprovedMessage(
                 UUID.randomUUID(), Instant.now(), RouteKind.DIRECT,
                 recipientId.toString(), "Bob", "global", ChannelScope.GLOBAL,
-                UUID.randomUUID(), "Alice", "survival", "", "", "psst", Set.of(), null, Set.of(recipientId));
+                senderId, "Alice", "survival", "", "", "psst", Set.of(), null, Set.of(senderId, recipientId));
+
+        states.directMessages(recipientId, false).toCompletableFuture().join();
+        delivery.deliver(direct.get());
+        assertNull(recipientReceived.get());
+        assertTrue(conversations.partner(recipientId).isEmpty());
+        states.directMessages(recipientId, true).toCompletableFuture().join();
+        states.setIgnoring(recipientId, senderId, true).toCompletableFuture().join();
+        delivery.deliver(direct.get());
+        assertNull(recipientReceived.get());
+        assertTrue(conversations.partner(recipientId).isEmpty());
+
+        states.setIgnoring(recipientId, senderId, false).toCompletableFuture().join();
+        ApprovedMessage message = direct.get();
 
         delivery.deliver(message);
 
+        assertEquals(Optional.of(senderId), conversations.partner(recipientId));
+        assertEquals(Optional.of(recipientId), conversations.partner(senderId));
+        assertTrue(conversations.partner(spy.getUniqueId()).isEmpty());
+        assertEquals("[You ← Alice] » psst", plain(recipientReceived.get()));
         assertEquals("SS [Alice → Bob] » psst", plain(spyReceived.get()));
         assertTrue(delivery.placeholderTemplates(message).contains(config.formats.socialSpyDirect));
         assertFalse(delivery.placeholderTemplates(message).contains(config.formats.socialSpy));
@@ -339,7 +372,6 @@ class VelocityDeliveryServiceTest {
         states.setPreference(recipient, "group-" + group.id(), true).toCompletableFuture().join();
         send.run();
         assertTrue(plain(received.getAndSet(null)).contains("private chat"));
-        spies.set(recipient, false);
         states.clearGroupMembership(recipient, group.id()).toCompletableFuture().join();
         send.run();
         assertNull(received.get());

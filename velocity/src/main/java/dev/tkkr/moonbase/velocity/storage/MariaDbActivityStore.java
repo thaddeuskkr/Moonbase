@@ -2,6 +2,7 @@ package dev.tkkr.moonbase.velocity.storage;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
+import dev.tkkr.moonbase.utility.PlayerStats;
 import dev.tkkr.moonbase.utility.PlayerActivity;
 import dev.tkkr.moonbase.utility.PlaytimePeriod;
 import dev.tkkr.moonbase.utility.PlayerActivity.View;
@@ -50,7 +51,10 @@ public final class MariaDbActivityStore implements ActivityStore {
     static final long STALE_MILLIS = 90_000;
 
     /** A record as written: a heartbeat of a connected player, or the end of a session. */
-    record Row(UUID id, String name, String server, long seen, boolean online, boolean hidden, UUID token) {
+    record Row(UUID id, String name, String server, long seen, boolean online, boolean hidden, UUID token, PlayerStats stats) {
+        Row(UUID id, String name, String server, long seen, boolean online, boolean hidden, UUID token) {
+            this(id, name, server, seen, online, hidden, token, null);
+        }
     }
 
     /** The parts of a stored record that decide whether {@link Row} replaces it. */
@@ -72,7 +76,7 @@ public final class MariaDbActivityStore implements ActivityStore {
                 stored.serverMillis().forEach((server, millis) -> totals.merge(server, millis, Long::sum));
             }
             return new View(delta.id(), delta.name(), delta.server(), delta.lastSeen(), false,
-                    Map.copyOf(totals), false, null, days);
+                    Map.copyOf(totals), false, null, days, delta.stats());
         }
     }
 
@@ -90,6 +94,7 @@ public final class MariaDbActivityStore implements ActivityStore {
         final UUID token;
         Instant started;
         boolean hidden;
+        PlayerStats stats;
 
         Session(String name, String server, Object session, UUID token, Instant started, boolean hidden) {
             this.name = name;
@@ -99,11 +104,6 @@ public final class MariaDbActivityStore implements ActivityStore {
             this.started = started;
             this.hidden = hidden;
         }
-    }
-
-    @FunctionalInterface
-    private interface SqlSupplier<T> {
-        T get(Connection connection) throws SQLException;
     }
 
     private final DataSource dataSource;
@@ -170,6 +170,7 @@ public final class MariaDbActivityStore implements ActivityStore {
                         batch_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL
                     ) ENGINE=InnoDB
                     """.formatted(checkpointTable));
+            statement.executeUpdate("ALTER TABLE " + activityTable + " ADD COLUMN IF NOT EXISTS last_stats VARCHAR(128)");
             statement.executeUpdate("ALTER TABLE " + activityTable + " ADD COLUMN IF NOT EXISTS last_visible LONGTEXT");
             statement.executeUpdate("""
                     CREATE TABLE IF NOT EXISTS %s (
@@ -200,8 +201,11 @@ public final class MariaDbActivityStore implements ActivityStore {
                 return;
             }
             Instant now = clock.instant();
-            if (current != null) {
+            if (same) {
                 settle(id, current, now);
+            } else if (current != null) {
+                // A replacement login can arrive before the old disconnect.
+                depart(id, current, now);
             }
             sessions.put(id, new Session(name, server, session, same ? current.token : UUID.randomUUID(), now,
                     same ? current.hidden : hidden));
@@ -209,7 +213,7 @@ public final class MariaDbActivityStore implements ActivityStore {
                 // A fast reconnect can arrive before the preceding public logout reaches MariaDB.
                 Row logout = departures.get(id);
                 if (logout != null && !logout.hidden()) {
-                    freeze(id, logout.name(), logout.server(), Instant.ofEpochMilli(logout.seen()));
+                    freeze(id, logout.name(), logout.server(), Instant.ofEpochMilli(logout.seen()), logout.stats());
                 } else {
                     freezes.putIfAbsent(id, new Freeze(null));
                 }
@@ -235,6 +239,14 @@ public final class MariaDbActivityStore implements ActivityStore {
     }
 
     @Override
+    public synchronized void sample(UUID id, Object session, String server, PlayerStats stats) {
+        Session current = sessions.get(id);
+        if (current != null && current.session == session && !current.hidden && current.server.equals(server)) {
+            current.stats = stats;
+        }
+    }
+
+    @Override
     public void hidden(UUID id, boolean hidden) {
         synchronized (this) {
             Session current = sessions.get(id);
@@ -244,7 +256,7 @@ public final class MariaDbActivityStore implements ActivityStore {
             if (hidden) {
                 Instant now = clock.instant();
                 settle(id, current, now);
-                freeze(id, current.name, current.server, now);
+                freeze(id, current.name, current.server, now, current.stats);
             } else {
                 freezes.remove(id);
             }
@@ -254,9 +266,9 @@ public final class MariaDbActivityStore implements ActivityStore {
         requestFlush();
     }
 
-    private void freeze(UUID id, String name, String server, Instant now) {
+    private void freeze(UUID id, String name, String server, Instant now, PlayerStats stats) {
         freezes.put(id, new Freeze(new View(id, name, server, now, false,
-                Map.copyOf(unsaved.getOrDefault(id, Map.of())), false, null, daily.getOrDefault(id, Map.of()))));
+                Map.copyOf(unsaved.getOrDefault(id, Map.of())), false, null, daily.getOrDefault(id, Map.of()), stats)));
     }
 
     @Override
@@ -660,7 +672,7 @@ public final class MariaDbActivityStore implements ActivityStore {
         settle(id, session, now);
         sessions.remove(id);
         dirty.remove(id);
-        departures.put(id, new Row(id, session.name, session.server, now.toEpochMilli(), false, session.hidden, session.token));
+        departures.put(id, new Row(id, session.name, session.server, now.toEpochMilli(), false, session.hidden, session.token, session.stats));
     }
 
     private void settle(UUID id, Session session, Instant now) {
@@ -744,7 +756,7 @@ public final class MariaDbActivityStore implements ActivityStore {
             Session session = sessions.get(id);
             if (session != null) {
                 rows.add(new Row(id, session.name, session.server, now.toEpochMilli(), true, session.hidden,
-                        session.token));
+                        session.token, session.stats));
             }
         }
         dirty.clear();
@@ -773,14 +785,12 @@ public final class MariaDbActivityStore implements ActivityStore {
 
     private void write(Batch batch, boolean retrying) throws SQLException {
         try (Connection connection = dataSource.getConnection()) {
-            connection.setAutoCommit(false);
-            try {
+            MariaDbTransaction.run(connection, tx -> {
                 // The marker commits atomically with the increments, even if the commit acknowledgement is lost.
-                if (retrying && committed(connection, batch.id())) {
-                    connection.commit();
-                    return;
+                if (retrying && committed(tx, batch.id())) {
+                    return null;
                 }
-                try (PreparedStatement marker = connection.prepareStatement("INSERT INTO " + checkpointTable
+                try (PreparedStatement marker = tx.prepareStatement("INSERT INTO " + checkpointTable
                         + " (writer_id, batch_id) VALUES (?, ?) ON DUPLICATE KEY UPDATE batch_id = VALUE(batch_id)")) {
                     marker.setString(1, writer.toString());
                     marker.setString(2, batch.id().toString());
@@ -789,30 +799,23 @@ public final class MariaDbActivityStore implements ActivityStore {
                 Map<UUID, String> snapshots = new HashMap<>();
                 for (var entry : batch.freezes().entrySet()) {
                     UUID id = entry.getKey();
-                    View visible = entry.getValue().resolve(read(connection, id));
+                    View visible = entry.getValue().resolve(read(tx, id));
                     try {
                         snapshots.put(id, JSON.writeValueAsString(visible));
                     } catch (IOException failure) {
                         throw new SQLException("Cannot encode public activity", failure);
                     }
                 }
-                addPlaytime(connection, batch.playtime(), playtimeTable, "server");
-                addPlaytime(connection, batch.days(), daysTable, "day_key");
+                addPlaytime(tx, batch.playtime(), playtimeTable, "server");
+                addPlaytime(tx, batch.days(), daysTable, "day_key");
                 List<Row> rows = new ArrayList<>(batch.rows());
                 // A consistent lock order keeps two proxies saving the same players from deadlocking.
                 rows.sort(Comparator.comparing(row -> row.id().toString()));
                 for (int start = 0; start < rows.size(); start += 512) {
-                    upsert(connection, rows.subList(start, Math.min(rows.size(), start + 512)), snapshots);
+                    upsert(tx, rows.subList(start, Math.min(rows.size(), start + 512)), snapshots);
                 }
-                connection.commit();
-            } catch (SQLException | RuntimeException failure) {
-                try {
-                    connection.rollback();
-                } catch (SQLException rollback) {
-                    failure.addSuppressed(rollback);
-                }
-                throw failure;
-            }
+                return null;
+            });
         }
     }
 
@@ -853,12 +856,12 @@ public final class MariaDbActivityStore implements ActivityStore {
             }
         }
         try (PreparedStatement statement = connection.prepareStatement("""
-                INSERT INTO %s (player_id, username, name_key, server, last_seen, online, hidden, session_token, last_visible)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO %s (player_id, username, name_key, server, last_seen, online, hidden, session_token, last_visible, last_stats)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON DUPLICATE KEY UPDATE
                     username = VALUE(username), name_key = VALUE(name_key), server = VALUE(server),
                     last_seen = VALUE(last_seen), online = VALUE(online), hidden = VALUE(hidden),
-                    session_token = VALUE(session_token),
+                    session_token = VALUE(session_token), last_stats = VALUE(last_stats),
                     last_visible = IF(VALUE(hidden), COALESCE(VALUE(last_visible), last_visible), NULL)
                 """.formatted(activityTable))) {
             for (Row row : rows) {
@@ -874,6 +877,7 @@ public final class MariaDbActivityStore implements ActivityStore {
                 statement.setBoolean(7, row.hidden());
                 statement.setString(8, row.token().toString());
                 statement.setString(9, snapshots.get(row.id()));
+                statement.setString(10, row.stats() == null ? null : row.stats().encode());
                 statement.addBatch();
             }
             statement.executeBatch();
@@ -922,8 +926,9 @@ public final class MariaDbActivityStore implements ActivityStore {
         boolean online;
         boolean hidden;
         View visible;
+        PlayerStats stats;
         try (PreparedStatement statement = connection.prepareStatement(
-                "SELECT username, server, last_seen, online, hidden, last_visible FROM " + activityTable
+                "SELECT username, server, last_seen, online, hidden, last_visible, last_stats FROM " + activityTable
                         + " WHERE player_id = ?")) {
             statement.setString(1, id.toString());
             try (ResultSet result = statement.executeQuery()) {
@@ -935,6 +940,7 @@ public final class MariaDbActivityStore implements ActivityStore {
                 seen = Instant.ofEpochMilli(result.getLong(3));
                 online = result.getBoolean(4) && seen.toEpochMilli() >= clock.millis() - STALE_MILLIS;
                 hidden = result.getBoolean(5);
+                stats = PlayerStats.decode(result.getString(7));
                 String snapshot = result.getString(6);
                 visible = snapshot == null ? null : JSON.readValue(snapshot, View.class);
             } catch (IOException failure) {
@@ -962,7 +968,7 @@ public final class MariaDbActivityStore implements ActivityStore {
                 }
             }
         }
-        return new View(id, name, server, seen, online, Map.copyOf(totals), hidden, visible, days);
+        return new View(id, name, server, seen, online, Map.copyOf(totals), hidden, visible, days, stats);
     }
 
     /** Adds this proxy's unsaved and unconfirmed time and live sessions to a stored record. */
@@ -982,7 +988,7 @@ public final class MariaDbActivityStore implements ActivityStore {
         unsaved.getOrDefault(id, Map.of()).forEach((server, millis) -> merged.merge(server, millis, Long::sum));
         if (session == null && departure == null) {
             return record == null ? null : new Lookup(new View(id, record.name(), record.server(), record.lastSeen(),
-                    record.online(), Map.copyOf(merged), record.hidden(), record.lastVisible(), days));
+                    record.online(), Map.copyOf(merged), record.hidden(), record.lastVisible(), days, record.stats()));
         }
         Instant now = clock.instant();
         boolean hidden = session != null ? session.hidden : departure.hidden();
@@ -998,13 +1004,13 @@ public final class MariaDbActivityStore implements ActivityStore {
             PlaytimePeriod.add(days, session.started, now);
             merged.merge(session.server, PlaytimePeriod.elapsed(session.started, now), Long::sum);
             return new Lookup(new View(id, session.name, session.server, now, true, Map.copyOf(merged),
-                    hidden, visible, days));
+                    hidden, visible, days, session.stats));
         }
         return new Lookup(new View(id, departure.name(), departure.server(), Instant.ofEpochMilli(departure.seen()),
-                false, Map.copyOf(merged), hidden, visible, days));
+                false, Map.copyOf(merged), hidden, visible, days, departure.stats()));
     }
 
-    private <T> CompletionStage<T> supply(SqlSupplier<T> supplier) {
+    private <T> CompletionStage<T> supply(MariaDbTransaction<T> query) {
         try {
             return CompletableFuture.supplyAsync(() -> {
                 try (Connection connection = dataSource.getConnection()) {
@@ -1013,7 +1019,8 @@ public final class MariaDbActivityStore implements ActivityStore {
                     if (retry != null && committed(connection, retry.id())) {
                         retry = null;
                     }
-                    return supplier.get(connection);
+                    // Keep visibility, totals and ranks on the same repeatable-read snapshot.
+                    return MariaDbTransaction.run(connection, query);
                 } catch (SQLException failure) {
                     throw new CompletionException(failure);
                 }

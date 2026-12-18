@@ -53,12 +53,11 @@ public final class IgnoreCommand implements SimpleCommand {
 
     @Override
     public List<String> suggest(Invocation invocation) {
-        if (invocation.arguments().length > 1 || !(invocation.source() instanceof Player viewer)) {
+        String[] args = invocation.arguments();
+        if (args.length > 1 || !(invocation.source() instanceof Player viewer)) {
             return List.of();
         }
-        String prefix = invocation.arguments().length == 0 ? "" : invocation.arguments()[0].toLowerCase(java.util.Locale.ROOT);
-        return proxy.getAllPlayers().stream().filter(target -> target != viewer && visible.test(viewer, target))
-                .map(Player::getUsername).filter(name -> name.toLowerCase(java.util.Locale.ROOT).startsWith(prefix))
-                .sorted(String.CASE_INSENSITIVE_ORDER).toList();
+        return PlayerLookup.suggestions(proxy, args.length == 0 ? "" : args[0],
+                target -> target != viewer && visible.test(viewer, target));
     }
 }

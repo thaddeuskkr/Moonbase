@@ -335,6 +335,26 @@ class StandaloneChatTest {
     }
 
     @Test
+    void subscriptionsControlIncomingMessagesIndependentlyOfTheSendingChannel() throws Exception {
+        try (var link = BackendLink.start(new BackendSettings("", true, Map.of()), MoonbaseLog.NONE)) {
+            var chat = new StandaloneChat<>(platform(), link, directory, Clock.systemUTC(), ignored -> {});
+            chat.joined(alice);
+            chat.joined(bob);
+            run(chat, bob, "moonbase", "settings", "channels", "global", "off");
+            run(chat, alice, "global", "muted");
+            run(chat, alice, "local", "local message");
+            run(chat, bob, "global", "sent");
+            assertFalse(bob.heard("muted"));
+            assertTrue(bob.heard("local message"));
+            assertTrue(alice.heard("sent"));
+            assertTrue(bob.heard("sent"));
+            run(chat, bob, "moonbase", "settings", "channels", "global", "on");
+            run(chat, alice, "global", "restored");
+            assertTrue(bob.heard("restored"));
+        }
+    }
+
+    @Test
     void settingsRespectRolesAndMuteOnlyTheChosenGroup() throws Exception {
         try (var link = BackendLink.start(new BackendSettings("", true, Map.of()), MoonbaseLog.NONE)) {
             var chat = new StandaloneChat<>(platform(), link, directory, Clock.systemUTC(), ignored -> {});
@@ -362,10 +382,13 @@ class StandaloneChatTest {
             run(chat, alice, "global", "still visible");
             assertTrue(bob.heard("still visible"));
             run(chat, bob, "moonbase", "settings", "notifications");
-            assertTrue(clicks.contains("/moonbase settings deaths off"));
-            run(chat, bob, "moonbase", "settings", "deaths", "off");
-            assertFalse(chat.receives(bob.id(), "deaths"));
-            assertTrue(chat.receives(alice.id(), "deaths"));
+            for (String notice : List.of("deaths", "advancements")) {
+                assertTrue(clicks.contains("/moonbase settings " + notice + " off"));
+                assertTrue(chat.receives(bob.id(), notice));
+                run(chat, bob, "moonbase", "settings", notice, "off");
+                assertFalse(chat.receives(bob.id(), notice));
+                assertTrue(chat.receives(alice.id(), notice));
+            }
             run(chat, bob, "ignore", "Alice");
             run(chat, bob, "moonbase", "settings", "ignored");
             assertTrue(clicks.contains("/moonbase settings ignored remove " + alice.id()));

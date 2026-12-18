@@ -21,6 +21,7 @@ import dev.tkkr.moonbase.link.BackendActions.Type;
 import dev.tkkr.moonbase.link.MoonbaseLog;
 import dev.tkkr.moonbase.link.BackendActions;
 import dev.tkkr.moonbase.link.LinkAuthentication;
+import dev.tkkr.moonbase.utility.Gameplay;
 import dev.tkkr.moonbase.utility.ClickArguments;
 import dev.tkkr.moonbase.utility.CommandSyntax;
 import dev.tkkr.moonbase.utility.DirectTeleports;
@@ -33,12 +34,18 @@ import dev.tkkr.moonbase.utility.ActivityCommands;
 import dev.tkkr.moonbase.utility.TeleportRequests.Request;
 import dev.tkkr.moonbase.utility.TeleportRequests;
 import dev.tkkr.moonbase.utility.UtilityCommands.Position;
+import dev.tkkr.moonbase.utility.UtilityArguments;
 import dev.tkkr.moonbase.utility.UtilityCommands;
+import dev.tkkr.moonbase.utility.TravelDialogs;
+import dev.tkkr.moonbase.utility.TeleportMenu;
+import dev.tkkr.moonbase.utility.DialogActions;
+import dev.tkkr.moonbase.utility.DialogSettings;
 import dev.tkkr.moonbase.utility.UtilityDefaults;
 import dev.tkkr.moonbase.velocity.command.PlayerCommandDispatch;
 import dev.tkkr.moonbase.velocity.command.SyntaxCommands;
 import dev.tkkr.moonbase.velocity.config.AppConfig;
 import dev.tkkr.moonbase.velocity.integration.VelocityAccessController;
+import dev.tkkr.moonbase.velocity.service.AsyncFailures;
 import dev.tkkr.moonbase.velocity.service.ResponseService;
 import dev.tkkr.moonbase.velocity.state.PlayerStateService;
 import dev.tkkr.moonbase.velocity.storage.ActivityStore;
@@ -57,6 +64,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
@@ -248,11 +256,12 @@ public final class NetworkUtilities implements AutoCloseable {
             return;
         }
         samples.put(id, new Snapshot(connection, sample.stats(), System.nanoTime()));
+        activity.sample(id, player, connection.getServerInfo().getName(), sample.stats());
         // Restore normal mining when an operator revokes permission, and restore tools on a later grant.
         syncPowerTools(player);
         syncPreferences(id);
         if (!settings.settings().disabled("afk")) {
-            afk.sample(id, sample.idleMillis(), settings.settings().afkSeconds(), afkMessages(player));
+            afk.sample(id, sample.idleMillis(), Gameplay.afkSeconds(states.preferences(id), settings.settings().afkSeconds()), afkMessages(player));
         }
     }
 
@@ -356,8 +365,14 @@ public final class NetworkUtilities implements AutoCloseable {
             tell(player, "no-permission", "<red>You do not have permission to do that.</red>");
             return;
         }
-        String first = args.length == 0 ? "" : args[0];
         String command = UtilityCommands.canonical(name);
+        boolean confirmed = TravelDialogs.personal(command) && TravelDialogs.confirmed(args);
+        if (confirmed) args = Arrays.copyOfRange(args, 1, args.length);
+        if (!confirmed && (command.equals("back") || command.equals("tpa")) && states.enabled(player.getUniqueId(), "tpconfirm")) {
+            confirmTravel(player, command, args);
+            return;
+        }
+        String first = args.length == 0 ? "" : args[0];
         switch (command) {
             case "powertool" -> powerTool(player, String.join(" ", args));
             case "powertooltoggle" -> toolEdits.execute(() -> togglePowerTools(player));
@@ -387,7 +402,7 @@ public final class NetworkUtilities implements AutoCloseable {
                 }
             }
             case "tpa", "tpahere" -> request(player, first, command.equals("tpahere"), true);
-            case "tpaccept", "tpdeny" -> answer(player, first, command.equals("tpaccept"));
+            case "tpaccept", "tpdeny" -> answer(player, first, command.equals("tpaccept"), confirmed);
             case "tpacancel" -> cancel(player, first);
             case "tpaall" -> {
                 if (!first.isEmpty() && !access.hasPermission(player, "moonbase.command.tpaall.others")) {
@@ -404,7 +419,7 @@ public final class NetworkUtilities implements AutoCloseable {
                 }
                 proxy.getAllPlayers().stream().filter(other -> other != destination && canSee(player, other)
                         && canSee(other, destination) && !teleportDisabled(other))
-                        .forEach(other -> request(destination, other.getUsername(), true, false));
+                        .forEach(other -> requestTo(destination, other, true, false));
                 tell(player, "request-sent-all", "<green>Teleport request sent to all players...</green>");
             }
             case "tpauto", "tptoggle" -> toggle(player, args, command);
@@ -416,13 +431,51 @@ public final class NetworkUtilities implements AutoCloseable {
         }
     }
 
+    public boolean supportsDialogs(Player player) {
+        return settings.enabled && settings.settings().menu().enabled()
+                && player.getProtocolVersion().getProtocol() >= 771; // Java 1.21.6
+    }
+
+    private void confirmTravel(Player player, String command, String... args) {
+        confirmTravel(player, TravelDialogs.confirmation(command, args));
+    }
+
+    public void confirmTravel(Player player, TravelDialogs.Confirmation confirmation) {
+        if (supportsDialogs(player) && !states.enabled(player.getUniqueId(), "textmode")) {
+            dialog(player.getCurrentServer().orElse(null), Type.DIALOG, confirmation.page());
+        } else {
+            tell(player, "travel-confirm", TravelDialogs.CONFIRM, confirmation.values());
+        }
+    }
+
     private void request(Player player, String targetName, boolean here, boolean confirm) {
-        Player target = target(player, targetName);
-        if (target == null || target == player || !canSee(target, player)) {
+        requestTo(player, target(player, targetName), here, confirm);
+    }
+
+    private void requestTo(Player player, Player target, boolean here, boolean confirm) {
+        if (target == null || target == player || !canSee(player, target) || !canSee(target, player)) {
             tell(player, "target-unavailable", "<red>That player is not online or cannot be targeted.</red>");
             return;
         }
-        if (teleportDisabled(target)) {
+        boolean wasHidden = hidden(target);
+        var from = player.getCurrentServer().orElse(null);
+        var to = target.getCurrentServer().orElse(null);
+        BooleanSupplier current = () -> from != null && to != null && player.getCurrentServer().orElse(null) == from
+                && target.getCurrentServer().orElse(null) == to && hidden(target) == wasHidden && requestPlayersAvailable(player, target);
+        states.allows(target.getUniqueId(), player.getUniqueId(), here ? "summons" : "visits")
+                .whenComplete((allowed, error) -> {
+                    if (error != null) {
+                        if (confirm) tell(player, FAILED);
+                    } else if (current.getAsBoolean()) {
+                        checkRequest(player, target, here, confirm, allowed, current);
+                    } else if (confirm) {
+                        tell(player, FAILED);
+                    }
+                });
+    }
+
+    private void checkRequest(Player player, Player target, boolean here, boolean confirm, boolean allowed, BooleanSupplier current) {
+        if (!allowed || blocked(target, player, here)) {
             tell(player, "teleport-disabled", "<red><player> has teleportation disabled.</red>",
                     ResponseService.text("player", target.getUsername()));
             return;
@@ -430,13 +483,15 @@ public final class NetworkUtilities implements AutoCloseable {
         // Refuse a request that could not be completed now, rather than after the other player accepts it.
         Player moving = here ? target : player;
         RegisteredServer toward = server(here ? player : target);
-        permit(player, moving, toward).whenComplete((ignored, error) -> {
-            if (error == null) {
-                sendRequest(player, target, here, confirm);
-            } else if (confirm) {
-                tell(player, unwrap(error) instanceof Blocked blocked ? blocked.notice : FAILED);
-            }
-        });
+        permit(player, moving, toward)
+                .thenCompose(ignored -> preferences.accepts(target.getUniqueId(), player.getUniqueId(), here))
+                .whenComplete((automatic, error) -> {
+                    if (error == null && current.getAsBoolean()) {
+                        sendRequest(player, target, here, confirm, automatic);
+                    } else if (confirm) {
+                        tell(player, AsyncFailures.unwrap(error) instanceof Blocked blocked ? blocked.notice : FAILED);
+                    }
+                });
     }
 
     private boolean reserveRequest(Player player) {
@@ -455,9 +510,9 @@ public final class NetworkUtilities implements AutoCloseable {
                 && canSee(requester, recipient) && canSee(recipient, requester);
     }
 
-    private void sendRequest(Player player, Player target, boolean here, boolean confirm) {
+    private void sendRequest(Player player, Player target, boolean here, boolean confirm, boolean automatic) {
         // The compatibility ping may outlive a login, a visibility change or a teleport opt-out.
-        if (!requestPlayersAvailable(player, target) || teleportDisabled(target)) {
+        if (blocked(target, player, here)) {
             if (confirm) tell(player, "target-unavailable", "<red>That player is not online or cannot be targeted.</red>");
             return;
         }
@@ -466,7 +521,8 @@ public final class NetworkUtilities implements AutoCloseable {
         }
         int timeout = settings.settings().teleport().requestTimeoutSeconds();
         Request request = requests.create(player.getUniqueId(), target.getUniqueId(), here, timeout);
-        if (offers(target, "tpauto") && preferences.get(target.getUniqueId()).accepts(player.getUniqueId(), here)) {
+        if (automatic && offers(target, "tpauto") && !(here && states.enabled(target.getUniqueId(), "tpconfirm"))
+                && preferences.get(target.getUniqueId()).accepts(player.getUniqueId(), here)) {
             completeRequest(target, request, true, true, true);
             return;
         }
@@ -491,7 +547,7 @@ public final class NetworkUtilities implements AutoCloseable {
                 ResponseService.text("seconds", Integer.toString(timeout)));
     }
 
-    private void answer(Player player, String sender, boolean accept) {
+    private void answer(Player player, String sender, boolean accept, boolean confirmed) {
         List<Request> matches = requests.incoming(player.getUniqueId()).stream()
                 .filter(request -> proxy.getPlayer(request.sender()).filter(candidate ->
                         canSee(player, candidate) && (sender.isBlank() || sender.equals("*")
@@ -499,6 +555,12 @@ public final class NetworkUtilities implements AutoCloseable {
                 .toList();
         if (matches.isEmpty()) {
             tell(player, "no-request", "<red>You do not have a pending request.</red>");
+            return;
+        }
+        if (accept && !confirmed && states.enabled(player.getUniqueId(), "tpconfirm")
+                && (sender.equals("*") ? matches.stream().anyMatch(Request::here) : matches.getFirst().here())) {
+            String target = sender.equals("*") ? sender : proxy.getPlayer(matches.getFirst().sender()).map(Player::getUsername).orElse(null);
+            if (target != null) confirmTravel(player, "tpaccept", target);
             return;
         }
         if (!sender.equals("*")) {
@@ -530,7 +592,7 @@ public final class NetworkUtilities implements AutoCloseable {
         }
         var from = ResponseService.text("player", requester.getUsername());
         var by = ResponseService.text("player", recipient.getUsername());
-        if (!accept || teleportDisabled(recipient)) {
+        if (!accept || blocked(recipient, requester, request.here())) {
             if (confirm) {
                 tell(recipient, "request-denied", "<yellow>Teleport request denied.</yellow>");
             }
@@ -556,12 +618,12 @@ public final class NetworkUtilities implements AutoCloseable {
                 .whenComplete((success, error) -> {
             if (error == null && Boolean.TRUE.equals(success)) {
                 arrived(moving, toPlayer(destination));
-            } else if (unwrap(error) instanceof Blocked blocked) {
+            } else if (AsyncFailures.unwrap(error) instanceof Blocked blocked) {
                 tell(requester, blocked.notice);
                 if (recipient != requester) {
                     tell(recipient, blocked.notice);
                 }
-            } else if (unwrap(error) instanceof Unsafe) {
+            } else if (AsyncFailures.unwrap(error) instanceof Unsafe) {
                 tell(destination, "landing-unsafe-to-you",
                         "<red><player> could not teleport to you because there is no safe place to land near you.</red>",
                         ResponseService.text("player", moving.getUsername()));
@@ -624,14 +686,20 @@ public final class NetworkUtilities implements AutoCloseable {
      * Completes with {@link Unsafe} when there was nowhere safe to land.
      */
     private CompletableFuture<Boolean> landSafely(Player requester, Player moving, Player destination) {
+        Player recipient = moving == requester ? destination : moving;
+        return states.allows(recipient.getUniqueId(), requester.getUniqueId(), moving == recipient ? "summons" : "visits")
+                .thenCompose(allowed -> allowed ? landIfAllowed(requester, moving, destination, recipient)
+                        : CompletableFuture.completedFuture(false)).toCompletableFuture();
+    }
+
+    private CompletableFuture<Boolean> landIfAllowed(Player requester, Player moving, Player destination, Player recipient) {
         ServerConnection target = destination.getCurrentServer().orElse(null);
         ServerConnection origin = moving.getCurrentServer().orElse(null);
         if (target == null || origin == null) {
             return CompletableFuture.completedFuture(false);
         }
-        Player recipient = moving == requester ? destination : moving;
         BooleanSupplier valid = () -> destination.getCurrentServer().orElse(null) == target
-                && requestPlayersAvailable(requester, recipient) && !teleportDisabled(recipient);
+                && requestPlayersAvailable(requester, recipient) && !blocked(recipient, requester, moving == recipient);
         if (!valid.getAsBoolean()) return CompletableFuture.completedFuture(false);
         Action arrive = new Action(Type.TELEPORT_SAFE, destination.getUniqueId().toString());
         if (origin.getServer().equals(target.getServer())) {
@@ -711,14 +779,7 @@ public final class NetworkUtilities implements AutoCloseable {
     }
 
     private static boolean refused(Throwable error) {
-        return unwrap(error) instanceof Refused;
-    }
-
-    private static Throwable unwrap(Throwable error) {
-        while (error instanceof java.util.concurrent.CompletionException && error.getCause() != null) {
-            error = error.getCause();
-        }
-        return error;
+        return AsyncFailures.unwrap(error) instanceof Refused;
     }
 
     private CompletableFuture<Boolean> exclusive(Player player, Supplier<CompletableFuture<Boolean>> operation) {
@@ -929,7 +990,7 @@ public final class NetworkUtilities implements AutoCloseable {
                 if (sender != moving && other != null) {
                     tell(sender, other.key(), other.fallback(), other.values());
                 }
-            } else if (unwrap(error) instanceof Blocked blocked) {
+            } else if (AsyncFailures.unwrap(error) instanceof Blocked blocked) {
                 if (reported == null || reported.add(blocked.notice)) {
                     tell(sender, blocked.notice);
                 }
@@ -1050,9 +1111,20 @@ public final class NetworkUtilities implements AutoCloseable {
         if (connection == null || !authority.reported(connection.getServerInfo().getName())) return;
         boolean bright = states.enabled(id, "fullbright") && allowed(player, "fullbright")
                 && !restrictions.blocks("fullbright", List.of("moonbase"), permission -> access.hasPermission(player, permission));
-        // Keep the original two notice flags when fullbright is off.
-        String flags = (states.enabled(id, "deaths") ? "1" : "0")
-                + (states.enabled(id, "advancements") ? "1" : "0") + (bright ? "1" : "");
+        boolean confirm = states.enabled(id, "tpconfirm");
+        boolean coordinates = states.enabled(id, "deathcoords") && allowed(player, "getpos")
+                && !restrictions.blocks("moonbase:getpos", List.of("moonbase"), player::hasPermission);
+        // Omit unused trailing flags so older encodings retain their meaning.
+        String flags = (states.enabled(id, "deaths") ? "1" : "0") + (states.enabled(id, "advancements") ? "1" : "0");
+        boolean textMode = !supportsDialogs(player) || states.enabled(id, "textmode");
+        if (bright || confirm || coordinates || textMode) flags += bright ? "1" : "0";
+        if (confirm || coordinates || textMode) flags += confirm ? "1" : "0";
+        if (coordinates || textMode) flags += coordinates ? "1" : "0";
+        if (textMode) flags += "1";
+        flags += Gameplay.read(states.preferences(id), key -> key.equals("coordinates")
+                ? allowed(player, "getpos") && !restrictions.hides("moonbase:getpos", List.of("moonbase"), player::hasPermission)
+                : access.hasPermission(player, Gameplay.permission(key), true),
+                access.hasPermission(player, Gameplay.COMBAT_BYPASS)).suffix();
         SentPreferences previous = sentPreferences.get(player);
         if (previous != null && previous.connection() == connection && previous.flags().equals(flags)) return;
         SentPreferences update = new SentPreferences(connection, flags);
@@ -1091,6 +1163,41 @@ public final class NetworkUtilities implements AutoCloseable {
         });
     }
 
+    public java.util.concurrent.CompletionStage<Void> dialog(ServerConnection connection, Type type, String value) {
+        if (type != Type.DIALOG && type != Type.HOME_MENU) throw new IllegalArgumentException("Expected a menu action");
+        if (connection == null || !settings.enabled || connection.getPlayer().getCurrentServer().orElse(null) != connection) {
+            return CompletableFuture.completedFuture(null);
+        }
+        return request(connection, new Action(type, value)).thenAccept(reply -> {
+            if (reply == null && connection.getPlayer().getCurrentServer().orElse(null) == connection) {
+                tell(connection.getPlayer(), "settings-unavailable", "<yellow>Menu unavailable. Use /moonbase settings text.</yellow>");
+            }
+        });
+    }
+
+    public java.util.concurrent.CompletionStage<dev.tkkr.moonbase.utility.PlayerActivity.Ranking> ranking(
+            Player player, String filter, int offset, int limit) {
+        return activity.ranking(filter, offset, limit, player.getUniqueId());
+    }
+
+    public java.util.concurrent.CompletionStage<String> lastSeen(UUID target) {
+        return activity.find(target).thenApply(lookup -> dev.tkkr.moonbase.utility.ActivityCommands.lastSeen(
+                lookup == null ? null : lookup.view(), java.time.Instant.now(), settings.settings().timezone()));
+    }
+
+    public java.util.concurrent.CompletionStage<String> profileDialog(Player player, String name, UUID friend,
+                                                                     java.util.function.Predicate<String> available) {
+        var id = player.getUniqueId();
+        return (friend != null ? activity.find(friend) : name.isEmpty() ? activity.find(id) : activity.find(name)).thenApply(lookup ->
+                dev.tkkr.moonbase.utility.ActivityCommands.profileDialog(settings.settings().menu().label("stats"),
+                        lookup == null ? null : lookup.view(), id, friend,
+                        target -> proxy.getPlayer(target).map(other -> canSee(player, other))
+                                .orElseGet(() -> !lookup.hidden() || access.hasPermission(player, UtilityCommands.VANISH_SEE)),
+                        available, settings.settings().timezone(),
+                        target -> proxy.getPlayer(target).map(this::away).orElse(false),
+                        target -> proxy.getPlayer(target).map(this::stats).orElse(null)));
+    }
+
     public void menu(Player player, java.util.function.Consumer<java.util.List<String>> show) {
         var connection = player.getCurrentServer().orElse(null);
         if (!settings.enabled || connection == null || !authority.reported(connection.getServerInfo().getName())) {
@@ -1108,6 +1215,65 @@ public final class NetworkUtilities implements AutoCloseable {
         return settings.enabled && allowed(player, command);
     }
 
+    public String requestTargetName(Player viewer, UUID id) {
+        return proxy.getPlayer(id).filter(target -> requestable(viewer, target)).map(Player::getUsername).orElse(null);
+    }
+
+    private boolean requestable(Player viewer, Player target) {
+        return viewer != target && !hidden(target) && requestPlayersAvailable(viewer, target)
+                && target.getCurrentServer().isPresent() && states.isLoaded(target.getUniqueId());
+    }
+
+    private boolean selectable(Player viewer, Player target) {
+        return requestable(viewer, target) && !teleportDisabled(target);
+    }
+
+    public CompletionStage<List<TeleportMenu.Target>> teleportTargets(Player viewer, UUID only, boolean visit, boolean summon) {
+        var candidates = (only == null ? proxy.getAllPlayers().stream() : proxy.getPlayer(only).stream())
+                .filter(target -> selectable(viewer, target)).toList();
+        var origin = viewer.getCurrentServer().orElse(null);
+        if (origin == null || candidates.isEmpty()) return CompletableFuture.completedFuture(List.of());
+        return states.teleportFilter(viewer.getUniqueId(), candidates.stream().map(Player::getUniqueId).toList())
+                .thenCompose(allowed -> {
+                    // permit() uses the same direction, protocol and backend rules as a real request.
+                    record Candidate(Player player, ServerConnection connection, CompletableFuture<Boolean> visit,
+                                     CompletableFuture<Boolean> summon) {}
+                    var rows = new ArrayList<Candidate>();
+                    var checks = new ArrayList<CompletableFuture<Boolean>>();
+                    for (Player target : candidates) {
+                        var connection = target.getCurrentServer().orElse(null);
+                        if (connection == null) continue;
+                        UUID id = target.getUniqueId();
+                        var to = visit && allowed.test(id, "visits")
+                                ? permit(viewer, viewer, connection.getServer()).handle((ok, error) -> error == null)
+                                : CompletableFuture.completedFuture(false);
+                        var here = summon && allowed.test(id, "summons")
+                                ? permit(viewer, target, origin.getServer()).handle((ok, error) -> error == null)
+                                : CompletableFuture.completedFuture(false);
+                        rows.add(new Candidate(target, connection, to, here));
+                        checks.add(to);
+                        checks.add(here);
+                    }
+                    return CompletableFuture.allOf(checks.toArray(CompletableFuture[]::new)).thenApply(unused -> {
+                        var result = new ArrayList<TeleportMenu.Target>();
+                        if (viewer.getCurrentServer().orElse(null) != origin) return result;
+                        for (Candidate row : rows) {
+                            Player player = row.player();
+                            if (player.getCurrentServer().orElse(null) != row.connection() || !selectable(viewer, player)) continue;
+                            UUID id = player.getUniqueId();
+                            boolean to = row.visit().join() && allowed.test(id, "visits");
+                            boolean here = row.summon().join() && allowed.test(id, "summons");
+                            if (to || here) result.add(new TeleportMenu.Target(id, player.getUsername(), to, here));
+                        }
+                        return result;
+                    });
+                });
+    }
+
+    public void requestTeleportToPlayer(Player player, UUID target, boolean here) {
+        if (offers(player, here ? "tpahere" : "tpa")) requestTo(player, proxy.getPlayer(target).orElse(null), here, true);
+    }
+
     public UUID visibleVisitor(Player viewer, String name) {
         return proxy.getPlayer(name).filter(player -> player.getUsername().equalsIgnoreCase(name) && canSee(viewer, player))
                 .map(Player::getUniqueId).orElse(null);
@@ -1121,9 +1287,14 @@ public final class NetworkUtilities implements AutoCloseable {
         return preferences.trust(player.getUniqueId(), target, allow);
     }
 
+    public java.util.concurrent.CompletionStage<Void> clearFriendTrust(UUID player, UUID target) {
+        return preferences.trust(player, target, false).thenCompose(unused -> preferences.trust(target, player, false));
+    }
+
     public boolean setting(Player player, String command) {
         return switch (command) {
             case "vanish" -> hidden(player);
+            case "powertooltoggle" -> powerTools.enabled(player.getUniqueId());
             case "tpauto" -> preferences.autoAccept(player.getUniqueId());
             case "tptoggle" -> preferences.allowsTeleport(player.getUniqueId());
             default -> throw new IllegalArgumentException(command);
@@ -1135,6 +1306,19 @@ public final class NetworkUtilities implements AutoCloseable {
             return CompletableFuture.failedFuture(new IllegalStateException("Unavailable control"));
         }
         if (command.equals("vanish")) return setVanish(player, enabled);
+        if (command.equals("powertooltoggle")) {
+            var origin = player.getCurrentServer().orElse(null);
+            return CompletableFuture.runAsync(() -> {
+                if (!player.isActive() || player.getCurrentServer().orElse(null) != origin || !offers(player, command)
+                        || restrictions.hides("moonbase:" + command, List.of("moonbase"), player::hasPermission)) return;
+                try {
+                    powerTools.setEnabled(player.getUniqueId(), enabled);
+                    syncPowerTools(player);
+                } catch (java.io.IOException failure) {
+                    throw new java.util.concurrent.CompletionException(failure);
+                }
+            }, toolEdits);
+        }
         return preferences.update(player.getUniqueId(), command.equals("tpauto"), enabled)
                 .thenAccept(saved -> {}).toCompletableFuture();
     }
@@ -1276,10 +1460,57 @@ public final class NetworkUtilities implements AutoCloseable {
         held.remove(event.getPlayer());
     }
 
+    private java.util.function.BiConsumer<Player, DialogActions.Selection> dialogHandler;
+
+    public void dialogHandler(java.util.function.BiConsumer<Player, DialogActions.Selection> handler) {
+        dialogHandler = handler;
+    }
+
+    private void dialogClick(ServerConnection connection, String value) {
+        var selection = DialogActions.Selection.parse(value);
+        Player player = connection.getPlayer();
+        if (selection == null || !selection.proxy() || !supportsDialogs(player)
+                || player.getCurrentServer().orElse(null) != connection) return;
+        String section = selection.terminalSection();
+        if (section != null && (settings.settings().menu().label(section) == null
+                || !DialogSettings.permitted(section, node -> access.hasPermission(player, node, true)))) {
+            tell(player, "no-permission", "<red>You do not have permission to do that.</red>");
+            return;
+        }
+        // Homes live on the backend. Only authorize the actual click, never a typed command.
+        if ("homes".equals(section)) {
+            request(connection, new Action(Type.HOME_ACTION, selection.encode())).thenAccept(reply -> {
+                if (reply == null && player.getCurrentServer().orElse(null) == connection) {
+                    tell(player, "settings-unavailable", "<yellow>Menu unavailable. Use /moonbase settings text.</yellow>");
+                }
+            });
+            return;
+        }
+        if (restrictions.blocks(selection.label(), List.of("moonbase"), node -> access.hasPermission(player, node))) {
+            tell(player, "no-permission", "<red>You do not have permission to do that.</red>");
+            return;
+        }
+        afk.input(player.getUniqueId(), afkMessages(player));
+        if (selection.chat()) {
+            if (dialogHandler != null) dialogHandler.accept(player, selection);
+        } else {
+            dispatch(player, selection.name(), true, selection.arguments().toArray(String[]::new));
+        }
+    }
+
     @Subscribe
     public void onPayload(PluginMessageEvent event) {
         Action reply = backend.receive(event);
         if (reply == null || !(event.getSource() instanceof ServerConnection connection)) return;
+        if (reply.type() == Type.DIALOG_CLICK) {
+            // Password hashing and verification can be expensive with local storage.
+            if (reply.value().indexOf('\n') >= 0) {
+                proxy.getScheduler().buildTask(plugin, () -> dialogClick(connection, reply.value())).schedule();
+            } else {
+                dialogClick(connection, reply.value());
+            }
+            return;
+        }
         if (reply.type() == Type.POWERTOOL_USE) {
             usePowerTool(connection, reply.value());
             return;
@@ -1351,32 +1582,36 @@ public final class NetworkUtilities implements AutoCloseable {
         }
     }
 
+    private boolean blocked(Player player, Player requester, boolean here) {
+        String key = here ? "summons" : "visits";
+        return teleportDisabled(player) || !states.enabled(player.getUniqueId(), key)
+                || !states.allowsNow(player.getUniqueId(), requester.getUniqueId(), key);
+    }
+
     private boolean teleportDisabled(Player player) {
         return !preferences.allowsTeleport(player.getUniqueId());
     }
 
     private void toggle(Player player, String[] args, String command) {
-        String value = args.length == 0 ? "" : args[0];
+        var toggle = UtilityArguments.TeleportToggle.parse(args);
+        if (toggle == null) {
+            tell(player, "toggle-usage", "<red>Add on or off, or leave it out to toggle the current setting.</red>");
+            return;
+        }
         Player target = player;
-        if (!value.isEmpty() && !"on".equalsIgnoreCase(value) && !"off".equalsIgnoreCase(value)) {
+        if (toggle.player() != null) {
             if (!access.hasPermission(player, "moonbase.command." + command + ".others")) {
                 tell(player, "no-permission", "<red>You do not have permission to do that.</red>");
                 return;
             }
-            target = target(player, value);
+            target = target(player, toggle.player());
             if (target == null) {
                 tell(player, "target-unavailable", "<red>That player is not online or cannot be targeted.</red>");
                 return;
             }
-            value = args.length < 2 ? "" : args[1];
         }
-        if (!value.isEmpty() && !value.equalsIgnoreCase("on") && !value.equalsIgnoreCase("off")) {
-            tell(player, "toggle-usage", "<red>Add on or off, or leave it out to toggle the current setting.</red>");
-            return;
-        }
-        Boolean requested = value.isEmpty() ? null : Boolean.valueOf(value.equalsIgnoreCase("on"));
         Player changed = target;
-        preferences.update(changed.getUniqueId(), command.equals("tpauto"), requested).whenComplete((next, error) -> {
+        preferences.update(changed.getUniqueId(), command.equals("tpauto"), toggle.value()).whenComplete((next, error) -> {
             if (error != null) {
                 log.warnLimited("teleport-preferences", "Could not save Moonbase teleport preferences: " + error);
                 tell(player, "storage-error",

@@ -222,7 +222,8 @@ public final class ChatRouter {
                     String defaultChannel
             ) {
                 return repository.settings(recipientId, defaultChannel)
-                        .thenCombine(repository.isIgnoring(recipientId, senderId), DirectState::new);
+                        .thenCombine(repository.isIgnoring(recipientId, senderId), DirectState::new)
+                        .thenCombine(RequestAudience.accepts(repository, recipientId, senderId, "dmtoggle"), DirectState::withAudience);
             }
 
             @Override

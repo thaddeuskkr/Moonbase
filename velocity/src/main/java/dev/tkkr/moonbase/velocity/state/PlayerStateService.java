@@ -1,5 +1,7 @@
 package dev.tkkr.moonbase.velocity.state;
 
+import dev.tkkr.moonbase.core.service.Friendship;
+import dev.tkkr.moonbase.core.service.RequestAudience;
 import dev.tkkr.moonbase.core.model.Group;
 import dev.tkkr.moonbase.core.model.GroupAction;
 import dev.tkkr.moonbase.core.model.GroupChange;
@@ -12,6 +14,7 @@ import dev.tkkr.moonbase.core.service.ChannelRegistry;
 import dev.tkkr.moonbase.core.service.GroupChannels;
 import dev.tkkr.moonbase.core.service.SocialRepository;
 
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -23,8 +26,15 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 
 public final class PlayerStateService implements ChatStateProvider {
+    private static final class FriendReads {
+        long started;
+        long applied;
+        int pending;
+    }
+
     private static final class Session {
         private long revision;
+        private final Map<UUID, FriendReads> friendReads = new HashMap<>();
         private long membershipSequence;
         private long lastMembershipUpdate;
         private boolean loaded;
@@ -188,6 +198,7 @@ public final class PlayerStateService implements ChatStateProvider {
                             groupMembersCache.put(m.group().id(), snapshot.groupMembers()));
                 }
                 ignoreCache.put(playerId, snapshot.ignoredPlayers());
+                session.friendReads.clear();
                 preferences.put(playerId, values);
                 cache.put(playerId, valid);
                 session.loaded = true;
@@ -203,7 +214,10 @@ public final class PlayerStateService implements ChatStateProvider {
     }
 
     public boolean enabled(UUID id, String key) {
-        boolean defaultOn = !key.equals("fullbright") && !preferencesOff.contains(key);
+        boolean defaultOn = switch (key) {
+            case "textmode", "fullbright", "tpconfirm", "deathcoords", "coordinates", "durability" -> false;
+            default -> !preferencesOff.contains(key);
+        };
         return preferences.getOrDefault(id, Map.of()).getOrDefault(key, defaultOn);
     }
 
@@ -216,18 +230,123 @@ public final class PlayerStateService implements ChatStateProvider {
     }
 
     private CompletionStage<Void> setPreference(Session session, UUID id, String key, boolean enabled) {
-        return repository.setPreference(id, key, enabled).thenRun(() -> {
-            updateSession(session, () -> preferences.computeIfPresent(id, (unused, old) -> {
-                var next = new java.util.HashMap<>(old);
-                next.put(key, enabled);
-                return Map.copyOf(next);
-            }));
+        return savePreferences(session, id, Map.of(key, enabled), repository.setPreference(id, key, enabled));
+    }
+
+    public Map<String, Boolean> preferences(UUID id) {
+        return preferences.getOrDefault(id, Map.of());
+    }
+
+    public CompletionStage<Void> setAudience(UUID id, String key, RequestAudience audience) {
+        return setPreferences(id, audience.flags(key));
+    }
+
+    public CompletionStage<Void> setPreferences(UUID id, Map<String, Boolean> changes) {
+        Session session = loadedSession(id);
+        if (session == null) return notReady();
+        return savePreferences(session, id, changes, repository.setPreferences(id, changes));
+    }
+
+    private CompletionStage<Void> savePreferences(Session session, UUID id, Map<String, Boolean> changes,
+                                                   CompletionStage<Void> write) {
+        return write.thenRun(() -> {
+            updateSession(session, () -> preferences.computeIfPresent(id, (unused, old) -> Friendship.merge(old, changes)));
             sync.accept(id);
         });
     }
 
+    public void friendChanged(UUID actor, UUID other, Friendship action) {
+        applyFriendChange(actor, other, action.changes(other, true));
+        applyFriendChange(other, actor, action.changes(actor, false));
+    }
+
+    private void applyFriendChange(UUID player, UUID other, Map<String, Boolean> changes) {
+        Session session = loadedSession(player);
+        updateSession(session, () -> {
+            if (changes.containsKey(RequestAudience.friend(other))) session.friendReads.remove(other);
+            preferences.computeIfPresent(player, (id, old) -> Friendship.merge(old, changes));
+        });
+    }
+
+    public boolean allowsNow(UUID recipient, UUID sender, String key) {
+        if (!isLoaded(recipient)) return false;
+        var prefs = preferences(recipient);
+        return RequestAudience.read(prefs, key).allows(prefs, sender, () -> RequestAudience.shared(
+                groupCache.getOrDefault(recipient, List.of()), groupCache.getOrDefault(sender, List.of())));
+    }
+
+    /** One snapshot for the picker. A submitted request still goes through allows() for its recipient. */
+    public CompletionStage<java.util.function.BiPredicate<UUID, String>> teleportFilter(UUID sender, List<UUID> candidates) {
+        if (!sharedGroupMembership) {
+            return CompletableFuture.completedFuture((id, key) -> enabled(id, key) && allowsNow(id, sender, key));
+        }
+        boolean friends = false, groups = false;
+        for (UUID id : candidates) {
+            var values = preferences(id);
+            for (String key : List.of("visits", "summons")) {
+                if (!enabled(id, key)) continue;
+                var mode = RequestAudience.read(values, key);
+                friends |= mode == RequestAudience.FRIENDS || mode == RequestAudience.BOTH;
+                groups |= mode == RequestAudience.GROUP || mode == RequestAudience.BOTH;
+            }
+        }
+        // Friend grants are reciprocal. Read the sender's list once instead of querying every online player.
+        var contacts = friends ? repository.preferences(sender) : CompletableFuture.completedFuture(Map.<String, Boolean>of());
+        var peers = groups ? repository.sharedGroupPlayers(sender) : CompletableFuture.completedFuture(Set.<UUID>of());
+        return contacts.thenCombine(peers, (saved, shared) -> (id, key) -> isLoaded(id) && enabled(id, key)
+                && RequestAudience.read(preferences(id), key).allows(saved, id, () -> shared.contains(id)));
+    }
+
+    /** Recheck MariaDB memberships even when no broker is broadcasting removals. */
+    public CompletionStage<Boolean> allows(UUID recipient, UUID sender, String key) {
+        var mode = RequestAudience.read(preferences(recipient), key);
+        if (!sharedGroupMembership || mode == RequestAudience.ANYONE) {
+            return CompletableFuture.completedFuture(allowsNow(recipient, sender, key));
+        }
+        // Another proxy can remove this friendship while the recipient stays logged in.
+        Session session = loadedSession(recipient);
+        if (session == null) return CompletableFuture.completedFuture(false);
+        var refresh = mode == RequestAudience.GROUP ? CompletableFuture.completedFuture(false)
+                : refreshFriend(session, recipient, sender);
+        return refresh.thenCompose(friend -> {
+            if (loadedSession(recipient) != session || RequestAudience.read(preferences(recipient), key) != mode) {
+                return CompletableFuture.completedFuture(false);
+            }
+            if (mode == RequestAudience.FRIENDS || friend) {
+                return CompletableFuture.completedFuture(friend && allowsNow(recipient, sender, key));
+            }
+            return memberships(recipient).thenCombine(memberships(sender), (a, b) ->
+                    loadedSession(recipient) == session && RequestAudience.read(preferences(recipient), key) == mode
+                            && allowsNow(recipient, sender, key));
+        });
+    }
+
+    private CompletionStage<Boolean> refreshFriend(Session session, UUID recipient, UUID sender) {
+        FriendReads reads;
+        long read;
+        synchronized (session) {
+            reads = session.friendReads.computeIfAbsent(sender, unused -> new FriendReads());
+            read = ++reads.started;
+            reads.pending++;
+        }
+        String key = RequestAudience.friend(sender);
+        return repository.friends(recipient, sender).whenComplete((saved, error) -> {
+            synchronized (session) {
+                // Even a denial matching the cache supersedes an older grant still in flight.
+                if (!session.active || session.friendReads.get(sender) != reads) return;
+                if (--reads.pending == 0) session.friendReads.remove(sender);
+                if (error != null || read <= reads.applied) return;
+                reads.applied = read;
+                if (preferences(recipient).getOrDefault(key, false) != saved.booleanValue()) {
+                    preferences.computeIfPresent(recipient, (id, old) -> Friendship.merge(old, Map.of(key, saved)));
+                }
+            }
+        }).thenApply(saved -> preferences(recipient).getOrDefault(key, false));
+    }
+
     public boolean directEnabled(UUID id) {
-        return cache.get(id).directMessagesEnabled();
+        var settings = cache.get(id);
+        return settings != null && settings.directMessagesEnabled();
     }
 
     public String activeChannel(UUID playerId) {
@@ -504,17 +623,19 @@ public final class PlayerStateService implements ChatStateProvider {
             String requestedDefaultChannel
     ) {
         Session recipientSession = sessions.get(recipientId);
-        if (recipientSession != null && !isLoaded(recipientId)) {
-            return notReady();
-        }
-        PlayerSettings cachedSettings = cache.get(recipientId);
-        Set<UUID> cachedIgnores = ignoreCache.get(recipientId);
-        if (isLoaded(recipientId) && cachedSettings != null && cachedIgnores != null) {
-            return CompletableFuture.completedFuture(new DirectState(
-                    cachedSettings, cachedIgnores.contains(senderId)));
+        if (recipientSession != null) {
+            if (!isLoaded(recipientId)) return notReady();
+            return allows(recipientId, senderId, "dmtoggle").thenCompose(allowed -> {
+                synchronized (recipientSession) {
+                    if (!recipientSession.active) return notReady();
+                    var direct = new DirectState(cache.get(recipientId), isIgnoring(recipientId, senderId));
+                    return CompletableFuture.completedFuture(direct.withAudience(allowed));
+                }
+            });
         }
         return repository.settings(recipientId, defaultChannel)
-                .thenCombine(repository.isIgnoring(recipientId, senderId), DirectState::new);
+                .thenCombine(repository.isIgnoring(recipientId, senderId), DirectState::new)
+                .thenCombine(RequestAudience.accepts(repository, recipientId, senderId, "dmtoggle"), DirectState::withAudience);
     }
 
     @Override

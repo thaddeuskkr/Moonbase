@@ -1,11 +1,10 @@
 package dev.tkkr.moonbase.velocity.transport;
 
+import dev.tkkr.moonbase.MutableClock;
 import org.junit.jupiter.api.Test;
 
-import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
-import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -74,33 +73,6 @@ class RecentMessageIdsTest {
                 UUID id = new UUID(worker, message);
                 assertTrue(ids.first(id), () -> "Expired ID was still present: " + id);
             }
-        }
-    }
-
-    private static final class MutableClock extends Clock {
-        private Instant current;
-
-        private MutableClock(Instant current) {
-            this.current = current;
-        }
-
-        private void advance(Duration duration) {
-            current = current.plus(duration);
-        }
-
-        @Override
-        public ZoneId getZone() {
-            return ZoneId.of("UTC");
-        }
-
-        @Override
-        public Clock withZone(ZoneId zone) {
-            return this;
-        }
-
-        @Override
-        public Instant instant() {
-            return current;
         }
     }
 }

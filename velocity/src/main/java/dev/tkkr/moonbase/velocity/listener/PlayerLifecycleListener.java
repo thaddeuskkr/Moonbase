@@ -8,6 +8,7 @@ import com.velocitypowered.api.event.player.ServerPostConnectEvent;
 import com.velocitypowered.api.proxy.Player;
 import com.velocitypowered.api.proxy.ProxyServer;
 import dev.tkkr.moonbase.velocity.Permissions;
+import dev.tkkr.moonbase.velocity.service.AsyncFailures;
 import dev.tkkr.moonbase.velocity.service.VelocityChatService;
 import dev.tkkr.moonbase.velocity.service.NetworkMessageService;
 import dev.tkkr.moonbase.velocity.service.ResponseService;
@@ -19,7 +20,6 @@ import org.slf4j.Logger;
 
 import java.time.Duration;
 import java.util.UUID;
-import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.ThreadLocalRandom;
@@ -91,7 +91,7 @@ public final class PlayerLifecycleListener {
         var completion = states.load(player.getUniqueId(), player.getUsername()).handle((ignored, error) -> {
             if (error != null) {
                 logger.warn("Could not load chat state for {}; retrying in the background: {}",
-                        player.getUsername(), unwrap(error).toString());
+                        player.getUsername(), AsyncFailures.unwrap(error).toString());
                 player.sendMessage(responses.message(ResponseKey.FEEDBACK_STATE_LOAD_FAILED));
                 scheduleRetry(player.getUniqueId(), generation, 0);
             }
@@ -108,7 +108,7 @@ public final class PlayerLifecycleListener {
         states.load(player.getUniqueId(), player.getUsername()).whenComplete((ignored, error) -> {
             if (error != null) {
                 logger.warn("Could not load chat state for {}; retrying in the background: {}",
-                        player.getUsername(), unwrap(error).toString());
+                        player.getUsername(), AsyncFailures.unwrap(error).toString());
                 scheduleRetry(player.getUniqueId(), generation, 0);
             }
         });
@@ -127,7 +127,7 @@ public final class PlayerLifecycleListener {
                 networkMessages.playerSwitchedServers(
                         player, previousServerId, serverId).exceptionally(error -> {
                             logger.warn("Could not publish server-switch messages for {}: {}",
-                                    player.getUsername(), unwrap(error).toString());
+                                    player.getUsername(), AsyncFailures.unwrap(error).toString());
                             return null;
                         });
             }
@@ -151,7 +151,7 @@ public final class PlayerLifecycleListener {
         }
         networkMessages.playerJoined(player, serverId).exceptionally(error -> {
             logger.warn("Could not publish join message for {}: {}",
-                    player.getUsername(), unwrap(error).toString());
+                    player.getUsername(), AsyncFailures.unwrap(error).toString());
             return null;
         });
     }
@@ -170,7 +170,7 @@ public final class PlayerLifecycleListener {
                 : networkMessages.playerJoined(player, connected.serverId());
         announcement.exceptionally(error -> {
             logger.warn("Could not publish the {} message for {}: {}", vanished ? "vanish leave" : "unvanish join",
-                    player.getUsername(), unwrap(error).toString());
+                    player.getUsername(), AsyncFailures.unwrap(error).toString());
             return null;
         });
     }
@@ -224,7 +224,7 @@ public final class PlayerLifecycleListener {
                 return;
             }
             logger.debug("Chat state retry {} failed for {}: {}",
-                    attempt, playerId, error == null ? "stale load" : unwrap(error).toString());
+                    attempt, playerId, error == null ? "stale load" : AsyncFailures.unwrap(error).toString());
             scheduleRetry(playerId, generation, attempt);
         });
     }
@@ -250,7 +250,7 @@ public final class PlayerLifecycleListener {
             if (!hidden.test(player)) {
                 networkMessages.playerLeft(player, connected.serverId()).exceptionally(error -> {
                     logger.warn("Could not publish leave message for {}: {}",
-                            player.getUsername(), unwrap(error).toString());
+                            player.getUsername(), AsyncFailures.unwrap(error).toString());
                     return null;
                 });
             }
@@ -266,13 +266,5 @@ public final class PlayerLifecycleListener {
         return player.getCurrentServer()
                 .map(connection -> connection.getServerInfo().getName())
                 .orElse("unknown");
-    }
-
-    private static Throwable unwrap(Throwable error) {
-        Throwable current = error;
-        while (current instanceof CompletionException && current.getCause() != null) {
-            current = current.getCause();
-        }
-        return current;
     }
 }

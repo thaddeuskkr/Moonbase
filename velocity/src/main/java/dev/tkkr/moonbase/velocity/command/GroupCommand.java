@@ -5,6 +5,8 @@ import com.velocitypowered.api.proxy.Player;
 import com.velocitypowered.api.proxy.ProxyServer;
 import dev.tkkr.moonbase.core.model.Group;
 import dev.tkkr.moonbase.core.model.GroupAction;
+import dev.tkkr.moonbase.core.model.GroupChange;
+import dev.tkkr.moonbase.utility.GroupDialogs;
 import dev.tkkr.moonbase.core.model.GroupException;
 import dev.tkkr.moonbase.core.model.GroupFailure;
 import dev.tkkr.moonbase.core.model.GroupMembership;
@@ -26,6 +28,7 @@ import dev.tkkr.moonbase.velocity.Permissions;
 import dev.tkkr.moonbase.velocity.config.ResponseKey;
 import dev.tkkr.moonbase.velocity.integration.VelocityAccessController;
 import dev.tkkr.moonbase.velocity.link.NetworkUtilities;
+import dev.tkkr.moonbase.velocity.service.AsyncFailures;
 import dev.tkkr.moonbase.velocity.service.ResponseService;
 import dev.tkkr.moonbase.velocity.service.VelocityChatService;
 import dev.tkkr.moonbase.velocity.state.PlayerStateService;
@@ -46,7 +49,6 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionException;
 import java.util.concurrent.CompletionStage;
 import java.util.function.BiPredicate;
 
@@ -431,18 +433,87 @@ public final class GroupCommand implements SimpleCommand {
                     .thenRun(() -> {
                         player.sendMessage(responses.message(ResponseKey.GROUP_INVITE_SENT,
                                 ResponseService.text("player", target == null ? args[1] : target.getUsername())));
-                        if (target != null && proxy.getPlayer(id).orElse(null) == target && visible.test(target, player)) {
-                            target.sendMessage(responses.message(ResponseKey.GROUP_INVITE_RECEIVED,
-                                    ResponseService.text("player", player.getUsername()),
-                                    ResponseService.text("group", group.name()),
-                                    ResponseService.component("button", inviteButtons(group))));
-                            sendInviteMembers(target, group);
-                        }
+                        notifyInvited(player, group, id, target);
                     });
         }).exceptionally(error -> {
             sendFailure(player, error);
             return null;
         });
+    }
+
+    private void notifyInvited(Player player, Group group, UUID id, Player target) {
+        if (target != null && proxy.getPlayer(id).orElse(null) == target && visible.test(target, player)) {
+            target.sendMessage(responses.message(ResponseKey.GROUP_INVITE_RECEIVED,
+                    ResponseService.text("player", player.getUsername()),
+                    ResponseService.text("group", group.name()),
+                    ResponseService.component("button", inviteButtons(group))));
+            sendInviteMembers(target, group);
+        }
+    }
+
+    GroupDialogs.Actions dialogs(Player player) {
+        UUID actor = player.getUniqueId();
+        return new GroupDialogs.Actions() {
+            public Instant now() { return Instant.now(); }
+            public int inviteMinutes() { return inviteMinutes; }
+            public boolean reserved(String name) { return name.equals("group") || channels.find(name).isPresent(); }
+            public void privacyChanged(GroupChange change) {
+                states.updateGroup(change, GroupMembership::role);
+            }
+            public GroupVoice voice() { return voice; }
+            public Dashboard.Output output() { return responses.dashboard(player::sendMessage); }
+            public void created(Group group) {
+                voice.create(group.id());
+                states.setGroupMembership(actor, group, GroupRole.OWNER);
+            }
+            public void joined(Group group) {
+                GroupCommand.this.joined(player, group, null, bypassesJoinNotifications(player));
+            }
+            public void invited(Group group, UUID id) {
+                notifyInvited(player, group, id, proxy.getPlayer(id).filter(p -> visible.test(player, p)).orElse(null));
+            }
+            public CompletionStage<Void> select(Group group) {
+                return states.selectGroup(actor, group, false);
+            }
+            public void changed(Group group, GroupAction action, UUID target, String value, GroupChange result) {
+                GroupCommand.this.changed(player, group, action, target, value, result);
+            }
+        };
+    }
+
+    private void changed(Player player, Group group, GroupAction action, UUID id, String value, GroupChange result) {
+        UUID actor = player.getUniqueId();
+        voice.changed(action, result);
+        switch (action) {
+            case UNBAN, REVOKE -> { }
+            case BAN, KICK, LEAVE, DISBAND -> result.affectedMembers().forEach(removed -> {
+                states.clearGroupMembership(removed, group.id());
+                if (!removed.equals(actor)) {
+                    proxy.getPlayer(removed).ifPresent(other -> other.sendMessage(responses.message(
+                            result.deleted() ? ResponseKey.GROUP_DISBAND_NOTICE : ResponseKey.GROUP_KICKED,
+                            ResponseService.text("group", group.name()))));
+                }
+            });
+            case RENAME, TRANSFER, PROMOTE, DEMOTE -> states.updateGroup(result, action, actor, id);
+        }
+        ResponseKey key = switch (action) {
+            case LEAVE -> ResponseKey.GROUP_LEFT;
+            case DISBAND -> ResponseKey.GROUP_DISBANDED;
+            case RENAME -> ResponseKey.GROUP_RENAME;
+            case TRANSFER -> ResponseKey.GROUP_TRANSFER;
+            case PROMOTE -> ResponseKey.GROUP_PROMOTE;
+            case DEMOTE -> ResponseKey.GROUP_DEMOTE;
+            case BAN -> ResponseKey.GROUP_BAN;
+            case UNBAN -> ResponseKey.GROUP_UNBAN;
+            case REVOKE -> ResponseKey.GROUP_REVOKE;
+            case KICK -> ResponseKey.GROUP_KICK;
+        };
+        Component reply = responses.message(key, ResponseService.text("player", value),
+                ResponseService.text("group", result.group().name()));
+        player.sendMessage(reply);
+        if (action == GroupAction.PROMOTE || action == GroupAction.DEMOTE || action == GroupAction.TRANSFER) {
+            proxy.getPlayer(id).ifPresent(other -> other.sendMessage(reply));
+        }
     }
 
     private void invitations(Player player, String[] args) {
@@ -504,6 +575,10 @@ public final class GroupCommand implements SimpleCommand {
             } else {
                 try {
                     GroupHome request = GroupHome.of(current.get(), args);
+                    if (request.command().equals("home") && args.length < 3 && states.enabled(id, "tpconfirm")) {
+                        utilities.confirmTravel(player, request.confirmation());
+                        return;
+                    }
                     utilities.groupHome(player, request, () -> repository.memberships(id).thenApply(members ->
                             members.stream().anyMatch(m -> m.group().id().equals(request.group()))).toCompletableFuture());
                 } catch (IllegalArgumentException invalid) {
@@ -527,7 +602,7 @@ public final class GroupCommand implements SimpleCommand {
         var out = responses.dashboard(player::sendMessage);
         try {
             repository.updateGroup(id, group.id(), GroupUpdate.Appearance.parse(args)).whenComplete((change, error) -> {
-                if (error != null && unwrap(error) instanceof IllegalArgumentException) {
+                if (error != null && AsyncFailures.unwrap(error) instanceof IllegalArgumentException) {
                     GroupDashboard.appearanceUsage(out);
                 } else if (error != null) {
                     sendFailure(player, error);
@@ -552,7 +627,7 @@ public final class GroupCommand implements SimpleCommand {
             CompletableFuture.supplyAsync(() -> GroupPrivacy.parse(args))
                     .thenCompose(change -> repository.changePrivacy(actor, group.id(), change))
                     .whenComplete((result, error) -> {
-                        if (error != null && unwrap(error) instanceof IllegalArgumentException) {
+                        if (error != null && AsyncFailures.unwrap(error) instanceof IllegalArgumentException) {
                             boolean password = args.length == 2 && args[0].equalsIgnoreCase("password")
                                     || args.length == 3 && args[1].equalsIgnoreCase("password");
                             player.sendMessage(responses.message(password
@@ -738,37 +813,7 @@ public final class GroupCommand implements SimpleCommand {
             default -> member(player, group, value);
         };
         target.thenCompose(id -> repository.manage(actor, group.id(), action, id, value).thenAccept(result -> {
-            voice.changed(action, result);
-            switch (action) {
-                case UNBAN, REVOKE -> { }
-                case BAN, KICK, LEAVE, DISBAND -> result.affectedMembers().forEach(removed -> {
-                    states.clearGroupMembership(removed, group.id());
-                    if (!removed.equals(actor)) {
-                        proxy.getPlayer(removed).ifPresent(other -> other.sendMessage(responses.message(
-                                result.deleted() ? ResponseKey.GROUP_DISBAND_NOTICE : ResponseKey.GROUP_KICKED,
-                                ResponseService.text("group", group.name()))));
-                    }
-                });
-                case RENAME, TRANSFER, PROMOTE, DEMOTE -> states.updateGroup(result, action, actor, id);
-            }
-            ResponseKey key = switch (action) {
-                case LEAVE -> ResponseKey.GROUP_LEFT;
-                case DISBAND -> ResponseKey.GROUP_DISBANDED;
-                case RENAME -> ResponseKey.GROUP_RENAME;
-                case TRANSFER -> ResponseKey.GROUP_TRANSFER;
-                case PROMOTE -> ResponseKey.GROUP_PROMOTE;
-                case DEMOTE -> ResponseKey.GROUP_DEMOTE;
-                case BAN -> ResponseKey.GROUP_BAN;
-                case UNBAN -> ResponseKey.GROUP_UNBAN;
-                case REVOKE -> ResponseKey.GROUP_REVOKE;
-                case KICK -> ResponseKey.GROUP_KICK;
-            };
-            Component reply = responses.message(key, ResponseService.text("player", value),
-                    ResponseService.text("group", result.group().name()));
-            player.sendMessage(reply);
-            if (action == GroupAction.PROMOTE || action == GroupAction.DEMOTE || action == GroupAction.TRANSFER) {
-                proxy.getPlayer(id).ifPresent(other -> other.sendMessage(reply));
-            }
+            changed(player, group, action, id, value, result);
         })).exceptionally(error -> {
             sendFailure(player, error);
             return null;
@@ -825,7 +870,7 @@ public final class GroupCommand implements SimpleCommand {
     }
 
     private void sendFailure(Player player, Throwable error) {
-        Throwable cause = unwrap(error);
+        Throwable cause = AsyncFailures.unwrap(error);
         if (cause instanceof GroupException groupError) {
             player.sendMessage(responses.message(switch (groupError.failure()) {
                 case NAME_TAKEN -> ResponseKey.GROUP_FAILURE_NAME_TAKEN;
@@ -849,15 +894,6 @@ public final class GroupCommand implements SimpleCommand {
             return;
         }
         player.sendMessage(responses.message(ResponseKey.GROUP_STORAGE_UNAVAILABLE));
-    }
-
-    private static Throwable unwrap(Throwable error) {
-        Throwable current = error;
-        while ((current instanceof CompletionException || current instanceof java.util.concurrent.ExecutionException)
-                && current.getCause() != null) {
-            current = current.getCause();
-        }
-        return current;
     }
 
     private boolean isGroupAdmin(Player player) {
@@ -914,12 +950,8 @@ public final class GroupCommand implements SimpleCommand {
                             .thenApply(names -> names.stream()
                                     .filter(name -> name.toLowerCase(Locale.ROOT).startsWith(prefix)).toList())
                             .exceptionally(error -> List.of()).toCompletableFuture();
-            case "invite", "ban" -> CompletableFuture.completedFuture(proxy.getAllPlayers().stream()
-                    .filter(target -> target != player && visible.test(player, target))
-                    .map(Player::getUsername)
-                    .filter(name -> name.toLowerCase(Locale.ROOT).startsWith(prefix))
-                    .sorted(String.CASE_INSENSITIVE_ORDER)
-                    .toList());
+            case "invite", "ban" -> CompletableFuture.completedFuture(PlayerLookup.suggestions(proxy, prefix,
+                    target -> target != player && visible.test(player, target)));
             case "join" -> repository.listGroups(isGroupAdmin(player))
                     .thenApply(groups -> groups.stream().map(Group::name)
                             .filter(name -> name.toLowerCase(Locale.ROOT).startsWith(prefix))

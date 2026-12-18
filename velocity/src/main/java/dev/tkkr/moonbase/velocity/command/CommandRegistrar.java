@@ -82,6 +82,17 @@ public final class CommandRegistrar {
     private final CommandManager commands;
     private final String version;
     private final BiFunction<CommandSource, String, List<String>> mentions;
+    private volatile MoonbaseCommand dialogRoot;
+
+    public void dialogClick(com.velocitypowered.api.proxy.Player player, dev.tkkr.moonbase.utility.DialogActions.Selection selection) {
+        MoonbaseCommand root = dialogRoot;
+        if (root != null && selection.name().equals("settings")) {
+            root.dialogSettings(player, selection);
+        } else if (root != null && selection.chat()) {
+            root.execute(new SyntaxCommands.Call(player, "moonbase", selection.encode().split(" ")));
+        }
+    }
+
     private List<RegisteredCommand> registered = List.of();
 
     /** {@code mentions} completes the word being typed in a chat command's message, such as {@code @Al}. */
@@ -123,8 +134,8 @@ public final class CommandRegistrar {
                     BrigadierCommand brigadier = spec.subcommands().isEmpty()
                             ? SyntaxCommands.brigadier(label, spec.syntax(), command, mentions)
                             : SyntaxCommands.brigadier(label, spec.subcommands(), name -> {
-                                if (command instanceof MoonbaseCommand root && name.equals("staff")) {
-                                    return root::staffAvailable;
+                                if (command instanceof MoonbaseCommand root && (name.equals("staff") || name.equals("settings"))) {
+                                    return source -> root.panelAvailable(source, name);
                                 }
                                 String required = spec.permissions().getOrDefault(name, "");
                                 return required.isBlank() ? null : source -> source.hasPermission(required);
@@ -143,6 +154,8 @@ public final class CommandRegistrar {
                 }
             }
             registered = List.copyOf(replacement);
+            dialogRoot = specs.stream().map(CommandSpec::command).filter(MoonbaseCommand.class::isInstance)
+                    .map(MoonbaseCommand.class::cast).findFirst().orElseThrow();
         } catch (RuntimeException error) {
             replacement.forEach(entry -> commands.unregister(entry.meta()));
             previous.forEach(entry -> commands.register(entry.meta(), entry.command()));
@@ -152,6 +165,7 @@ public final class CommandRegistrar {
     }
 
     public synchronized void unregister() {
+        dialogRoot = null;
         registered.forEach(entry -> commands.unregister(entry.meta()));
         registered = List.of();
     }
@@ -197,8 +211,9 @@ public final class CommandRegistrar {
                 "/moonbase me <action>",
                 "Send an action to your active chat channel.",
                 "action", "describe");
+        var groupCommand = new GroupCommand(proxy, repository, chat, states, channels, access, responses, config.utilities.settings().groupInviteMinutes(), network, voice);
         add(specs, rootChildren, rootSyntax, "group", "group", Permissions.command("group"),
-                new GroupCommand(proxy, repository, chat, states, channels, access, responses, config.utilities.settings().groupInviteMinutes(), network, voice),
+                groupCommand,
                 "/moonbase group <create|list|mine|members|settings|voice|homes|home|sethome|delhome|tag|colour|switch|join|invite|invites|accept|decline|revoke|leave|chat|send|kick|ban|unban|bans|promote|demote|transfer|rename|privacy|password|listing|disband>",
                 "Create, browse, join, and manage chat groups.",
                 "party");
@@ -283,9 +298,9 @@ public final class CommandRegistrar {
         for (String panel : List.of("settings", "staff")) {
             rootSyntax.put(panel, panel);
             putRoot(rootChildren, new MoonbaseCommand.Child(panel, "",
-                    new SettingsCommand(panel.equals("staff"), network, repository, states, spies, access, config, responses, mail),
-                    new MoonbaseCommand.Help("/moonbase " + panel, panel.equals("staff")
-                            ? "Manage your staff controls." : "Manage your personal settings.", List.of())));
+                    new SettingsCommand(panel.equals("staff"), proxy, network, repository, states, spies, access, config, responses, mail, groupCommand, chat),
+                    new MoonbaseCommand.Help(panel.equals("staff") ? "/moonbase staff" : "/moonbase settings [text|setting] [value]", panel.equals("staff")
+                            ? "Manage your staff controls." : "Use /moonbase settings text for chat controls or /moonbase settings textmode on to keep using chat.", List.of())));
         }
         if (config.discord.botEnabled) {
             specs.add(new CommandSpec("discord", Permissions.command("discord"), invocation -> {

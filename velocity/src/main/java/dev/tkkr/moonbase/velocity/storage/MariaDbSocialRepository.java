@@ -1,5 +1,7 @@
 package dev.tkkr.moonbase.velocity.storage;
 
+import dev.tkkr.moonbase.core.service.Friendship;
+import dev.tkkr.moonbase.core.service.RequestAudience;
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
 import dev.tkkr.moonbase.core.model.Group;
@@ -57,11 +59,6 @@ public final class MariaDbSocialRepository implements SocialRepository {
     @FunctionalInterface
     private interface SqlRunnable {
         void run() throws SQLException;
-    }
-
-    @FunctionalInterface
-    private interface TransactionWork<T> {
-        T apply(Connection connection) throws SQLException;
     }
 
     private final GroupPasswords.Attempts passwords = new GroupPasswords.Attempts();
@@ -159,6 +156,14 @@ public final class MariaDbSocialRepository implements SocialRepository {
                         enabled BOOLEAN NOT NULL,
                         PRIMARY KEY (player_id, preference)
                     ) ENGINE=InnoDB
+                    """.formatted(preferencesTable));
+            // Old one-way contacts must never grant access or disclose a player's presence.
+            statement.executeUpdate("""
+                    UPDATE %1$s a LEFT JOIN %1$s b
+                      ON b.player_id = SUBSTRING(a.preference, 8)
+                     AND b.preference = CONCAT('friend-', a.player_id) AND b.enabled
+                    SET a.preference = CONCAT('prior-', SUBSTRING(a.preference, 8))
+                    WHERE a.preference LIKE 'friend-%%' AND a.enabled AND b.player_id IS NULL
                     """.formatted(preferencesTable));
             statement.executeUpdate("""
                     CREATE TABLE IF NOT EXISTS %s (
@@ -513,6 +518,23 @@ public final class MariaDbSocialRepository implements SocialRepository {
     }
 
     @Override
+    public CompletionStage<Set<UUID>> sharedGroupPlayers(UUID player) {
+        return supply(() -> {
+            try (Connection connection = dataSource.getConnection();
+                 PreparedStatement query = connection.prepareStatement("SELECT DISTINCT peer.player_id FROM "
+                         + membersTable + " mine JOIN " + membersTable + " peer ON peer.group_id = mine.group_id"
+                         + " WHERE mine.player_id = ?")) {
+                query.setString(1, player.toString());
+                var peers = new HashSet<UUID>();
+                try (ResultSet rows = query.executeQuery()) {
+                    while (rows.next()) peers.add(UUID.fromString(rows.getString(1)));
+                }
+                return Set.copyOf(peers);
+            }
+        });
+    }
+
+    @Override
     public CompletionStage<Set<UUID>> groupMembers(UUID groupId) {
         return supply(() -> {
             try (Connection connection = dataSource.getConnection()) {
@@ -617,33 +639,128 @@ public final class MariaDbSocialRepository implements SocialRepository {
     @Override
     public CompletionStage<Map<String, Boolean>> preferences(UUID player) {
         return supply(() -> {
+            try (Connection connection = dataSource.getConnection()) {
+                return preferences(connection, player);
+            }
+        });
+    }
+
+    private Map<String, Boolean> preferences(Connection connection, UUID player) throws SQLException {
+        try (PreparedStatement query = connection.prepareStatement(
+                "SELECT preference, enabled FROM " + preferencesTable + " WHERE player_id = ?")) {
+            query.setString(1, player.toString());
+            Map<String, Boolean> values = new LinkedHashMap<>();
+            try (ResultSet rows = query.executeQuery()) {
+                while (rows.next()) values.put(rows.getString(1), rows.getBoolean(2));
+            }
+            return Map.copyOf(values);
+        }
+    }
+
+    @Override
+    public CompletionStage<Void> setPreferences(UUID player, Map<String, Boolean> changes) {
+        if (changes.keySet().stream().anyMatch(Friendship::relationship)) {
+            return CompletableFuture.failedFuture(new IllegalArgumentException("Use a two-player friendship action"));
+        }
+        return run(() -> transaction(connection -> {
+            lockPlayer(connection, player);
+            writePreferences(connection, player, changes);
+            return null;
+        }));
+    }
+
+    private void writePreferences(Connection connection, UUID player, Map<String, Boolean> changes) throws SQLException {
+        if (changes.isEmpty()) return;
+        try (PreparedStatement update = connection.prepareStatement("INSERT INTO " + preferencesTable
+                + " (player_id, preference, enabled) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE enabled = VALUES(enabled)");
+             PreparedStatement remove = connection.prepareStatement("DELETE FROM " + preferencesTable
+                     + " WHERE player_id = ? AND preference = ?")) {
+            for (var entry : changes.entrySet()) {
+                boolean forget = Friendship.relationship(entry.getKey()) && !entry.getValue();
+                var statement = forget ? remove : update;
+                statement.setString(1, player.toString());
+                statement.setString(2, entry.getKey());
+                if (!forget) statement.setBoolean(3, entry.getValue());
+                statement.executeUpdate();
+            }
+        }
+    }
+
+    @Override
+    public CompletionStage<Boolean> friends(UUID player, UUID other) {
+        return supply(() -> {
             try (Connection connection = dataSource.getConnection();
-                 PreparedStatement query = connection.prepareStatement(
-                         "SELECT preference, enabled FROM " + preferencesTable + " WHERE player_id = ?")) {
+                 PreparedStatement query = connection.prepareStatement("SELECT enabled FROM " + preferencesTable
+                         + " WHERE player_id = ? AND preference = ?")) {
                 query.setString(1, player.toString());
-                Map<String, Boolean> values = new LinkedHashMap<>();
+                query.setString(2, RequestAudience.friend(other));
                 try (ResultSet rows = query.executeQuery()) {
-                    while (rows.next()) {
-                        values.put(rows.getString(1), rows.getBoolean(2));
-                    }
+                    return rows.next() && rows.getBoolean(1);
                 }
-                return Map.copyOf(values);
             }
         });
     }
 
     @Override
-    public CompletionStage<Void> setPreference(UUID player, String key, boolean enabled) {
-        return run(() -> {
+    public CompletionStage<Set<UUID>> friendRequestTargets(UUID actor, Set<UUID> candidates) {
+        if (candidates.isEmpty()) return CompletableFuture.completedFuture(Set.of());
+        // Read both ignore directions and the relevant preference rows in two queries, regardless of player count.
+        var ids = new HashSet<>(candidates);
+        ids.add(actor);
+        String placeholders = String.join(", ", java.util.Collections.nCopies(ids.size(), "?"));
+        return supply(() -> {
+            var ignored = new HashSet<UUID>();
+            Map<UUID, Map<String, Boolean>> prefs = new LinkedHashMap<>();
             try (Connection connection = dataSource.getConnection();
-                 PreparedStatement update = connection.prepareStatement("INSERT INTO " + preferencesTable
-                         + " (player_id, preference, enabled) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE enabled = VALUES(enabled)")) {
-                update.setString(1, player.toString());
-                update.setString(2, key);
-                update.setBoolean(3, enabled);
-                update.executeUpdate();
+                 PreparedStatement blocks = connection.prepareStatement("SELECT ignored_id FROM " + ignoresTable
+                         + " WHERE owner_id = ? UNION ALL SELECT owner_id FROM " + ignoresTable + " WHERE ignored_id = ?");
+                 PreparedStatement query = connection.prepareStatement("SELECT player_id, preference, enabled FROM "
+                         + preferencesTable + " WHERE player_id IN (" + placeholders + ")"
+                         + " AND (preference = ? OR preference LIKE 'friend-%' OR preference LIKE 'request-%')")) {
+                blocks.setString(1, actor.toString());
+                blocks.setString(2, actor.toString());
+                try (ResultSet rows = blocks.executeQuery()) {
+                    while (rows.next()) ignored.add(UUID.fromString(rows.getString(1)));
+                }
+                int index = 1;
+                for (UUID id : ids) query.setString(index++, id.toString());
+                query.setString(index, Friendship.REQUESTS);
+                try (ResultSet rows = query.executeQuery()) {
+                    while (rows.next()) {
+                        prefs.computeIfAbsent(UUID.fromString(rows.getString(1)), unused -> new LinkedHashMap<>())
+                                .put(rows.getString(2), rows.getBoolean(3));
+                    }
+                }
             }
+            return Friendship.requestTargets(actor, candidates, prefs, ignored::contains);
         });
+    }
+
+    @Override
+    public CompletionStage<Friendship.Result> friendship(UUID actor, UUID other, Friendship action) {
+        return supply(() -> transaction(connection -> {
+            // Lock in the same order for simultaneous or opposite requests.
+            boolean first = actor.compareTo(other) < 0;
+            lockPlayer(connection, first ? actor : other);
+            lockPlayer(connection, first ? other : actor);
+            boolean ignored;
+            try (PreparedStatement query = connection.prepareStatement("SELECT 1 FROM " + ignoresTable
+                    + " WHERE (owner_id = ? AND ignored_id = ?) OR (owner_id = ? AND ignored_id = ?) FOR UPDATE")) {
+                query.setString(1, actor.toString());
+                query.setString(2, other.toString());
+                query.setString(3, other.toString());
+                query.setString(4, actor.toString());
+                try (ResultSet rows = query.executeQuery()) {
+                    ignored = rows.next();
+                }
+            }
+            var result = action.check(actor, other, preferences(connection, actor), preferences(connection, other), ignored);
+            if (result == Friendship.Result.CHANGED) {
+                writePreferences(connection, actor, action.changes(other, true));
+                writePreferences(connection, other, action.changes(actor, false));
+            }
+            return result;
+        }));
     }
 
     @Override
@@ -712,15 +829,66 @@ public final class MariaDbSocialRepository implements SocialRepository {
     }
 
     @Override
+    public CompletionStage<Set<UUID>> groupInviteTargets(UUID groupId, UUID actor, Set<UUID> candidates, Instant now) {
+        if (candidates.isEmpty()) return CompletableFuture.completedFuture(Set.of());
+        // Each loaded player has a settings row. Resolve the list in one query, without loading entire rosters.
+        var ids = List.copyOf(candidates);
+        String placeholders = String.join(", ", java.util.Collections.nCopies(ids.size(), "?"));
+        String sql = """
+                SELECT s.player_id, friends.enabled, groups_only.enabled, contact.enabled,
+                       EXISTS (SELECT 1 FROM %1$s peer JOIN %1$s mine ON mine.group_id = peer.group_id
+                               WHERE peer.player_id = s.player_id AND mine.player_id = inviter.player_id) AS shared_group
+                FROM %2$s s CROSS JOIN %1$s inviter
+                LEFT JOIN %3$s friends ON friends.player_id = s.player_id AND friends.preference = 'invites-friends'
+                LEFT JOIN %3$s groups_only ON groups_only.player_id = s.player_id AND groups_only.preference = 'invites-group'
+                LEFT JOIN %3$s contact ON contact.player_id = s.player_id AND contact.preference = ?
+                WHERE inviter.player_id = ? AND inviter.group_id = ?
+                  AND s.group_invites_enabled AND s.player_id IN (%4$s)
+                  AND NOT EXISTS (SELECT 1 FROM %1$s WHERE player_id = s.player_id AND group_id = inviter.group_id)
+                  AND NOT EXISTS (SELECT 1 FROM %5$s WHERE player_id = s.player_id AND group_id = inviter.group_id)
+                  AND NOT EXISTS (SELECT 1 FROM %6$s WHERE owner_id = s.player_id AND ignored_id = inviter.player_id)
+                  AND NOT EXISTS (SELECT 1 FROM %7$s WHERE invited_id = s.player_id AND group_id = inviter.group_id AND expires_at > ?)
+                  AND (SELECT COUNT(*) FROM %1$s WHERE player_id = s.player_id) < ?
+                """.formatted(membersTable, settingsTable, preferencesTable, placeholders, bansTable, ignoresTable, invitesTable);
+        return supply(() -> {
+            var eligible = new HashSet<UUID>();
+            String friend = RequestAudience.friend(actor);
+            try (Connection connection = dataSource.getConnection();
+                 PreparedStatement query = connection.prepareStatement(sql)) {
+                int i = 1;
+                query.setString(i++, friend);
+                query.setString(i++, actor.toString());
+                query.setString(i++, groupId.toString());
+                for (UUID id : ids) query.setString(i++, id.toString());
+                query.setLong(i++, now.toEpochMilli());
+                query.setInt(i, GroupAction.MAX_MEMBERSHIPS);
+                try (ResultSet rows = query.executeQuery()) {
+                    while (rows.next()) {
+                        var prefs = Map.of("invites-friends", rows.getBoolean(2), "invites-group", rows.getBoolean(3),
+                                friend, rows.getBoolean(4));
+                        boolean shared = rows.getBoolean(5);
+                        if (RequestAudience.read(prefs, "invites").allows(prefs, actor, () -> shared)) {
+                            eligible.add(UUID.fromString(rows.getString(1)));
+                        }
+                    }
+                }
+            }
+            return Set.copyOf(eligible);
+        });
+    }
+
+    @Override
     public CompletionStage<Void> invite(
             UUID groupId,
             UUID inviterId,
             UUID invitedId,
-            java.time.Instant expiresAt
+            Instant expiresAt,
+            Instant requireNewAt
     ) {
         return run(() -> transaction(connection -> {
             lockPlayer(connection, invitedId);
-            if (findMemberships(connection, inviterId, true).stream().noneMatch(m -> m.group().id().equals(groupId))) {
+            var inviterGroups = findMemberships(connection, inviterId, true);
+            if (inviterGroups.stream().noneMatch(m -> m.group().id().equals(groupId))) {
                 throw failure(GroupFailure.NOT_MEMBER, "Inviter is not a member of that group");
             }
             checkBan(connection, groupId, invitedId);
@@ -736,8 +904,20 @@ public final class MariaDbSocialRepository implements SocialRepository {
                     }
                 }
             }
-            if (findMemberships(connection, invitedId, true).stream().anyMatch(m -> m.group().id().equals(groupId))) {
+            var invitedGroups = findMemberships(connection, invitedId, true);
+            var prefs = preferences(connection, invitedId);
+            if (!RequestAudience.read(prefs, "invites").allows(prefs, inviterId,
+                    () -> RequestAudience.shared(inviterGroups, invitedGroups))) {
+                throw failure(GroupFailure.INVITES_DISABLED, "That player is not accepting invitations.");
+            }
+            if (invitedGroups.stream().anyMatch(m -> m.group().id().equals(groupId))) {
                 throw failure(GroupFailure.ALREADY_MEMBER, "That player is already in this group");
+            }
+            if (requireNewAt != null) {
+                GroupAction.checkCapacity(invitedGroups, true, false);
+                if (validInvite(connection, invitedId, groupId, requireNewAt.toEpochMilli(), true)) {
+                    throw failure(GroupFailure.INVALID_TARGET, "That player already has an invitation.");
+                }
             }
             try (PreparedStatement statement = connection.prepareStatement("""
                     INSERT INTO %s (invited_id, group_id, inviter_id, expires_at)
@@ -1276,21 +1456,9 @@ public final class MariaDbSocialRepository implements SocialRepository {
         }
     }
 
-    private <T> T transaction(TransactionWork<T> work) throws SQLException {
+    private <T> T transaction(MariaDbTransaction<T> work) throws SQLException {
         try (Connection connection = dataSource.getConnection()) {
-            connection.setAutoCommit(false);
-            try {
-                T result = work.apply(connection);
-                connection.commit();
-                return result;
-            } catch (SQLException | RuntimeException error) {
-                try {
-                    connection.rollback();
-                } catch (SQLException rollbackError) {
-                    error.addSuppressed(rollbackError);
-                }
-                throw error;
-            }
+            return MariaDbTransaction.run(connection, work);
         }
     }
 

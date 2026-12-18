@@ -4,6 +4,7 @@ import com.mojang.brigadier.CommandDispatcher;
 import dev.tkkr.moonbase.link.MoonbaseLog;
 import dev.tkkr.moonbase.link.BackendLink;
 import dev.tkkr.moonbase.link.BackendActions;
+import dev.tkkr.moonbase.utility.Gameplay;
 import dev.tkkr.moonbase.utility.UtilityCommands;
 import dev.tkkr.moonbase.utility.PlayerStats;
 import dev.tkkr.moonbase.utility.CommandSyntax;
@@ -94,6 +95,9 @@ public final class MinecraftUtilities implements UtilityCommands.Platform<Server
                 : new StandaloneChat<>(this, link, directory, Clock.systemUTC(), logger, commands::known, commands);
         checkpoints = java.util.concurrent.Executors.newSingleThreadScheduledExecutor(task ->
                 Thread.ofPlatform().name("Moonbase activity checkpoint").daemon().unstarted(task));
+        checkpoints.scheduleWithFixedDelay(() -> server.execute(() -> {
+            if (runtime == this) commands.gameplayTick();
+        }), 500, 500, java.util.concurrent.TimeUnit.MILLISECONDS);
         checkpoints.scheduleWithFixedDelay(() -> server.execute(() -> {
             if (runtime == this) {
                 commands.samplePlayers((player, sample) -> sendAction.accept(player, SignedInput.presence(player, sample)));
@@ -228,6 +232,16 @@ public final class MinecraftUtilities implements UtilityCommands.Platform<Server
         }
     }
 
+    public static void combatHit(ServerPlayer attacker, ServerPlayer victim) {
+        if (runtime != null && attacker.isAlive()) runtime.commands.combatHit(attacker, victim);
+    }
+
+    public static void combatLogout(ServerPlayer player) {
+        if (runtime != null && runtime.server.isRunning() && !runtime.server.isStopped() && player.isAlive()) {
+            runtime.commands.combatLogout(player);
+        }
+    }
+
     public static void died(ServerPlayer player) {
         if (runtime != null) {
             runtime.commands.died(player);
@@ -244,6 +258,7 @@ public final class MinecraftUtilities implements UtilityCommands.Platform<Server
                 }
             }
         } finally {
+            PlayerEnvironment.forget(player);
             MinecraftVanish.disconnected(player);
         }
     }
@@ -518,6 +533,30 @@ public final class MinecraftUtilities implements UtilityCommands.Platform<Server
         };
     }
 
+    public static void dialogClick(ServerPlayer player, net.minecraft.network.protocol.common.ServerboundCustomClickActionPacket packet) {
+        MinecraftUtilities game = runtime;
+        String id = packet.id().toString();
+        if (game == null || !id.startsWith(dev.tkkr.moonbase.utility.DialogActions.PREFIX)) return;
+        var tag = packet.payload().orElse(null);
+        game.commands.dialogClick(player, id, (key, kind) -> {
+            if (!(tag instanceof net.minecraft.nbt.CompoundTag fields)) return null;
+            return kind.equals("number") ? fields.getFloat(key).map(Object::toString).orElse(null)
+                    : fields.getString(key).orElse(null);
+        }, game.chat, action -> game.sendAction.accept(player, SignedInput.dialogClick(player, action)));
+    }
+
+    @Override public void closeDialog(ServerPlayer player) {
+        player.connection.send(net.minecraft.network.protocol.common.ClientboundClearDialogPacket.INSTANCE);
+    }
+
+    @Override public boolean dialog(ServerPlayer player, String json) {
+        var dialog = net.minecraft.server.dialog.Dialog.DIRECT_CODEC.parse(com.mojang.serialization.JsonOps.INSTANCE,
+                com.google.gson.JsonParser.parseString(json)).getOrThrow();
+        player.connection.send(new net.minecraft.network.protocol.common.ClientboundShowDialogPacket(
+                net.minecraft.core.Holder.direct(dialog)));
+        return true;
+    }
+
     @Override public UUID id(ServerPlayer player) { return player.getUUID(); }
     @Override public String name(ServerPlayer player) { return player.getGameProfile().name(); }
     @Override
@@ -544,7 +583,8 @@ public final class MinecraftUtilities implements UtilityCommands.Platform<Server
 
     @Override
     public boolean allowed(ServerPlayer player, String permission) {
-        if (UtilityCommands.VANISH_SEE.equals(permission) || UtilityCommands.VANISH_JOIN.equals(permission)) {
+        if (UtilityCommands.VANISH_SEE.equals(permission) || UtilityCommands.VANISH_JOIN.equals(permission)
+                || Gameplay.COMBAT_BYPASS.equals(permission)) {
             return checkPermission(player, permission, false);
         }
         return checkPermission(player, permission,
@@ -1026,6 +1066,32 @@ public final class MinecraftUtilities implements UtilityCommands.Platform<Server
             default -> { return false; }
         }
         return true;
+    }
+
+    @Override
+    public void environment(ServerPlayer player, Gameplay previous, Gameplay next) {
+        PlayerEnvironment.apply(player, previous, next);
+    }
+
+    @Override
+    public void actionBar(ServerPlayer player, String text) {
+        player.connection.send(new net.minecraft.network.protocol.game.ClientboundSetActionBarTextPacket(Component.literal(text)));
+    }
+
+    private static final List<EquipmentSlot> GEAR = List.of(EquipmentSlot.MAINHAND, EquipmentSlot.OFFHAND,
+            EquipmentSlot.HEAD, EquipmentSlot.CHEST, EquipmentSlot.LEGS, EquipmentSlot.FEET);
+
+    @Override
+    public List<Gameplay.Gear> gear(ServerPlayer player) {
+        var result = new java.util.ArrayList<Gameplay.Gear>();
+        for (var slot : GEAR) {
+            ItemStack stack = player.getItemBySlot(slot);
+            if (!stack.isDamageableItem() || stack.getDamageValue() == 0) continue;
+            int max = stack.getMaxDamage();
+            result.add(new Gameplay.Gear(slot.name(), BuiltInRegistries.ITEM.getKey(stack.getItem()).toString(),
+                    stack.getHoverName().getString(), Math.max(0, max - stack.getDamageValue()), max));
+        }
+        return result;
     }
 
     @Override

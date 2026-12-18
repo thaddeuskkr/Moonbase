@@ -33,12 +33,16 @@ public final class BackendActions {
         TELEPORT, TELEPORT_SAFE, LANDING, TELEPORT_POSITION, TELEPORT_COORDINATES,
         TELEPORT_OFFLINE, TELEPORT_PUBLIC_LOGOUT, TELEPORT_PRIVATE_LOGOUT, POSITION, PREVIOUS, BACK,
         TRAVEL_START, TRAVEL_CHECK, TRAVEL_DONE, VANISH, COMMAND, SIGNED_INPUT, SUCCESS, FAILURE, DEATH, ADVANCEMENT, PREFERENCES, MENU, GROUP_HOME, PRESENCE,
-        HELD_ITEM, POWERTOOL_ITEMS, POWERTOOL_USE, POWERTOOL_RUN
+        HELD_ITEM, POWERTOOL_ITEMS, POWERTOOL_USE, POWERTOOL_RUN, DIALOG, HOME_MENU, HOME_ACTION, DIALOG_CLICK
     }
 
     public record Action(UUID request, Type type, String value) {
         public Action(Type type, String value) {
             this(UUID.randomUUID(), type, value);
+        }
+
+        @Override public String toString() {
+            return "Action[request=" + request + ", type=" + type + "]";
         }
     }
 
@@ -182,6 +186,7 @@ public final class BackendActions {
     }
 
     private static boolean notice(Type type) {
-        return type == Type.DEATH || type == Type.ADVANCEMENT || type == Type.PRESENCE || type == Type.POWERTOOL_USE;
+        return type == Type.DEATH || type == Type.ADVANCEMENT || type == Type.PRESENCE || type == Type.POWERTOOL_USE
+                || type == Type.DIALOG_CLICK;
     }
 }

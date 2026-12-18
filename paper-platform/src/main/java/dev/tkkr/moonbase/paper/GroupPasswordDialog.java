@@ -34,7 +34,7 @@ record GroupPasswordDialog(MoonbasePaperPlugin plugin) implements StandaloneChat
         sender.showDialog(Dialog.create(factory -> factory.empty()
                 .base(DialogBase.builder(Component.text(title)).inputs(List.of(input)).canCloseWithEscape(true).build())
                 .type(DialogType.confirmation(
-                        ActionButton.create(Component.text("Confirm"), null, 120, submit),
-                        ActionButton.create(Component.text("Cancel"), null, 120, null)))));
+                        ActionButton.create(Component.text("Confirm"), Component.text("Submit this group password."), 120, submit),
+                        ActionButton.create(Component.text("Cancel"), Component.text("Close without submitting."), 120, null)))));
     }
 }

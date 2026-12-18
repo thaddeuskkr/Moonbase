@@ -65,6 +65,10 @@ public final class GroupVoice implements AutoCloseable {
         });
     }
 
+    public synchronized boolean available() {
+        return channels != null;
+    }
+
     public synchronized void controls(Dashboard.Output out) {
         if (channels != null) Dashboard.VOICE_CONTROLS.send(out);
     }
@@ -91,13 +95,25 @@ public final class GroupVoice implements AutoCloseable {
         } else if (selected == null) {
             Dashboard.VOICE_SELECT.send(out);
         } else {
-            // Bind the request before storage I/O. A later leave, removal or disconnect cancels a slow read.
-            Request request = new Request(selected.id(), list, active, hidden, visibleName, out);
-            pending.put(player, request);
-            repository.memberships(player).thenApply(memberships -> memberships.stream()
-                    .map(m -> m.group()).filter(group -> group.id().equals(request.group())).findFirst().orElse(null))
-                    .whenComplete((group, error) -> authorized(player, request, group, error));
+            request(player, new Request(selected.id(), list, active, hidden, visibleName, out));
         }
+    }
+
+    synchronized void join(UUID player, UUID group, SettingsPanel.Controls controls, Dashboard.Output out) {
+        if (channels == null) {
+            Dashboard.VOICE_UNAVAILABLE.send(out);
+            return;
+        }
+        request(player, new Request(group, false, () -> controls.canOpen("groups") && controls.available("group"),
+                () -> controls.enabled("vanish"), controls::onlineName, out));
+    }
+
+    private void request(UUID player, Request request) {
+        // Bind the request before storage I/O. A later leave, removal or disconnect cancels a slow read.
+        pending.put(player, request);
+        repository.memberships(player).thenApply(memberships -> memberships.stream()
+                .map(m -> m.group()).filter(group -> group.id().equals(request.group())).findFirst().orElse(null))
+                .whenComplete((group, error) -> authorized(player, request, group, error));
     }
 
     private synchronized void authorized(UUID player, Request request, Group group, Throwable error) {

@@ -286,7 +286,7 @@ public final class MoonbasePlugin {
                     .repeat(java.time.Duration.ofMillis(100)).schedule();
             transport.start(delivery::deliver);
 
-            ConversationTracker conversations = new ConversationTracker();
+            ConversationTracker conversations = delivery.conversations();
             itemLinks = new ItemLinkService(proxy, config.itemLinks);
             coordinates = new CoordinateService(proxy, config.coordinates);
             placeholders = new ExternalPlaceholderService(config.externalPlaceholders,
@@ -336,6 +336,7 @@ public final class MoonbasePlugin {
             if (configAuthority != null) {
                 networkUtilities = new NetworkUtilities(proxy, this, access, responses, config, activity,
                         preferences, linkLog, configAuthority, dataDirectory, states);
+                networkUtilities.dialogHandler(commandRegistrar::dialogClick);
                 registerRuntimeListener(networkUtilities);
                 registerRuntimeListener(new SignedInputBridge(proxy, networkUtilities));
                 chat.visibility(networkUtilities::canSee);

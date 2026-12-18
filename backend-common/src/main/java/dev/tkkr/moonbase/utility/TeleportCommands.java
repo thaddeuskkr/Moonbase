@@ -1,5 +1,7 @@
 package dev.tkkr.moonbase.utility;
 
+import dev.tkkr.moonbase.core.service.RequestAudience;
+import dev.tkkr.moonbase.core.service.SocialRepository;
 import dev.tkkr.moonbase.link.BackendActions.Type;
 import dev.tkkr.moonbase.utility.TeleportRequests.Request;
 import dev.tkkr.moonbase.utility.UtilityCommands.Position;
@@ -25,6 +27,7 @@ final class TeleportCommands<P> extends UtilityContext<P> {
     private final java.util.function.Consumer<String> logger;
     private final Map<UUID, Previous> previous = new HashMap<>();
     private final TeleportPreferences preferences;
+    private final SocialRepository social;
     /** When each player's teleport cooldown ends, in epoch milliseconds. Kept across reconnects. */
     private final Map<UUID, Long> cooldowns = new java.util.concurrent.ConcurrentHashMap<>();
     private final Map<UUID, Warmup> warmups = new java.util.concurrent.ConcurrentHashMap<>();
@@ -37,8 +40,10 @@ final class TeleportCommands<P> extends UtilityContext<P> {
     }
 
     TeleportCommands(UtilityContext<P> context, Path directory, PlayerActivity activity,
-                     java.util.function.Consumer<String> logger) throws IOException {
+                     java.util.function.Consumer<String> logger,
+                     SocialRepository social) throws IOException {
         super(context);
+        this.social = social;
         this.activity = activity;
         logout = new LogoutPositions(directory.resolve("logout-positions"));
         preferences = networked ? null : new TeleportPreferences(directory.resolve("teleport-preferences.properties"));
@@ -202,17 +207,18 @@ final class TeleportCommands<P> extends UtilityContext<P> {
     }
 
     void request(P player, String name, boolean here, boolean confirm) {
-        P recipient = target(player, name);
-        if (recipient == null) {
-            return;
-        }
+        requestTo(player, target(player, name), here, confirm);
+    }
+
+    void requestTo(P player, P recipient, boolean here, boolean confirm) {
+        if (recipient == null || !platform.canSee(player, recipient)) return;
         UUID senderId = platform.id(player);
         UUID targetId = platform.id(recipient);
         if (senderId.equals(targetId) || !platform.canSee(recipient, player)) {
             respond(player, "target-unavailable", "<red>That player is not online or cannot be targeted.</red>");
             return;
         }
-        if (teleportDisabled(recipient)) {
+        if (blocked(recipient, senderId, here)) {
             respond(player, "teleport-disabled", "<red><player> has teleportation disabled.</red>",
                     Map.of("player", platform.name(recipient)));
             return;
@@ -223,7 +229,7 @@ final class TeleportCommands<P> extends UtilityContext<P> {
         int timeout = utilities().teleport().requestTimeoutSeconds();
         Request request = requests.create(senderId, targetId, here, timeout);
         if (!utilities().disabled("tpauto") && platform.allowed(recipient, "moonbase.command.tpauto")
-                && preferences.get(targetId).accepts(senderId, here)) {
+                && !(here && confirmTravel(targetId)) && preferences.get(targetId).accepts(senderId, here)) {
             finish(recipient, request, true, true, true);
             return;
         }
@@ -248,7 +254,7 @@ final class TeleportCommands<P> extends UtilityContext<P> {
                 Map.of("seconds", Integer.toString(timeout)));
     }
 
-    void answer(P player, String sender, boolean accept) {
+    void answer(P player, String sender, boolean accept, boolean confirmed) {
         List<Request> incoming = requests.incoming(platform.id(player)).stream()
                 .filter(request -> {
                     P found = platform.find(request.sender());
@@ -257,6 +263,13 @@ final class TeleportCommands<P> extends UtilityContext<P> {
                 }).toList();
         if (incoming.isEmpty()) {
             respond(player, "no-request", "<red>You do not have a pending request.</red>");
+            return;
+        }
+        if (accept && !confirmed && confirmTravel(platform.id(player))
+                && (sender.equals("*") ? incoming.stream().anyMatch(Request::here) : incoming.getFirst().here())) {
+            String target = sender.equals("*") ? sender : platform.name(platform.find(incoming.getFirst().sender()));
+            confirm(player, TravelDialogs.confirmation("tpaccept", target),
+                    social.preferences(platform.id(player)).toCompletableFuture().join().getOrDefault("textmode", false));
             return;
         }
         if (!sender.equals("*")) {
@@ -287,7 +300,7 @@ final class TeleportCommands<P> extends UtilityContext<P> {
         }
         Map<String, String> from = Map.of("player", platform.name(requester));
         Map<String, String> by = Map.of("player", platform.name(recipient));
-        if (!accept || teleportDisabled(recipient)) {
+        if (!accept || blocked(recipient, request.sender(), request.here())) {
             if (confirm) {
                 respond(recipient, "request-denied", "<yellow>Teleport request denied.</yellow>");
             }
@@ -312,7 +325,7 @@ final class TeleportCommands<P> extends UtilityContext<P> {
         travel(moving, () -> {
             P current = platform.find(destinationId);
             if (current != destination || !platform.canSee(moving, current)
-                    || !platform.canSee(current, moving) || teleportDisabled(recipient)) return null;
+                    || !platform.canSee(current, moving) || blocked(recipient, request.sender(), request.here())) return null;
             return platform.position(current);
         }, new Feedback("target-unavailable", "<red>That player is not online or cannot be targeted.</red>"),
                 new Feedback("teleported-to-player", "<green>Teleported you to <player>.</green>",
@@ -359,30 +372,44 @@ final class TeleportCommands<P> extends UtilityContext<P> {
         }
     }
 
+    boolean confirmTravel(UUID player) {
+        return social.preferences(player).toCompletableFuture().join().getOrDefault("tpconfirm", false);
+    }
+
+    private boolean blocked(P player, UUID sender, boolean here) {
+        UUID recipient = platform.id(player);
+        return teleportDisabled(player) || !accepts(recipient, sender, social.preferences(recipient).toCompletableFuture().join(), here);
+    }
+
+    boolean accepts(UUID recipient, UUID sender, Map<String, Boolean> prefs, boolean here) {
+        String key = here ? "summons" : "visits";
+        return prefs.getOrDefault(key, true) && RequestAudience.read(prefs, key).allows(prefs, sender,
+                () -> RequestAudience.shared(social.memberships(recipient).toCompletableFuture().join(),
+                        social.memberships(sender).toCompletableFuture().join()));
+    }
+
     boolean teleportDisabled(P player) {
         return preferences != null && !preferences.allowsTeleport(platform.id(player));
     }
 
     void toggle(P player, String[] args, String command) throws IOException {
-        String value = args.length == 0 ? "" : args[0];
+        var toggle = UtilityArguments.TeleportToggle.parse(args);
+        if (toggle == null) {
+            respond(player, "toggle-usage", "<red>Add on or off, or leave it out to toggle the current setting.</red>");
+            return;
+        }
         P target = player;
-        if (!value.isEmpty() && !value.equalsIgnoreCase("on") && !value.equalsIgnoreCase("off")) {
+        if (toggle.player() != null) {
             if (!platform.allowed(player, "moonbase.command." + command + ".others")) {
                 respond(player, "no-permission", "<red>You do not have permission to do that.</red>");
                 return;
             }
-            target = target(player, value);
+            target = target(player, toggle.player());
             if (target == null) {
                 return;
             }
-            value = args.length < 2 ? "" : args[1];
         }
-        if (!value.isEmpty() && !value.equalsIgnoreCase("on") && !value.equalsIgnoreCase("off")) {
-            respond(player, "toggle-usage", "<red>Add on or off, or leave it out to toggle the current setting.</red>");
-            return;
-        }
-        Boolean requested = value.isEmpty() ? null : Boolean.valueOf(value.equalsIgnoreCase("on"));
-        boolean next = preferences.update(platform.id(target), command.equals("tpauto"), requested);
+        boolean next = preferences.update(platform.id(target), command.equals("tpauto"), toggle.value());
         toggled(target, command, next);
         if (!platform.id(target).equals(platform.id(player))) {
             String key = command + (next ? "-enabled" : "-disabled") + "-other";

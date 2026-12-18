@@ -50,12 +50,7 @@ public final class MessageCommand implements SimpleCommand {
         if (!(invocation.source() instanceof Player sender) || arguments.length > 1) {
             return List.of();
         }
-        String prefix = arguments.length == 0 ? "" : arguments[0].toLowerCase();
-        return proxy.getAllPlayers().stream()
-                .filter(target -> chat.canSee(sender, target))
-                .map(Player::getUsername)
-                .filter(name -> name.toLowerCase().startsWith(prefix))
-                .sorted(String.CASE_INSENSITIVE_ORDER)
-                .toList();
+        return PlayerLookup.suggestions(proxy, arguments.length == 0 ? "" : arguments[0],
+                target -> target != sender && chat.canSee(sender, target));
     }
 }

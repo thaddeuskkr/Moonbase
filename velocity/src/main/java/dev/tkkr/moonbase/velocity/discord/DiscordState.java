@@ -1,11 +1,11 @@
 package dev.tkkr.moonbase.velocity.discord;
 
 import com.velocitypowered.api.proxy.Player;
+import dev.tkkr.moonbase.core.service.AtomicFiles;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.security.SecureRandom;
 import java.time.Clock;
 import java.util.HashMap;
@@ -110,16 +110,12 @@ final class DiscordState {
         } else {
             next.setProperty(key, value);
         }
-        Path temp = Files.createTempFile(file.getParent(), "discord", ".tmp");
-        try {
-            try (var output = Files.newOutputStream(temp)) {
+        AtomicFiles.replace(file, temporary -> {
+            try (var output = Files.newOutputStream(temporary)) {
                 next.store(output, "Moonbase Discord links and status messages");
             }
-            Files.move(temp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-            values.clear();
-            values.putAll(next);
-        } finally {
-            Files.deleteIfExists(temp);
-        }
+        });
+        values.clear();
+        values.putAll(next);
     }
 }

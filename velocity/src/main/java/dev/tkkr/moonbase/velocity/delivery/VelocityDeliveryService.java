@@ -20,6 +20,7 @@ import dev.tkkr.moonbase.velocity.Permissions;
 import dev.tkkr.moonbase.velocity.config.AppConfig;
 import dev.tkkr.moonbase.velocity.config.DiscordSettings;
 import dev.tkkr.moonbase.velocity.service.PlayerFormattingService;
+import dev.tkkr.moonbase.velocity.state.ConversationTracker;
 import dev.tkkr.moonbase.velocity.state.PlayerStateService;
 import dev.tkkr.moonbase.velocity.state.SocialSpyService;
 import dev.tkkr.moonbase.velocity.transport.RecentMessageIds;
@@ -39,10 +40,8 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.BiPredicate;
@@ -74,6 +73,7 @@ public final class VelocityDeliveryService {
     private final PlayerFormattingService playerFormatting;
     private final PlayerStateService states;
     private final SocialSpyService spies;
+    private final ConversationTracker conversations = new ConversationTracker();
     private final MiniMessage miniMessage = MiniMessage.miniMessage();
     private final RecentMessageIds recentIds = new RecentMessageIds(Duration.ofMinutes(2), Clock.systemUTC());
     private final Clock clock = Clock.systemUTC();
@@ -112,6 +112,10 @@ public final class VelocityDeliveryService {
         this.maxDeliveryAge = maxDeliveryAge;
     }
 
+    public ConversationTracker conversations() {
+        return conversations;
+    }
+
     public void reconfigure(
             ChannelRegistry channels,
             AppConfig.Formats formats,
@@ -144,7 +148,8 @@ public final class VelocityDeliveryService {
                 Placeholder.unparsed("name", name), Placeholder.unparsed("message", text));
         for (Player player : proxy.getAllPlayers()) {
             if (player.getCurrentServer().filter(server -> route.includes(server.getServerInfo().getName())).isPresent()
-                    && states.isLoaded(player.getUniqueId()) && canReceive(player, channel.id())) {
+                    && states.isLoaded(player.getUniqueId()) && states.enabled(player.getUniqueId(), "channel-" + channel.id())
+                    && canReceive(player, channel.id())) {
                 player.sendMessage(line);
             }
         }
@@ -177,6 +182,10 @@ public final class VelocityDeliveryService {
     }
 
     private void deliverTo(Player player, ApprovedMessage message, PreparedMessage prepared, Map<String, Component> rendered) {
+        // An unsubscribed channel must not reappear as a social spy copy.
+        if (message.routeKind() == RouteKind.CHANNEL && !isLifecycleMessage(message)
+                && !player.getUniqueId().equals(message.senderId())
+                && !states.enabled(player.getUniqueId(), "channel-" + message.channelId())) return;
         if (shouldReceive(player, message)) {
             if (message.routeKind() == RouteKind.CHAT_CLEAR
                     && !hasPermission.test(player, Permissions.BYPASS_CHAT_CLEAR)) {
@@ -228,25 +237,21 @@ public final class VelocityDeliveryService {
                 return;
             }
         }
-        Set<UUID> delivered = new HashSet<>();
         for (UUID recipientId : message.recipients()) {
-            if (groupId != null && !recipientId.equals(message.senderId())
-                    && !states.enabled(recipientId, "group-" + groupId)) {
-                delivered.add(recipientId); // A muted membership must not come back through social spy.
+            if (groupId != null && (!states.isGroupMember(recipientId, groupId)
+                    || (!recipientId.equals(message.senderId()) && !states.enabled(recipientId, "group-" + groupId)))) {
                 continue;
             }
-            if (groupId != null && !states.isGroupMember(recipientId, groupId)) {
-                continue;
+            Player player = proxy.getPlayer(recipientId).orElse(null);
+            if (player == null || !shouldReceive(player, message)) continue;
+            player.sendMessage(render(message, player, prepared, rendered));
+            if (message.routeKind() == RouteKind.DIRECT) {
+                conversations.delivered(recipientId, message.senderId(), message.recipients());
             }
-            proxy.getPlayer(recipientId).ifPresent(player -> {
-                if (shouldReceive(player, message)) {
-                    player.sendMessage(render(message, player, prepared, rendered));
-                    delivered.add(recipientId);
-                }
-            });
         }
         for (UUID spyId : spies.enabledPlayers()) {
-            if (delivered.contains(spyId)) {
+            // A blocked or muted original must never return as a spy copy.
+            if (message.recipients().contains(spyId)) {
                 continue;
             }
             proxy.getPlayer(spyId).ifPresent(player -> {
@@ -321,8 +326,10 @@ public final class VelocityDeliveryService {
             if (states.isIgnoring(player.getUniqueId(), message.senderId())) {
                 return false;
             }
-            return message.routeKind() != RouteKind.GROUP
-                    || hasPermission.test(player, "moonbase.channel.group.receive")
+            if (message.routeKind() == RouteKind.DIRECT) {
+                return states.directEnabled(player.getUniqueId());
+            }
+            return hasPermission.test(player, "moonbase.channel.group.receive")
                     || hasPermission.test(player, Permissions.BYPASS_CHANNEL_RESTRICTIONS);
         }
         if (message.channelScope() == ChannelScope.SERVER && !isOnServer(player, message.senderServerId())) {

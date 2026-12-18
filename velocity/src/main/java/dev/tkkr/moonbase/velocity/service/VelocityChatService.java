@@ -107,10 +107,7 @@ public final class VelocityChatService {
         ServerConnection origin = sender.getCurrentServer().orElse(null);
         return handleQueueFailure(sender, outbound.submit(senderId, lease -> router.routeDirect(
                         context(sender, origin), recipientId, recipient.getUsername(), content)
-                .thenCompose(decision -> publishOrExplain(lease, sender, origin, decision, false, IGNORE, () -> {
-                    conversations.recordOutgoing(senderId, recipientId);
-                    conversations.recordIncoming(recipientId, senderId);
-                }))));
+                .thenCompose(decision -> publishOrExplain(lease, sender, origin, decision, false, IGNORE))));
     }
 
     /**
@@ -170,7 +167,7 @@ public final class VelocityChatService {
         var observer = onPublished.apply(sender);
         return handleQueueFailure(sender, outbound.submit(sender.getUniqueId(),
                 lease -> route.apply(context(sender, origin))
-                        .thenCompose(decision -> publishOrExplain(lease, sender, origin, decision, action, observer, null))));
+                        .thenCompose(decision -> publishOrExplain(lease, sender, origin, decision, action, observer))));
     }
 
     private CompletionStage<RouteDecision> intercept(
@@ -183,11 +180,11 @@ public final class VelocityChatService {
             if (decision instanceof RouteDecision.Denied) {
                 return CompletableFuture.completedFuture(decision);
             }
-            return publishOrExplain(lease, sender, origin, decision, false, observer, null).thenApply(ignored -> decision);
+            return publishOrExplain(lease, sender, origin, decision, false, observer).thenApply(ignored -> decision);
         })).exceptionally(error -> {
             PerSenderTaskQueue.QueueRejectedException rejected = queueRejection(error);
             if (rejected == null) {
-                throw new CompletionException(unwrap(error));
+                throw new CompletionException(AsyncFailures.unwrap(error));
             }
             return new RouteDecision.Denied(
                     rejected.reason() == PerSenderTaskQueue.RejectionReason.FULL
@@ -203,15 +200,14 @@ public final class VelocityChatService {
             ServerConnection origin,
             RouteDecision decision,
             boolean action,
-            Consumer<ApprovedMessage> observer,
-            Runnable published
+            Consumer<ApprovedMessage> observer
     ) {
         if (!lease.active()) {
             return CompletableFuture.completedFuture(null);
         }
         if (decision instanceof RouteDecision.Denied denied) {
-            sender.sendMessage(responses.denial(denied.reason()));
-            return java.util.concurrent.CompletableFuture.completedFuture(null);
+            if (lease.commit()) sender.sendMessage(responses.denial(denied.reason()));
+            return CompletableFuture.completedFuture(null);
         }
         RouteDecision.Approved approved = (RouteDecision.Approved) decision;
         var styles = new java.util.HashSet<>(formatting.allowed(sender));
@@ -220,16 +216,13 @@ public final class VelocityChatService {
         if (action) {
             prepared = prepared.asAction();
         }
-        return itemLinks.enrich(sender, prepared)
-                .thenCompose(message -> coordinates.enrich(sender, message))
+        return itemLinks.enrich(sender, origin, prepared)
+                .thenCompose(message -> coordinates.enrich(sender, origin, message))
                 .thenCompose(message -> placeholders.enrich(sender, origin, message))
                 .thenCompose(message -> {
                     // From here the message may be delivered, so it no longer expires.
                     if (!lease.commit()) {
                         return CompletableFuture.<Void>completedFuture(null);
-                    }
-                    if (published != null) {
-                        published.run();
                     }
                     var result = transport.publish(message);
                     // Observe only originating publishes. A Discord failure cannot fail game chat.
@@ -237,16 +230,8 @@ public final class VelocityChatService {
                     return result;
                 })
                 .exceptionally(failure -> {
-                    Throwable cause = failure instanceof CompletionException && failure.getCause() != null
-                            ? failure.getCause()
-                            : failure;
-                    ResponseKey response = cause instanceof ItemLinkService.ItemLinkException
-                            ? ResponseKey.FEEDBACK_ITEM_LINK_FAILED
-                            : cause instanceof CoordinateService.CoordinateException
-                                    ? ResponseKey.FEEDBACK_COORDINATE_FAILED
-                                    : ResponseKey.FEEDBACK_DELIVERY_FAILED;
-                    if (lease.active()) {
-                        sender.sendMessage(responses.message(response));
+                    if (lease.commit()) {
+                        sender.sendMessage(responses.deliveryFailure(failure, ResponseKey.FEEDBACK_DELIVERY_FAILED));
                     }
                     return null;
                 });
@@ -271,7 +256,7 @@ public final class VelocityChatService {
         return stage.exceptionally(error -> {
             PerSenderTaskQueue.QueueRejectedException rejected = queueRejection(error);
             if (rejected == null) {
-                throw new CompletionException(unwrap(error));
+                throw new CompletionException(AsyncFailures.unwrap(error));
             }
             sender.sendMessage(responses.denial(rejected.reason() == PerSenderTaskQueue.RejectionReason.FULL
                     ? DenialReason.CHAT_BACKLOG_FULL
@@ -281,17 +266,7 @@ public final class VelocityChatService {
     }
 
     private static PerSenderTaskQueue.QueueRejectedException queueRejection(Throwable error) {
-        Throwable cause = unwrap(error);
+        Throwable cause = AsyncFailures.unwrap(error);
         return cause instanceof PerSenderTaskQueue.QueueRejectedException rejected ? rejected : null;
-    }
-
-    private static Throwable unwrap(Throwable error) {
-        Throwable current = error;
-        while ((current instanceof CompletionException
-                || current instanceof java.util.concurrent.ExecutionException)
-                && current.getCause() != null) {
-            current = current.getCause();
-        }
-        return current;
     }
 }

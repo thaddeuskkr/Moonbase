@@ -1,11 +1,11 @@
 package dev.tkkr.moonbase.utility;
 
+import dev.tkkr.moonbase.core.service.AtomicFiles;
 import dev.tkkr.moonbase.utility.UtilityCommands.Position;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -127,17 +127,8 @@ public final class UtilityLocations {
         replacement.forEach((key, position) -> data.setProperty(key, position.encode()));
         updated.forEach(s -> data.setProperty("share/" + s.owner() + "/" + s.home() + "/" + s.guest(),
                 s.ownerName() + "/" + s.guestName()));
-        Files.createDirectories(file.getParent());
-        Path temp = Files.createTempFile(file.getParent(), ".locations-", ".tmp");
-        try {
-            try (var output = Files.newBufferedWriter(temp)) {
-                data.store(output, "Moonbase runtime data");
-            }
-            Files.move(temp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-            positions = Map.copyOf(replacement);
-            shares = Set.copyOf(updated);
-        } finally {
-            Files.deleteIfExists(temp);
-        }
+        AtomicFiles.store(file, data, "Moonbase runtime data");
+        positions = Map.copyOf(replacement);
+        shares = Set.copyOf(updated);
     }
 }

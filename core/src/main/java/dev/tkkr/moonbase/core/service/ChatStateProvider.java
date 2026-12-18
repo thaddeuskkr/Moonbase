@@ -11,6 +11,10 @@ import java.util.concurrent.CompletionStage;
 /** Supplies the small piece of social state required while routing a chat message. */
 public interface ChatStateProvider {
     record DirectState(PlayerSettings settings, boolean ignoringSender) {
+        public DirectState withAudience(boolean allowed) {
+            return allowed ? this : new DirectState(new PlayerSettings(settings.playerId(), settings.activeChannel(), false),
+                    ignoringSender);
+        }
     }
 
     record GroupState(Group group, Set<UUID> members) {

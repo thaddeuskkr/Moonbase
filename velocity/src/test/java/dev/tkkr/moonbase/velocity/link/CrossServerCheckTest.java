@@ -1,13 +1,11 @@
 package dev.tkkr.moonbase.velocity.link;
 
+import dev.tkkr.moonbase.MutableClock;
 import dev.tkkr.moonbase.link.BackendCompatibility;
 import dev.tkkr.moonbase.velocity.link.CrossServerCheck.Outcome;
 import org.junit.jupiter.api.Test;
 
-import java.time.Clock;
 import java.time.Instant;
-import java.time.ZoneId;
-import java.time.ZoneOffset;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -29,17 +27,13 @@ class CrossServerCheckTest {
     private final Map<String, Integer> protocols = new HashMap<>(Map.of("lobby", CLIENT, "survival", CLIENT,
             "modded", CLIENT));
     private final AtomicInteger pings = new AtomicInteger();
-    private final AtomicReference<Instant> now = new AtomicReference<>(Instant.parse("2026-12-11T00:00:00Z"));
+    private final MutableClock clock = new MutableClock(Instant.parse("2026-12-11T00:00:00Z"));
     private final CrossServerCheck check = new CrossServerCheck(rules::get, name -> reports.get(name.toLowerCase()), (server, protocol) -> {
         pings.incrementAndGet();
         Integer reported = protocols.get(server.toLowerCase());
         return reported == null ? CompletableFuture.failedFuture(new java.io.IOException("offline"))
                 : CompletableFuture.completedFuture(reported);
-    }, new Clock() {
-        @Override public ZoneId getZone() { return ZoneOffset.UTC; }
-        @Override public Clock withZone(ZoneId zone) { return this; }
-        @Override public Instant instant() { return now.get(); }
-    });
+    }, clock);
 
     private Outcome outcome(String origin, String destination, boolean bypass) {
         return check.check(CLIENT, origin, destination, bypass).join().outcome();
@@ -81,11 +75,26 @@ class CrossServerCheckTest {
     }
 
     @Test
+    void pendingPingsAreSharedByDestinationAndProtocolAndRetriedAfterFailure() {
+        var pending = new CompletableFuture<Integer>();
+        var checker = new CrossServerCheck(rules::get, reports::get, (server, protocol) ->
+                pings.incrementAndGet() == 1 ? pending : CompletableFuture.completedFuture(protocol), clock);
+        var first = checker.check(CLIENT, "lobby", "survival", false);
+        var second = checker.check(CLIENT, "modded", "survival", false);
+        assertEquals(1, pings.get());
+        assertEquals(Outcome.ALLOWED, checker.check(CLIENT + 1, "lobby", "survival", false).join().outcome());
+        pending.completeExceptionally(new IllegalStateException("offline"));
+        for (var result : List.of(first, second)) assertEquals(Outcome.UNAVAILABLE, result.join().outcome());
+        assertEquals(Outcome.ALLOWED, checker.check(CLIENT, "lobby", "survival", false).join().outcome());
+        assertEquals(3, pings.get());
+    }
+
+    @Test
     void theDestinationMustAcceptTheClientsGameVersion() {
         protocols.put("survival", CLIENT + 1);
         assertEquals(Outcome.VERSION, outcome("lobby", "survival", false));
         protocols.remove("survival");
-        now.set(now.get().plus(CrossServerCheck.PING_CACHE));
+        clock.advance(CrossServerCheck.PING_CACHE);
         assertEquals(Outcome.UNAVAILABLE, outcome("lobby", "survival", false));
         protocols.put("survival", CLIENT);
         assertEquals(Outcome.ALLOWED, outcome("lobby", "survival", false), "failed pings are not kept");
@@ -93,7 +102,7 @@ class CrossServerCheckTest {
         int before = pings.get();
         assertEquals(Outcome.ALLOWED, outcome("modded", "survival", false));
         assertEquals(before, pings.get(), "a recent answer is reused");
-        now.set(now.get().plus(CrossServerCheck.PING_CACHE));
+        clock.advance(CrossServerCheck.PING_CACHE);
         outcome("modded", "survival", false);
         assertEquals(before + 1, pings.get());
     }

@@ -23,8 +23,15 @@ abstract class UtilityContext<P> {
     final Supplier<BackendSettings> settings;
     final boolean networked;
     final Clock clock;
+    final DialogActions dialogs;
 
     UtilityContext(Platform<P> platform, Supplier<BackendSettings> settings, boolean networked, Clock clock) {
+        this(platform, settings, networked, clock, new DialogActions(clock));
+    }
+
+    private UtilityContext(Platform<P> platform, Supplier<BackendSettings> settings, boolean networked,
+                           Clock clock, DialogActions dialogs) {
+        this.dialogs = dialogs;
         this.platform = platform;
         this.settings = settings;
         this.networked = networked;
@@ -32,7 +39,7 @@ abstract class UtilityContext<P> {
     }
 
     UtilityContext(UtilityContext<P> context) {
-        this(context.platform, context.settings, context.networked, context.clock);
+        this(context.platform, context.settings, context.networked, context.clock, context.dialogs);
     }
 
     /** A configurable response: its {@code backend} message key, standalone fallback, and placeholders. */
@@ -79,6 +86,16 @@ abstract class UtilityContext<P> {
         java.util.function.Predicate<String> permitted = permission -> platform.allowed(player, permission);
         return allowed(player, command) && !utilities().disabled(command)
                 && !restrictions.hides(command, List.of("moonbase"), permitted);
+    }
+
+    boolean showDialog(P player, String page) {
+        return platform.dialog(player, dialogs.bind(platform.id(player), page));
+    }
+
+    void confirm(P player, TravelDialogs.Confirmation confirmation, boolean textMode) {
+        if (textMode || !utilities().menu().enabled() || !showDialog(player, confirmation.page())) {
+            respond(player, "travel-confirm", TravelDialogs.CONFIRM, confirmation.values());
+        }
     }
 
     void toggled(P player, String name, boolean enabled) {

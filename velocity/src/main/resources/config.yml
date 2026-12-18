@@ -150,6 +150,9 @@ utilities:
   timezone: UTC
   # Mark idle players AFK after this many seconds (0 disables automatic AFK, /afk still works).
   afk-seconds: 300
+  # PvP damage resets this timer for both players. Leaving the backend before it ends causes a normal death.
+  # Set to 0 to disable, or 1 to 3600 seconds. Grant moonbase.bypass.combat_log to exempt a player.
+  combat-log-seconds: 15
   # Players listed on each /playtimetop page.
   playtime-top-page-size: 10
   # Lifetime of new group invitations in minutes (1 to 525600).
@@ -158,6 +161,16 @@ utilities:
   group-home-limit: 2
   # Off until a player opts in. Choices: highlights, sounds, joins, leaves, deaths, advancements.
   preferences-off: []
+  # Native Java pause menu and /moonbase settings. Restart backends to refresh the pause menu.
+  settings-menu:
+    enabled: true
+    title: "Moonbase"
+    columns: 2
+    quick-actions: false  # Also show under Quick Actions (G by default).
+    server-links: false   # Include Minecraft's Server Links entry if you supply links.
+    # Chat and Gameplay appear under Settings, alongside preferences for enabled Teleport and Friends sections.
+    # Reorder, rename or remove sections. Keep the ID before =. Plain labels up to 48 characters, no commas.
+    buttons: [homes=Homes, stats=Player Stats, leaders=Leaderboards, teleport=Teleport, friends=Friends, groups=Groups, chat=Chat Settings, gameplay=Gameplay Settings]
 
   mail:
     # Letters one mailbox holds, and how many of them can come from one sender.

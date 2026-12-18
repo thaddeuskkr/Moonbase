@@ -22,14 +22,15 @@ public record UtilitySettings(Set<String> disabledCommands, Teleport teleport, H
                               int nearRadius, int maxWalkSpeed, int maxFlySpeed, int maxItemAmount,
                               Set<String> itemBlacklist, boolean repairEnchanted, List<String> motd, List<String> rules,
                               boolean motdOnJoin, Mail mail, int playtimeTopPageSize, int groupInviteMinutes,
-                              int groupHomeLimit, Set<String> preferencesOff, ZoneId timezone, int afkSeconds) {
+                              int groupHomeLimit, Set<String> preferencesOff, ZoneId timezone, int afkSeconds,
+                              int combatLogSeconds, DialogSettings menu) {
     private static final Pattern TIER = Pattern.compile("[a-z0-9_-]{1,32}");
     private static final Pattern ITEM = Pattern.compile("[a-z0-9_.-]+:[a-z0-9_./-]+");
 
     public static final UtilitySettings DEFAULTS = new UtilitySettings(Set.of(),
             new Teleport(60, 5, 0, true, 0, true, true, 3), new Homes(3, Map.of(), true), false,
             200, 10, 10, 64, Set.of(), true, List.of("<gray>Welcome, <name>!</gray>"), List.of(), false,
-            new Mail(50, 10, 30, 5), 10, 1440, 2, Set.of(), ZoneId.of("UTC"), 300);
+            new Mail(50, 10, 30, 5), 10, 1440, 2, Set.of(), ZoneId.of("UTC"), 300, 15, DialogSettings.DEFAULTS);
 
     /**
      * {@code delaySeconds} is the warmup before a player's own travel command moves them, and {@code cooldownSeconds}
@@ -111,12 +112,14 @@ public record UtilitySettings(Set<String> disabledCommands, Teleport teleport, H
         motd = lines("motd", motd);
         rules = lines("rules", rules);
         java.util.Objects.requireNonNull(mail, "mail");
+        java.util.Objects.requireNonNull(menu, "settings-menu");
         java.util.Objects.requireNonNull(timezone, "timezone");
         preferencesOff = Set.copyOf(preferencesOff);
         if (!SettingsPanel.NOTICES.containsAll(preferencesOff)) {
             throw new IllegalArgumentException("Unknown notice in preferences-off");
         }
         range("afk-seconds", afkSeconds, 0, 86400);
+        range("combat-log-seconds", combatLogSeconds, 0, 3600);
         range("group-home-limit", groupHomeLimit, 0, 100);
         range("group-invite-minutes", groupInviteMinutes, 1, 525600);
         range("playtime-top-page-size", playtimeTopPageSize, 1, 50);
@@ -164,7 +167,9 @@ public record UtilitySettings(Set<String> disabledCommands, Teleport teleport, H
         values.setProperty("mail.max-per-sender", Integer.toString(mail.maxPerSender()));
         values.setProperty("mail.expiry-days", Integer.toString(mail.expiryDays()));
         values.setProperty("mail.send-cooldown-seconds", Integer.toString(mail.sendCooldownSeconds()));
+        menu.write(values);
         values.setProperty("afk-seconds", Integer.toString(afkSeconds));
+        values.setProperty("combat-log-seconds", Integer.toString(combatLogSeconds));
         values.setProperty("timezone", timezone.getId());
         values.setProperty("preferences-off", String.join(",", new TreeSet<>(preferencesOff)));
         values.setProperty("group-home-limit", Integer.toString(groupHomeLimit));
@@ -210,7 +215,8 @@ public record UtilitySettings(Set<String> disabledCommands, Teleport teleport, H
                 number(values, "group-home-limit", defaults.groupHomeLimit),
                 list(values.getProperty("preferences-off", "")),
                 parseTimezone(values.getProperty("timezone", defaults.timezone.getId())),
-                number(values, "afk-seconds", defaults.afkSeconds));
+                number(values, "afk-seconds", defaults.afkSeconds),
+                number(values, "combat-log-seconds", defaults.combatLogSeconds), DialogSettings.read(values));
     }
 
     private static String itemId(String item) {
@@ -243,7 +249,7 @@ public record UtilitySettings(Set<String> disabledCommands, Teleport teleport, H
         }
     }
 
-    private static int number(Properties values, String key, int fallback) {
+    static int number(Properties values, String key, int fallback) {
         String value = values.getProperty(key);
         try {
             return value == null ? fallback : Integer.parseInt(value.strip());
@@ -252,7 +258,7 @@ public record UtilitySettings(Set<String> disabledCommands, Teleport teleport, H
         }
     }
 
-    private static boolean flag(Properties values, String key, boolean fallback) {
+    static boolean flag(Properties values, String key, boolean fallback) {
         String value = values.getProperty(key);
         if (value == null) {
             return fallback;

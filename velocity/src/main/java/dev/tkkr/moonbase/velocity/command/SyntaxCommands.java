@@ -48,7 +48,7 @@ public final class SyntaxCommands {
         }
     };
 
-    private record Call(CommandSource source, String alias, String[] arguments) implements SimpleCommand.Invocation {
+    record Call(CommandSource source, String alias, String[] arguments) implements SimpleCommand.Invocation {
     }
 
     private SyntaxCommands() {

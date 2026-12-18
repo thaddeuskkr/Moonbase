@@ -138,7 +138,7 @@ public enum Dashboard {
         var buttons = new StringJoiner("  ");
         for (String command : commands) {
             boolean personal = command.equals("settings") || command.equals("help");
-            if (!personal && !available.test(command)) {
+            if (!command.equals("help") && !available.test(command)) {
                 continue;
             }
             boolean staff = command.equals("staff");

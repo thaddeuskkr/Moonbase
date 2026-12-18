@@ -77,6 +77,13 @@ public final class MoonbasePaperPlugin extends JavaPlugin implements Listener, P
         }
     }
 
+    void relayDialogClick(Player player, String value) {
+        if (actions != null) {
+            player.sendPluginMessage(this, BackendActions.CHANNEL, actions.encode(player.getUniqueId(),
+                    new BackendActions.Action(BackendActions.Type.DIALOG_CLICK, value)));
+        }
+    }
+
     void relayPowerTool(Player player, String item) {
         if (actions != null) {
             player.sendPluginMessage(this, BackendActions.CHANNEL, actions.encode(player.getUniqueId(),

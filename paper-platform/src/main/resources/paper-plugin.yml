@@ -1,5 +1,6 @@
 name: Moonbase
 version: '${version}'
+bootstrapper: dev.tkkr.moonbase.paper.MenuBootstrap
 main: dev.tkkr.moonbase.paper.MoonbasePaperPlugin
 description: Paper backend bridge for Moonbase
 api-version: '${apiVersion}'

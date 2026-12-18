@@ -112,6 +112,11 @@ public final class UtilityCommands<P> extends UtilityContext<P> {
     }
 
     public interface Platform<P> {
+        default void actionBar(P player, String text) {}
+        default List<Gameplay.Gear> gear(P player) { return List.of(); }
+        default void environment(P player, Gameplay previous, Gameplay next) {}
+        default void closeDialog(P player) {}
+        default boolean dialog(P player, String json) { return false; }
         UUID id(P player);
         String name(P player);
         P find(String name);
@@ -219,10 +224,10 @@ public final class UtilityCommands<P> extends UtilityContext<P> {
             Map.entry("vanish-disabled", "<yellow>You are no longer invisible to other players.</yellow>"),
             Map.entry("vanish-joined", "<green>You joined vanished. Other players were not told you joined.</green>"),
             Map.entry("tpauto-enabled", "<green>You are now automatically approving teleport requests.</green>"),
-            Map.entry("tpauto-disabled", "<yellow>Auto-accept for everyone is off. Your trusted visitors list still applies.</yellow>"),
+            Map.entry("tpauto-disabled", "<yellow>Auto-accept for everyone is off. Individual auto-accept settings still apply.</yellow>"),
             Map.entry("tpauto-enabled-other", "<green><player> is now automatically approving teleport requests.</green>"),
             Map.entry("tpauto-disabled-other",
-                    "<yellow>Auto-accept for everyone is off for <player>. Their trusted visitors list still applies.</yellow>"),
+                    "<yellow>Auto-accept for everyone is off for <player>. Individual auto-accept settings still apply.</yellow>"),
             Map.entry("tptoggle-enabled", "<green>You will now receive teleport requests.</green>"),
             Map.entry("tptoggle-disabled", "<yellow>You will no longer receive teleport requests.</yellow>"),
             Map.entry("tptoggle-enabled-other", "<green><player> will now receive teleport requests.</green>"),
@@ -264,6 +269,10 @@ public final class UtilityCommands<P> extends UtilityContext<P> {
     private static final Pattern FIRST_WORD = Pattern.compile("^/?([^ ]+)");
     private final PlayerActivity activity;
     private final AfkTracker afk;
+    private record CombatTag<P>(P player, long expires) {}
+    private final Map<UUID, CombatTag<P>> combat = new HashMap<>();
+    private final GameplayEffects<P> gameplayEffects = new GameplayEffects<>(this);
+    private final Map<UUID, Gameplay> linkedGameplay = new HashMap<>();
     /** Shared with StandaloneChat so command and panel changes use the same checkpoint. */
     final StandaloneSocialRepository social;
     private final Set<UUID> fullbright = new java.util.HashSet<>();
@@ -285,7 +294,7 @@ public final class UtilityCommands<P> extends UtilityContext<P> {
         activity = networked ? null : new PlayerActivity(directory.resolve("player-activity.properties"), clock);
         this.logger = logger;
         this.afk = new AfkTracker(clock);
-        teleports = new TeleportCommands<>(this, directory, activity, logger);
+        teleports = new TeleportCommands<>(this, directory, activity, logger, social);
         destinations = new LocationCommands<>(this, directory, teleports);
         inventory = new InventoryCommands<>(this);
     }
@@ -305,6 +314,12 @@ public final class UtilityCommands<P> extends UtilityContext<P> {
             respond(player, "no-permission", "<red>You do not have permission to do that.</red>");
             return;
         }
+        boolean confirmed = TravelDialogs.personal(command) && TravelDialogs.confirmed(args);
+        if (confirmed) args = Arrays.copyOfRange(args, 1, args.length);
+        if (!confirmed && TravelDialogs.personal(command) && !command.equals("tpaccept") && confirmTravel(player)) {
+            confirm(player, TravelDialogs.confirmation(command, args));
+            return;
+        }
         String first = args.length == 0 ? "" : args[0];
         if (TARGETED.contains(command)) {
             targeted(player, command, args);
@@ -313,7 +328,7 @@ public final class UtilityCommands<P> extends UtilityContext<P> {
         try {
             switch (command) {
                 case "tpa", "tpahere" -> teleports.request(player, first, command.equals("tpahere"), true);
-                case "tpaccept", "tpdeny" -> teleports.answer(player, first, command.equals("tpaccept"));
+                case "tpaccept", "tpdeny" -> teleports.answer(player, first, command.equals("tpaccept"), confirmed);
                 case "tpaall" -> {
                     if (!first.isEmpty() && !platform.allowed(player, "moonbase.command.tpaall.others")) {
                         respond(player, "no-permission", "<red>You do not have permission to do that.</red>");
@@ -324,7 +339,7 @@ public final class UtilityCommands<P> extends UtilityContext<P> {
                         platform.players().stream().filter(other -> !platform.id(other).equals(platform.id(destination))
                                 && platform.canSee(player, other) && platform.canSee(other, destination)
                                 && !teleports.teleportDisabled(other))
-                                .forEach(other -> teleports.request(destination, platform.name(other), true, false));
+                                .forEach(other -> teleports.requestTo(destination, other, true, false));
                         respond(player, "request-sent-all", "<green>Teleport request sent to all players...</green>");
                     }
                 }
@@ -460,6 +475,107 @@ public final class UtilityCommands<P> extends UtilityContext<P> {
         teleports.setTeleportPreference(player, key, on);
     }
 
+    public void dialogClick(P player, String id, java.util.function.BiFunction<String, String, String> input,
+                            StandaloneChat<P> chat, java.util.function.Consumer<String> relay) {
+        if (!settings.get().utilitiesEnabled() || platform.find(platform.id(player)) != player) return;
+        var selection = dialogs.take(platform.id(player), id, utilities().menu(), input);
+        if (selection == null) return;
+        String message = switch (selection.name()) {
+            case "expired" -> "This page has expired. Please reopen it.";
+            case "invalid-message" -> "Enter a message of 1–256 characters.";
+            case "invalid-password" -> "Use a password of 4–64 characters without spaces.";
+            case "invalid" -> "Check the input. Names must use 1–32 letters, numbers, underscores, dots or hyphens.";
+            default -> null;
+        };
+        if (message != null) {
+            showDialog(player, new DialogPage(utilities().menu().title(), 1, SettingsDialogs.ROOT).line(message).json());
+            return;
+        }
+        if (!selection.name().equals("settings") || FriendDialogs.finishes(selection.arguments())
+                || GroupDialogs.finishes(selection.arguments()) || TeleportMenu.finishes(selection.arguments())) platform.closeDialog(player);
+        if (selection.name().equals("close")) return;
+        if (networked && selection.proxy()) {
+            relay.accept(selection.encode());
+            return;
+        }
+        String section = selection.terminalSection();
+        if (section != null && (utilities().menu().label(section) == null
+                || !DialogSettings.permitted(section, node -> platform.allowed(player, node)))) {
+            respond(player, "no-permission", "<red>You do not have permission to do that.</red>");
+            return;
+        }
+        if (settings.get().commands().blocks(selection.label(), List.of("moonbase"), node -> platform.allowed(player, node))) {
+            respond(player, "no-permission", "<red>You do not have permission to do that.</red>");
+            return;
+        }
+        if (selection.chat()) {
+            if (selection.name().equals("settings")) {
+                chat.dialogSettings(player, selection);
+            } else {
+                chat.execute(player, selection.name(), selection.arguments().toArray(String[]::new), COMMANDS);
+            }
+        } else {
+            execute(player, selection.name(), selection.arguments().toArray(String[]::new));
+        }
+    }
+
+    boolean homeMenu(P player, String action) {
+        var menu = utilities().menu();
+        if (!settings.get().utilitiesEnabled() || !menu.enabled() || menu.label("homes") == null) return false;
+        DialogPage page = offers(player, "homes")
+                ? TravelDialogs.homes(menu.label("homes"), destinations.homes(player), name -> offers(player, name), action)
+                : new DialogPage(menu.label("homes"), 1, SettingsDialogs.ROOT).line("Homes are unavailable here.");
+        return showDialog(player, page.json());
+    }
+
+    PlayerActivity.Ranking ranking(P player, String filter, int offset, int limit) {
+        return activity.ranking(filter, offset, limit, platform.id(player));
+    }
+
+    List<TeleportMenu.Target> teleportTargets(P sender, UUID only, boolean visit, boolean summon) {
+        var targets = new ArrayList<TeleportMenu.Target>();
+        UUID requester = platform.id(sender);
+        List<P> candidates;
+        if (only == null) {
+            candidates = platform.players();
+        } else {
+            P target = platform.find(only);
+            if (target == null) return List.of();
+            candidates = List.of(target);
+        }
+        for (P player : candidates) {
+            UUID id = platform.id(player);
+            if (requester.equals(id) || platform.concealed(player)
+                    || !platform.canSee(sender, player) || !platform.canSee(player, sender)) continue;
+            if (teleports.teleportDisabled(player)) continue;
+            var prefs = localPreferences(id);
+            boolean to = visit && teleports.accepts(id, requester, prefs, false);
+            boolean here = summon && teleports.accepts(id, requester, prefs, true);
+            if (to || here) targets.add(new TeleportMenu.Target(id, platform.name(player), to, here));
+        }
+        return targets;
+    }
+
+    void requestTeleportToPlayer(P player, UUID target, boolean here) {
+        if (offers(player, here ? "tpahere" : "tpa")) teleports.requestTo(player, platform.find(target), here, true);
+    }
+
+    String lastSeen(UUID target) {
+        return ActivityCommands.lastSeen(activity.find(target), activity.now(), utilities().timezone());
+    }
+
+    String profileDialog(P player, String name, UUID friend) {
+        UUID self = platform.id(player);
+        return ActivityCommands.profileDialog(utilities().menu().label("stats"),
+                friend != null ? activity.find(friend) : name.isEmpty() ? activity.find(self) : activity.find(name), self, friend, id -> {
+                    P target = platform.find(id);
+                    return target == null ? platform.allowed(player, VANISH_SEE) : platform.canSee(player, target);
+                }, command -> offers(player, command), utilities().timezone(), afk::away, id -> {
+                    P target = platform.find(id);
+                    return target == null ? null : platform.stats(target);
+                });
+    }
+
     String homePreview(P player) {
         return destinations.homePreview(player);
     }
@@ -495,6 +611,24 @@ public final class UtilityCommands<P> extends UtilityContext<P> {
                     GroupHome home = GroupHome.decode(value);
                     return groupHome(player, home, () -> true) ? "" : "refused";
                 }
+                case DIALOG -> {
+                    return settings.get().utilitiesEnabled() && showDialog(player, value) ? "" : null;
+                }
+                case HOME_ACTION -> {
+                    var selection = DialogActions.Selection.parse(value);
+                    if (!networked || selection == null || !"homes".equals(selection.terminalSection())
+                            || !utilities().menu().enabled() || utilities().menu().label("homes") == null) return null;
+                    if (!offers(player, "homes") || settings.get().commands().blocks(selection.label(),
+                            List.of("moonbase"), node -> platform.allowed(player, node))) {
+                        respond(player, "no-permission", "<red>You do not have permission to do that.</red>");
+                    } else {
+                        execute(player, selection.name(), selection.arguments().toArray(String[]::new));
+                    }
+                    return "";
+                }
+                case HOME_MENU -> {
+                    return homeMenu(player, value) ? "" : null;
+                }
                 case MENU -> {
                     String actions = java.util.stream.Stream.of("homes", "warps", "spawn")
                             .filter(name -> offers(player, name)).collect(java.util.stream.Collectors.joining(","));
@@ -514,11 +648,16 @@ public final class UtilityCommands<P> extends UtilityContext<P> {
                     return "";
                 }
                 case PREFERENCES -> {
-                    if (!value.matches("[01]{2,3}")) {
-                        return null;
+                    String[] parts = value.split(":", -1);
+                    if (!parts[0].matches("[01]{2,3}|[01]{3,5}1")) return null;
+                    Gameplay options = Gameplay.decode(parts);
+                    if (options == null) return null;
+                    linkedPreferences.put(platform.id(player), parts[0]);
+                    linkedGameplay.put(platform.id(player), options);
+                    if (networked) {
+                        refreshFullbright(player);
+                        refreshGameplay(player);
                     }
-                    linkedPreferences.put(platform.id(player), value);
-                    if (networked) refreshFullbright(player);
                     return "";
                 }
                 default -> {
@@ -535,19 +674,45 @@ public final class UtilityCommands<P> extends UtilityContext<P> {
         return social.setPreference(platform.id(player), "fullbright", enabled).thenRun(() -> refreshFullbright(player));
     }
 
+    void confirm(P player, TravelDialogs.Confirmation confirmation) {
+        UUID id = platform.id(player);
+        boolean textMode = networked ? linkedPreferences.getOrDefault(id, "").length() == 6
+                : localPreferences(id).getOrDefault("textmode", false);
+        confirm(player, confirmation, textMode);
+    }
+
+    boolean confirmTravel(P player) {
+        UUID id = platform.id(player);
+        if (!networked) return teleports.confirmTravel(id);
+        String flags = linkedPreferences.get(id);
+        return flags != null && flags.length() >= 4 && flags.charAt(3) == '1';
+    }
+
+    boolean powerToolsEnabled(UUID id) {
+        return powerTools.enabled(id);
+    }
+
+    void powerToolsEnabled(UUID id, boolean enabled) throws IOException {
+        powerTools.setEnabled(id, enabled);
+    }
+
     boolean fullbrightSelected(UUID id) {
         if (networked) {
             String flags = linkedPreferences.get(id);
-            return flags != null && flags.length() == 3 && flags.charAt(2) == '1';
+            return flags != null && flags.length() >= 3 && flags.charAt(2) == '1';
         }
         return social.preferences(id).toCompletableFuture().join().getOrDefault("fullbright", false);
     }
 
     // Respawns and vanilla effect updates can replace the client view. Only restore it if we changed it.
     private void refreshFullbright(P player) {
+        refreshFullbright(player, fullbrightSelected(platform.id(player)));
+    }
+
+    private void refreshFullbright(P player, boolean selected) {
         UUID id = platform.id(player);
         BackendSettings current = settings.get();
-        boolean enabled = current.utilitiesEnabled() && !current.utilities().disabled("fullbright") && fullbrightSelected(id);
+        boolean enabled = current.utilitiesEnabled() && !current.utilities().disabled("fullbright") && selected;
         if (enabled && !networked) {
             enabled = allowed(player, "fullbright") && !current.commands().blocks(
                     "fullbright", List.of("moonbase"), permission -> platform.allowed(player, permission));
@@ -558,6 +723,78 @@ public final class UtilityCommands<P> extends UtilityContext<P> {
         } else if (fullbright.remove(id)) {
             platform.fullbright(player, false);
         }
+    }
+
+    /** Called only for positive PvP damage, on the backend game thread. */
+    public void combatHit(P attacker, P victim) {
+        var current = settings.get();
+        int seconds = current.utilities().combatLogSeconds();
+        if (!current.utilitiesEnabled() || seconds == 0 || platform.id(attacker).equals(platform.id(victim))) return;
+        long expires = clock.millis() + seconds * 1000L;
+        tag(attacker, expires);
+        tag(victim, expires);
+    }
+
+    private void tag(P player, long expires) {
+        UUID id = platform.id(player);
+        if (platform.find(id) != player || combatExempt(player)) return;
+        combat.put(id, new CombatTag<>(player, expires));
+        gameplayEffects.countdown(player, expires);
+    }
+
+    private boolean combatExempt(P player) {
+        return networked ? linkedGameplay.getOrDefault(platform.id(player), Gameplay.DEFAULT).combat() == Gameplay.Combat.EXEMPT
+                : platform.allowed(player, Gameplay.COMBAT_BYPASS);
+    }
+
+    /** Run before the server saves the departing player. Consume the tag before death callbacks can re-enter. */
+    public void combatLogout(P player) {
+        UUID id = platform.id(player);
+        var tag = combat.get(id);
+        if (tag == null || tag.player() != player) return;
+        combat.remove(id);
+        var current = settings.get();
+        if (clock.millis() < tag.expires() && current.utilitiesEnabled() && current.utilities().combatLogSeconds() > 0
+                && !combatExempt(player)) {
+            platform.gameplay(player, "suicide", 0);
+        }
+    }
+
+    public void gameplayTick() {
+        var current = settings.get();
+        if (!combat.isEmpty()) {
+            long now = clock.millis();
+            boolean disabled = !current.utilitiesEnabled() || current.utilities().combatLogSeconds() == 0;
+            combat.values().removeIf(tag -> {
+                if (!disabled && now < tag.expires()) return false;
+                gameplayEffects.countdown(tag.player(), 0);
+                return true;
+            });
+        }
+        if (current.utilitiesEnabled()) gameplayEffects.tick();
+        else gameplayEffects.clear();
+    }
+
+    private Map<String, Boolean> localPreferences(UUID id) {
+        return networked || !settings.get().utilitiesEnabled() ? Map.of() : social.preferences(id).toCompletableFuture().join();
+    }
+
+    void refreshGameplay(P player) {
+        refreshGameplay(player, localPreferences(platform.id(player)));
+    }
+
+    private void refreshGameplay(P player, Map<String, Boolean> prefs) {
+        UUID id = platform.id(player);
+        Gameplay options = Gameplay.DEFAULT;
+        if (settings.get().utilitiesEnabled()) {
+            options = networked ? linkedGameplay.getOrDefault(id, Gameplay.DEFAULT)
+                    : Gameplay.read(prefs, key -> key.equals("coordinates")
+                    ? offers(player, "getpos") : platform.allowed(player, Gameplay.permission(key)), combatExempt(player));
+        }
+        if (options.combat() == Gameplay.Combat.EXEMPT && combat.remove(id) != null) {
+            gameplayEffects.countdown(player, 0);
+        }
+        gameplayEffects.apply(player, options);
     }
 
     public boolean away(UUID id) {
@@ -573,20 +810,28 @@ public final class UtilityCommands<P> extends UtilityContext<P> {
             if (!settings.get().utilitiesEnabled() && fullbright.isEmpty()) return;
         }
         for (P player : platform.players()) {
-            refreshFullbright(player);
+            UUID id = platform.id(player);
+            var prefs = localPreferences(id);
+            refreshFullbright(player, networked ? fullbrightSelected(id) : prefs.getOrDefault("fullbright", false));
+            refreshGameplay(player, prefs);
+            if (activity != null && settings.get().utilitiesEnabled()) {
+                activity.sample(id, player, "local", platform.stats(player));
+            }
             if (!sample) continue;
             long idle = Math.max(0L, platform.idleMillis(player));
             if (networked) {
                 relay.accept(player, new PlayerStats.Sample(idle, platform.stats(player)));
             } else {
-                afk.sample(platform.id(player), idle, current.afkSeconds(),
+                afk.sample(id, idle, Gameplay.afkSeconds(prefs, current.afkSeconds()),
                         (key, fallback, values) -> respond(player, key, fallback, values));
             }
         }
     }
 
     public void connected(P player) {
-        if (!networked) refreshFullbright(player);
+        var prefs = localPreferences(platform.id(player));
+        if (!networked) refreshFullbright(player, prefs.getOrDefault("fullbright", false));
+        refreshGameplay(player, prefs);
         if (activity != null) {
             activity.connect(platform.id(player), platform.name(player), "local", player, platform.vanished(player));
         }
@@ -610,18 +855,32 @@ public final class UtilityCommands<P> extends UtilityContext<P> {
 
     /** Records where the player died for {@code /back}, when the server and the player allow it. */
     public void died(P player) {
-        if (settings.get().utilitiesEnabled() && utilities().teleport().backOnDeath()
-                && platform.allowed(player, "moonbase.command.back.death")) {
+        if (combat.remove(platform.id(player)) != null) gameplayEffects.countdown(player, 0);
+        if (!settings.get().utilitiesEnabled()) return;
+        if (utilities().teleport().backOnDeath() && platform.allowed(player, "moonbase.command.back.death")) {
             recordPrevious(player, platform.position(player));
+        }
+        UUID id = platform.id(player);
+        String flags = linkedPreferences.getOrDefault(id, "");
+        boolean show = networked ? flags.length() >= 5 && flags.charAt(4) == '1'
+                : social.preferences(id).toCompletableFuture().join().getOrDefault("deathcoords", false);
+        if (show && offers(player, "getpos")) {
+            respond(player, "death-coordinates", "<yellow>You died at <x>, <y>, <z> in <world>.</yellow>",
+                    coordinates(platform.position(player)));
         }
     }
 
     public void disconnected(P player) {
         UUID id = platform.id(player);
+        dialogs.forget(id);
         linkedPreferences.remove(id);
+        linkedGameplay.remove(id);
+        combat.remove(id);
+        gameplayEffects.forget(id);
         fullbright.remove(id);
         afk.forget(id);
         if (activity != null) {
+            activity.sample(id, player, "local", platform.stats(player));
             activity.disconnect(id, player);
         }
         teleports.disconnect(player);
@@ -647,6 +906,8 @@ public final class UtilityCommands<P> extends UtilityContext<P> {
     }
 
     public void close() {
+        combat.clear();
+        gameplayEffects.clear();
         for (UUID id : fullbright) {
             P player = platform.find(id);
             if (player != null) platform.fullbright(player, false);
@@ -710,10 +971,7 @@ public final class UtilityCommands<P> extends UtilityContext<P> {
      * else, which callers tell apart by the argument count.
      */
     public static Boolean toggleArgument(String[] args) {
-        if (args.length != 1) {
-            return null;
-        }
-        return args[0].equalsIgnoreCase("on") ? Boolean.TRUE : args[0].equalsIgnoreCase("off") ? Boolean.FALSE : null;
+        return args.length == 1 ? UtilityArguments.toggle(args[0]) : null;
     }
 
     /** Sends each line of the {@code help} template, with the response prefix on the first. */

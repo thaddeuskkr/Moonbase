@@ -14,12 +14,27 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.ExecutionException;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 class ResponseServiceTest {
     @TempDir
     Path directory;
+
+    @Test
+    void nestedDeliveryFailuresUseSpecificFeedbackOrTheCallersFallback() throws Exception {
+        var responses = new ResponseService("", new ConfigLoader().load(directory).messages);
+        var item = new ItemLinkService.ItemLinkException("empty");
+        var coords = new CoordinateService.CoordinateException("stale");
+        assertEquals(responses.message(ResponseKey.FEEDBACK_ITEM_LINK_FAILED),
+                responses.deliveryFailure(new CompletionException(new ExecutionException(item)), ResponseKey.BROADCAST_FAILED));
+        assertEquals(responses.message(ResponseKey.FEEDBACK_COORDINATE_FAILED),
+                responses.deliveryFailure(new ExecutionException(coords), ResponseKey.FEEDBACK_DELIVERY_FAILED));
+        assertEquals(responses.message(ResponseKey.BROADCAST_FAILED),
+                responses.deliveryFailure(new IllegalStateException(), ResponseKey.BROADCAST_FAILED));
+    }
 
     @Test
     void appliesPrefixAndKeepsDynamicTextLiteral() throws Exception {
@@ -157,7 +172,7 @@ class ResponseServiceTest {
         Dashboard.menu(out, "Alex", command -> command.equals("warps") || command.equals("staff"), summary);
         assertEquals(4, lines.size());
         assertEquals("  TRAVEL\n  [Warps]", plain(lines.get(1)));
-        assertEquals(List.of(ClickEvent.runCommand("/moonbase settings"), ClickEvent.runCommand("/moonbase help"),
+        assertEquals(List.of(ClickEvent.runCommand("/moonbase help"),
                 ClickEvent.runCommand("/moonbase staff")), clicks(lines.get(2)));
     }
 

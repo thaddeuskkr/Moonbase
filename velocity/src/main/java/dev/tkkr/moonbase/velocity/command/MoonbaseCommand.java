@@ -100,6 +100,14 @@ public final class MoonbaseCommand implements SimpleCommand {
         this.responses = Objects.requireNonNull(responses, "responses");
     }
 
+    void dialogSettings(Player player, dev.tkkr.moonbase.utility.DialogActions.Selection selection) {
+        Child child = children.get("settings");
+        // SettingsPanel rechecks access and can show a denial over the shared pause screen.
+        if (child != null && child.command() instanceof SettingsCommand settings) {
+            settings.open(player, selection.arguments().toArray(String[]::new), selection.input());
+        }
+    }
+
     @Override
     public void execute(Invocation invocation) {
         String[] arguments = invocation.arguments();
@@ -168,9 +176,9 @@ public final class MoonbaseCommand implements SimpleCommand {
                 Arrays.copyOfRange(arguments, 1, arguments.length)));
     }
 
-    boolean staffAvailable(CommandSource source) {
-        Child staff = children.get("staff");
-        return staff != null && canUse(source, staff);
+    boolean panelAvailable(CommandSource source, String name) {
+        Child panel = children.get(name);
+        return panel != null && canUse(source, panel);
     }
 
     private void showStatus(CommandSource source) {
@@ -179,7 +187,7 @@ public final class MoonbaseCommand implements SimpleCommand {
             settings.menu(player, (travel, summary) -> Dashboard.menu(responses.dashboard(source::sendMessage), player.getUsername(),
                     command -> switch (command) {
                         case "homes", "warps", "spawn" -> travel.contains(command);
-                        case "staff" -> staffAvailable(player);
+                        case "staff", "settings" -> panelAvailable(player, command);
                         case "discord" -> offersDiscord(source);
                         case "playtime", "profile" -> settings.offers(player, command);
                         default -> children.containsKey(command) && canUse(source, children.get(command))

@@ -49,6 +49,14 @@ public final class ResponseService {
                 Objects.requireNonNull(messages, "messages"));
     }
 
+    public Component deliveryFailure(Throwable error, ResponseKey fallback) {
+        return message(switch (AsyncFailures.unwrap(error)) {
+            case ItemLinkService.ItemLinkException ignored -> ResponseKey.FEEDBACK_ITEM_LINK_FAILED;
+            case CoordinateService.CoordinateException ignored -> ResponseKey.FEEDBACK_COORDINATE_FAILED;
+            default -> fallback;
+        });
+    }
+
     public Component message(ResponseKey key, TagResolver... placeholders) {
         State current = state;
         return current.prefix().append(render(current, key, placeholders));

@@ -40,6 +40,16 @@ class ChannelCommandTest {
     Path directory;
 
     @Test
+    void playerSuggestionsMatchCaseInsensitivelyAndFilterIneligibleNamesBeforeSorting() {
+        var hidden = player("Ivy", Set.of()).player();
+        var online = proxy(List.of(player("iris", Set.of()).player(), hidden, player("Ian", Set.of()).player(),
+                player("Alice", Set.of()).player()));
+        for (String prefix : List.of("I", "i")) {
+            assertEquals(List.of("Ian", "iris"), PlayerLookup.suggestions(online, prefix, target -> target != hidden));
+        }
+    }
+
+    @Test
     void changingAnotherPlayerRequiresTheAdditionalPermission() throws Exception {
         Fixture fixture = fixture(Set.of());
 

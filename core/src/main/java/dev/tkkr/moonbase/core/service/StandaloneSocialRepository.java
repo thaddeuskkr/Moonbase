@@ -9,7 +9,6 @@ import dev.tkkr.moonbase.core.model.PlayerSettings;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.time.Instant;
 import java.util.HashMap;
 import java.util.Map;
@@ -121,16 +120,7 @@ public final class StandaloneSocialRepository extends InMemorySocialRepository {
                 data.setProperty("ignore." + id, ignored.stream().map(UUID::toString).sorted().collect(Collectors.joining(" ")));
             }
         });
-        Files.createDirectories(path.getParent());
-        Path temporary = Files.createTempFile(path.getParent(), ".social-", ".tmp");
-        try {
-            try (var writer = Files.newBufferedWriter(temporary)) {
-                data.store(writer, "Moonbase standalone chat state");
-            }
-            Files.move(temporary, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-            revision = latest.revision();
-        } finally {
-            Files.deleteIfExists(temporary);
-        }
+        AtomicFiles.store(path, data, "Moonbase standalone chat state");
+        revision = latest.revision();
     }
 }

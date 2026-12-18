@@ -28,6 +28,10 @@ public final class SignedInput {
         return ACTIONS.advancement(player.getUUID(), text);
     }
 
+    static byte[] dialogClick(ServerPlayer player, String action) {
+        return ACTIONS.encode(player.getUUID(), new BackendActions.Action(BackendActions.Type.DIALOG_CLICK, action));
+    }
+
     static byte[] powerTool(ServerPlayer player, String item) {
         return ACTIONS.encode(player.getUUID(), new BackendActions.Action(BackendActions.Type.POWERTOOL_USE, item));
     }

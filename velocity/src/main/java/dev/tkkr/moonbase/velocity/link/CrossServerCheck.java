@@ -101,24 +101,20 @@ public final class CrossServerCheck {
         String key = server.toLowerCase(java.util.Locale.ROOT) + "@" + protocol;
         Instant now = clock.instant();
         Cached cached = pings.get(key);
-        if (cached != null && now.isBefore(cached.expires())
-                && !cached.protocol().isCompletedExceptionally()) {
-            return cached.protocol();
-        }
-        pings.values().removeIf(entry -> !now.isBefore(entry.expires()));
-        CompletableFuture<Integer> answer;
-        try {
-            answer = ping.apply(server, protocol);
-        } catch (RuntimeException failure) {
-            answer = CompletableFuture.failedFuture(failure);
-        }
-        pings.put(key, new Cached(now.plus(PING_CACHE), answer));
-        CompletableFuture<Integer> stored = answer;
-        answer.whenComplete((ignored, failure) -> {
-            if (failure != null) {
-                pings.remove(key, new Cached(now.plus(PING_CACHE), stored));
+        if (fresh(cached, now)) return cached.protocol();
+        pings.values().removeIf(entry -> !fresh(entry, now));
+        // Concurrent requests for the same destination and client version share one in-flight ping.
+        return pings.compute(key, (ignored, current) -> {
+            if (fresh(current, now)) return current;
+            try {
+                return new Cached(now.plus(PING_CACHE), ping.apply(server, protocol));
+            } catch (RuntimeException failure) {
+                return new Cached(now, CompletableFuture.failedFuture(failure));
             }
-        });
-        return answer;
+        }).protocol();
+    }
+
+    private static boolean fresh(Cached entry, Instant now) {
+        return entry != null && now.isBefore(entry.expires()) && !entry.protocol().isCompletedExceptionally();
     }
 }

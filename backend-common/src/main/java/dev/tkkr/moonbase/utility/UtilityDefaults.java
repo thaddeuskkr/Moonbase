@@ -21,6 +21,9 @@ public final class UtilityDefaults {
     }
 
     public static boolean isPublic(String permission) {
+        if (permission.startsWith("moonbase.settings.")) {
+            return Gameplay.PERMISSIONS.contains(permission.substring("moonbase.settings.".length()));
+        }
         return permission.startsWith("moonbase.command.")
                 && PLAYER_COMMANDS.contains(permission.substring("moonbase.command.".length()));
     }

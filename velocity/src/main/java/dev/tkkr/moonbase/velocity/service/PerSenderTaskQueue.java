@@ -7,7 +7,6 @@ import java.util.ArrayDeque;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionException;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
@@ -150,7 +149,8 @@ final class PerSenderTaskQueue {
 
     private <T> void run(UUID senderId, SerialQueue queue, Function<Lease, ? extends CompletionStage<T>> operation,
                          Instant submittedAt, CompletableFuture<T> result) {
-        Duration remaining = Duration.between(clock.instant(), submittedAt.plus(maxAge));
+        Instant deadline = submittedAt.plus(maxAge);
+        Duration remaining = Duration.between(clock.instant(), deadline);
         if (!remaining.isPositive()) {
             result.completeExceptionally(expired());
             finish(senderId, queue);
@@ -161,32 +161,34 @@ final class PerSenderTaskQueue {
         // publishing, it runs to completion so the sender is never told a delivered message failed.
         CompletableFuture<T> running = new CompletableFuture<>();
         AtomicInteger state = new AtomicInteger(RUNNING);
+        Runnable expire = () -> {
+            if (state.compareAndSet(RUNNING, EXPIRED)) running.completeExceptionally(expired());
+        };
         Lease lease = new Lease() {
             @Override
             public boolean active() {
+                // A busy executor may run the timeout late. Still enforce the deadline before publishing.
+                if (state.get() == RUNNING && !clock.instant().isBefore(deadline)) expire.run();
                 return state.get() != EXPIRED;
             }
 
             @Override
             public boolean commit() {
-                return state.compareAndSet(RUNNING, COMMITTED) || state.get() == COMMITTED;
+                return active() && (state.compareAndSet(RUNNING, COMMITTED) || state.get() == COMMITTED);
             }
         };
         running.whenComplete((value, error) -> {
             if (error == null) {
                 result.complete(value);
             } else {
-                result.completeExceptionally(unwrap(error));
+                result.completeExceptionally(AsyncFailures.unwrap(error));
             }
             finish(senderId, queue);
         });
-        CompletableFuture.delayedExecutor(remaining.toNanos(), TimeUnit.NANOSECONDS).execute(() -> {
-            if (state.compareAndSet(RUNNING, EXPIRED)) {
-                running.completeExceptionally(expired());
-            }
-        });
+        CompletableFuture.delayedExecutor(remaining.toNanos(), TimeUnit.NANOSECONDS).execute(expire);
         try {
             operation.apply(lease).whenComplete((value, error) -> {
+                if (!lease.commit()) return;
                 if (error == null) {
                     running.complete(value);
                 } else {
@@ -194,7 +196,7 @@ final class PerSenderTaskQueue {
                 }
             });
         } catch (Throwable error) {
-            running.completeExceptionally(error);
+            if (lease.commit()) running.completeExceptionally(error);
         }
     }
 
@@ -212,11 +214,4 @@ final class PerSenderTaskQueue {
             queues.remove(senderId, queue);
         }
     }
-
-    private static Throwable unwrap(Throwable error) {
-        return error instanceof CompletionException && error.getCause() != null
-                ? error.getCause()
-                : error;
-    }
-
 }

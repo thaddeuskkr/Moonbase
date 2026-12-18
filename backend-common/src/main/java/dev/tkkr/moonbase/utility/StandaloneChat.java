@@ -1,7 +1,10 @@
 package dev.tkkr.moonbase.utility;
 
+import dev.tkkr.moonbase.core.service.Friendship;
+import dev.tkkr.moonbase.core.service.RequestAudience;
 import dev.tkkr.moonbase.core.model.Group;
 import dev.tkkr.moonbase.core.model.GroupAction;
+import dev.tkkr.moonbase.core.model.GroupChange;
 import dev.tkkr.moonbase.core.model.GroupException;
 import dev.tkkr.moonbase.core.model.GroupMembership;
 import dev.tkkr.moonbase.core.model.GroupVisibility;
@@ -18,6 +21,7 @@ import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.Arrays;
+import java.util.concurrent.CompletableFuture;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Locale;
@@ -102,6 +106,7 @@ public final class StandaloneChat<P> {
     }
 
     public static boolean publiclyAvailable(String permission) {
+        if (DialogSettings.PERMISSIONS.contains(permission)) return true;
         return switch (permission) {
             case PREFIX + "moonbase", PREFIX + "channel", PREFIX + "message", PREFIX + "reply", PREFIX + "me",
                     PREFIX + "group", PREFIX + "groupchat", PREFIX + "ignore", PREFIX + "dmtoggle", PREFIX + "mail",
@@ -243,13 +248,17 @@ public final class StandaloneChat<P> {
 
     public static boolean restrictedChild(String child) {
         return switch (child) {
-            case "staff", "doctor", "debug", "network", "reload" -> true;
+            case "settings", "staff", "doctor", "debug", "network", "reload" -> true;
             default -> false;
         };
     }
 
     public boolean childAvailable(P player, String child) {
-        return child.equals("staff") ? staffAvailable(player) : platform.allowed(player, PREFIX + child);
+        return switch (child) {
+            case "settings" -> platform.allowed(player, DialogSettings.PERMISSION);
+            case "staff" -> staffAvailable(player);
+            default -> platform.allowed(player, PREFIX + child);
+        };
     }
 
     public boolean staffAvailable(P sender) {
@@ -260,12 +269,17 @@ public final class StandaloneChat<P> {
         if (SettingsPanel.NOTICES.contains(key)) {
             return true;
         }
-        String name = key.equals("invites") ? "group" : key;
-        if (utilities == null && Set.of("tpauto", "tptoggle", "vanish", "fullbright").contains(name)) {
+        if (key.equals("combattimer")) return utilities != null && link.settings().utilitiesEnabled()
+                && link.settings().utilities().combatLogSeconds() > 0 && !platform.allowed(sender, Gameplay.COMBAT_BYPASS);
+        if (Gameplay.PERMISSIONS.contains(key)) return utilities != null && platform.allowed(sender, Gameplay.permission(key));
+        if (key.equals("autoafk") && (utilities == null || link.settings().utilities().afkSeconds() == 0)) return false;
+        String name = SettingsPanel.command(key);
+        if (Set.of("tpa", "tpahere", "tpauto", "tptoggle", "vanish", "fullbright", "powertooltoggle", "seen").contains(name)
+                && (utilities == null || !link.settings().utilitiesEnabled())) {
             return false;
         }
         return platform.allowed(sender, permission(name)) && !link.settings().utilities().disabled(name)
-                && !link.settings().commands().hides(name, java.util.List.of("moonbase"), p -> platform.allowed(sender, p));
+                && !link.settings().commands().hides("moonbase:" + name, java.util.List.of("moonbase"), p -> platform.allowed(sender, p));
     }
 
     private String activeChannelName(P sender) {
@@ -275,11 +289,27 @@ public final class StandaloneChat<P> {
                 .orElse(channelName(channel));
     }
 
+    void dialogSettings(P sender, DialogActions.Selection selection) {
+        if (!platform.allowed(sender, permission("moonbase"))) {
+            tell(sender, "no-permission", "<red>You do not have permission to do that.</red>", Map.of());
+            return;
+        }
+        panel(sender, false, selection.arguments().toArray(String[]::new), selection.input());
+    }
+
     private void panel(P sender, boolean staff, String[] args) {
+        panel(sender, staff, args, null);
+    }
+
+    private void panel(P sender, boolean staff, String[] args, String input) {
         UUID id = platform.id(sender);
         var controls = new SettingsPanel.Controls() {
+            public boolean menuPermission(String node) {
+                return platform.allowed(sender, node);
+            }
+
             public boolean available(String key) {
-                return offers(sender, key);
+                return key.equals("friends") || SettingsPanel.FRIEND_SETTINGS.contains(key) ? canOpen("friends") : offers(sender, key);
             }
 
             public boolean enabled(String key) {
@@ -289,17 +319,37 @@ public final class StandaloneChat<P> {
                     case "tpauto", "tptoggle" -> utilities.teleportPreference(sender, key);
                     case "socialspy" -> spies.contains(id);
                     case "vanish" -> platform.vanished(sender);
+                    case "tpconfirm", "deathcoords", "coordinates", "durability" -> done(state.preferences(id)).getOrDefault(key, false);
+                    case "powertooltoggle" -> utilities.powerToolsEnabled(id);
                     default -> receives(id, key);
                 };
             }
 
+            public Map<String, Boolean> preferences() {
+                return done(state.preferences(id));
+            }
+
+            public int serverAfkSeconds() {
+                return link.settings().utilities().afkSeconds();
+            }
+
+            public CompletionStage<Void> setValues(Map<String, Boolean> changes) {
+                return state.setPreferences(id, changes).thenRun(() -> utilities.refreshGameplay(sender));
+            }
+
+            public CompletionStage<Void> setAudience(String key, RequestAudience audience) {
+                return state.setPreferences(id, audience.flags(key));
+            }
+
             public CompletionStage<Void> set(String key, boolean on) {
                 switch (key) {
+                    case "combattimer", "coordinates", "durability" -> { return setValues(Map.of(key, on)); }
                     case "fullbright" -> { return utilities.setFullbright(sender, on); }
                     case "dmtoggle" -> { return state.setDirectMessagesEnabled(id, on); }
-                    case "tpauto", "tptoggle" -> {
+                    case "tpauto", "tptoggle", "powertooltoggle" -> {
                         try {
-                            utilities.setTeleportPreference(sender, key, on);
+                            if (key.equals("powertooltoggle")) utilities.powerToolsEnabled(id, on);
+                            else utilities.setTeleportPreference(sender, key, on);
                         } catch (IOException failure) {
                             return java.util.concurrent.CompletableFuture.failedFuture(failure);
                         }
@@ -320,6 +370,49 @@ public final class StandaloneChat<P> {
                 return visitor != null && platform.name(visitor).equalsIgnoreCase(name) ? platform.id(visitor) : null;
             }
 
+            public String onlineName(UUID target) {
+                P other = platform.find(target);
+                return other != null && platform.canSee(sender, other) ? platform.name(other) : null;
+            }
+
+            public CompletionStage<Void> message(UUID target, String text) {
+                direct(sender, platform.find(target), text);
+                return CompletableFuture.completedFuture(null);
+            }
+
+            public CompletionStage<Void> mail(MailCommands.Recipient recipient, String text) {
+                return mail.send(mailSender(sender), recipient, text);
+            }
+
+            public CompletionStage<String> lastSeen(UUID target) {
+                return CompletableFuture.completedFuture(utilities.lastSeen(target));
+            }
+
+            public CompletionStage<java.util.List<TeleportMenu.Target>> teleportTargets(UUID only, boolean visit, boolean summon) {
+                return CompletableFuture.completedFuture(utilities.teleportTargets(sender, only, visit, summon));
+            }
+
+            public void teleportRequest(UUID target, boolean here) {
+                utilities.requestTeleportToPlayer(sender, target, here);
+            }
+
+            public Set<UUID> onlinePlayers() {
+                return platform.players().stream().map(platform::id).collect(java.util.stream.Collectors.toUnmodifiableSet());
+            }
+
+            public String requestTargetName(UUID target) {
+                P other = platform.find(target);
+                return other != null && !target.equals(id) && !platform.concealed(other)
+                        && platform.canSee(sender, other) && platform.canSee(other, sender) ? platform.name(other) : null;
+            }
+
+            public void friendChanged(UUID target, Friendship action) {
+                P other = platform.find(target);
+                if (other != null && platform.canSee(other, sender)) {
+                    SettingsPanel.friendNotice(dashboard(other), platform.name(sender), action, key -> receives(target, key));
+                }
+            }
+
             public Set<UUID> trusted() {
                 return utilities.teleportPreferences().get(id).trusted();
             }
@@ -333,12 +426,76 @@ public final class StandaloneChat<P> {
                 }
             }
 
+            public CompletionStage<Void> clearFriendTrust(UUID target) {
+                if (utilities == null) return CompletableFuture.completedFuture(null);
+                try {
+                    utilities.teleportPreferences().trust(id, target, false);
+                    utilities.teleportPreferences().trust(target, id, false);
+                    return CompletableFuture.completedFuture(null);
+                } catch (IOException failure) {
+                    return CompletableFuture.failedFuture(failure);
+                }
+            }
+
+            public Map<String, String> channels(boolean sending) {
+                var result = new java.util.TreeMap<String, String>();
+                for (String name : CHANNELS) {
+                    if (channelAllowed(sender, name, sending ? "send" : "receive")) result.put(name, name);
+                }
+                if (sending && channelAllowed(sender, "group", "send")) {
+                    membershipNames(sender).forEach(name -> result.putIfAbsent(name, name));
+                }
+                return result;
+            }
+
+            public CompletionStage<Void> show(String json) {
+                if (!utilities.showDialog(sender, json)) panel(sender, false, new String[]{"text"});
+                return CompletableFuture.completedFuture(null);
+            }
+
+            public CompletionStage<Void> homes(String action) {
+                if (!utilities.homeMenu(sender, action)) panel(sender, false, new String[]{"text"});
+                return CompletableFuture.completedFuture(null);
+            }
+
+            public CompletionStage<Void> profile(String name, UUID friend) {
+                return show(utilities.profileDialog(sender, name, friend));
+            }
+
+            public CompletionStage<PlayerActivity.Ranking> ranking(String filter, int offset, int limit) {
+                return CompletableFuture.completedFuture(utilities.ranking(sender, filter, offset, limit));
+            }
+
+            public GroupDialogs.Actions groups() {
+                return new GroupDialogs.Actions() {
+                    public java.time.Instant now() { return clock.instant(); }
+                    public int inviteMinutes() { return link.settings().utilities().groupInviteMinutes(); }
+                    public boolean reserved(String name) { return StandaloneChat.reserved(name); }
+                    public void privacyChanged(GroupChange change) {} // Standalone reads the repository directly.
+                    public GroupVoice voice() { return voice; }
+                    public Dashboard.Output output() { return dashboard(sender); }
+                    public void created(Group group) { voice.create(group.id()); }
+                    public void joined(Group group) { groupNotice(sender, "Joined " + group.name() + "."); }
+                    public void invited(Group group, UUID target) {
+                        P other = platform.find(target);
+                        if (other != null && platform.canSee(sender, other)) notifyInvited(sender, group, other);
+                    }
+                    public CompletionStage<Void> select(Group group) {
+                        return state.selectGroup(id, group.id(), false);
+                    }
+                    public void changed(Group group, GroupAction action, UUID target, String value, GroupChange result) {
+                        groupChanged(sender, group, action, target, value, result);
+                    }
+                };
+            }
+
             public String channel() {
                 return activeChannelName(sender);
             }
         };
         try {
-            done(new SettingsPanel(id, state, controls, dashboard(sender)).open(staff, args));
+            var menu = utilities == null ? DialogSettings.DISABLED : link.settings().utilities().menu();
+            done(new SettingsPanel(id, state, controls, dashboard(sender)).open(staff, args, menu, input));
         } catch (CompletionException failure) {
             tell(sender, "storage-error", "<red>Moonbase could not save that change. Please try again or contact an administrator.</red>", Map.of());
         }
@@ -407,8 +564,8 @@ public final class StandaloneChat<P> {
                 var summary = new Dashboard.Summary(selected == null ? "None" : selected.name(), activeChannelName(sender),
                         this.utilities == null ? "None" : this.utilities.homePreview(sender),
                         done(state.invitations(id, clock.instant())).size(), done(mail.unread(id)));
-                Dashboard.menu(dashboard(sender), platform.name(sender), command -> command.equals("staff")
-                        ? staffAvailable(sender) : (ChatCommandNames.COMMANDS.contains(command)
+                Dashboard.menu(dashboard(sender), platform.name(sender), command -> restrictedChild(command)
+                        ? childAvailable(sender, command) : (ChatCommandNames.COMMANDS.contains(command)
                         || utilities.contains(command)) && offers(sender, command), summary);
             } else {
                 Dashboard.HELP.send(dashboard(sender));
@@ -529,7 +686,8 @@ public final class StandaloneChat<P> {
         if (!valid(sender, text)) {
             return;
         }
-        if (!settings(recipient).directMessagesEnabled() || ignored(recipient, sender)) {
+        if (!settings(recipient).directMessagesEnabled() || ignored(recipient, sender)
+                || !done(RequestAudience.accepts(state, platform.id(recipient), platform.id(sender), "dmtoggle"))) {
             unavailable(sender);
             return;
         }
@@ -586,7 +744,8 @@ public final class StandaloneChat<P> {
                     return java.util.concurrent.CompletableFuture.completedFuture(false);
                 }
                 boolean accepted = done(state.settings(recipient.id(), "local")).directMessagesEnabled()
-                        && !done(state.isIgnoring(recipient.id(), id));
+                        && !done(state.isIgnoring(recipient.id(), id))
+                        && done(RequestAudience.accepts(state, recipient.id(), id, "dmtoggle"));
                 if (!accepted) {
                     tell(player, "mail-refused", "<red><player> is not accepting mail from you.</red>",
                             Map.of("player", recipient.name()));
@@ -768,6 +927,10 @@ public final class StandaloneChat<P> {
                 }
                 try {
                     GroupHome request = GroupHome.of(membership, args);
+                    if (request.command().equals("home") && args.length < 3 && utilities.confirmTravel(sender)) {
+                        utilities.confirm(sender, request.confirmation());
+                        return;
+                    }
                     utilities.groupHome(sender, request, () -> done(state.memberships(actor)).stream()
                             .anyMatch(m -> m.group().id().equals(request.group())));
                 } catch (IOException failure) {
@@ -868,11 +1031,15 @@ public final class StandaloneChat<P> {
         done(state.recordPlayerName(target.id(), target.name()));
         done(state.invite(group.id(), platform.id(sender), target.id(),
                 clock.instant().plus(Duration.ofMinutes(link.settings().utilities().groupInviteMinutes()))));
+        notifyInvited(sender, group, online);
+        groupNotice(sender, "Invitation sent to " + target.name() + ".");
+    }
+
+    private void notifyInvited(P sender, Group group, P online) {
         if (online != null && platform.canSee(online, sender)) {
             tell(online, "standalone-invite", "<yellow><sender> invited you to <group>. " + INVITE_BUTTONS + "</yellow>",
                     Map.of("sender", platform.name(sender), "group", group.name()));
         }
-        groupNotice(sender, "Invitation sent to " + target.name() + ".");
     }
 
     private void invitations(P sender, String[] args) {
@@ -951,6 +1118,11 @@ public final class StandaloneChat<P> {
             done(state.recordPlayerName(target, online != null ? platform.name(online) : offline.name()));
         }
         var result = done(state.manage(actor, group.id(), action, target, value));
+        groupChanged(sender, group, action, target, value, result);
+    }
+
+    private void groupChanged(P sender, Group group, GroupAction action, UUID target, String value, GroupChange result) {
+        UUID actor = platform.id(sender);
         voice.changed(action, result);
         String message = switch (action) {
             case BAN -> "Banned " + value + " from " + group.name();
@@ -1045,6 +1217,7 @@ public final class StandaloneChat<P> {
             template = ClickArguments.styleLabel(template, "<sender>", selected.styled("[<tag>]") + " <sender>");
         }
         for (P viewer : platform.players()) {
+            if (!broadcast && group == null && viewer != sender && !receives(platform.id(viewer), "channel-" + route)) continue;
             if (group != null && viewer != sender && members.contains(platform.id(viewer))
                     && !receives(platform.id(viewer), "group-" + group.id())) {
                 continue;
@@ -1098,7 +1271,7 @@ public final class StandaloneChat<P> {
     }
 
     private boolean valid(P sender, String text) {
-        if (!text.isBlank() && text.length() <= 256 && text.chars().noneMatch(Character::isISOControl)) {
+        if (DialogActions.messageValid(text)) {
             return true;
         }
         tell(sender, "standalone-chat-error", "<red><message></red>", Map.of("message", "Enter a valid message up to 256 characters."));

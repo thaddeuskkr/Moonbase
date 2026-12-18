@@ -344,6 +344,7 @@ class ConfigLoaderTest {
                 .replace("item-blacklist: []", "item-blacklist: [bedrock]")
                 .replace("safe-landing-radius: 3", "safe-landing-radius: 8")
                 .replace("expiry-days: 30", "expiry-days: 0")
+                .replace("combat-log-seconds: 15", "combat-log-seconds: 22")
                 .replace("timezone: UTC", "timezone: Asia/Singapore")
                 .replace("playtime-top-page-size: 10", "playtime-top-page-size: 20"));
         var configured = new ConfigLoader().load(directory).utilities.settings();
@@ -351,10 +352,15 @@ class ConfigLoaderTest {
         assertEquals(12, configured.teleport().requestCooldownSeconds());
         assertEquals(8, configured.teleport().safeLandingRadius());
         assertEquals(0, configured.mail().expiryDays());
+        assertEquals(22, configured.combatLogSeconds());
         assertEquals("Asia/Singapore", configured.timezone().getId());
         assertEquals(20, configured.playtimeTopPageSize());
         assertEquals(java.util.Map.of("vip", 5), configured.homes().limits());
         assertTrue(configured.disabled("nearby") && configured.blacklisted("minecraft:bedrock"));
+
+        Files.writeString(configPath, bundled.replace("combat-log-seconds: 15", "combat-log-seconds: -1"));
+        var badTimer = assertThrows(IllegalArgumentException.class, () -> new ConfigLoader().load(directory));
+        assertTrue(badTimer.getMessage().contains("utilities.combat-log-seconds"));
 
         Files.writeString(configPath, bundled.replace("near-radius: 200", "near-radius: 0"));
         var invalid = assertThrows(IllegalArgumentException.class, () -> new ConfigLoader().load(directory));

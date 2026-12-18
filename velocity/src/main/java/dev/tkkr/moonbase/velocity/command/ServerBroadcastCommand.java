@@ -6,8 +6,6 @@ import com.velocitypowered.api.proxy.ProxyServer;
 import com.velocitypowered.api.proxy.server.RegisteredServer;
 import dev.tkkr.moonbase.velocity.config.AppConfig;
 import dev.tkkr.moonbase.velocity.config.ResponseKey;
-import dev.tkkr.moonbase.velocity.service.CoordinateService;
-import dev.tkkr.moonbase.velocity.service.ItemLinkService;
 import dev.tkkr.moonbase.velocity.service.NetworkMessageService;
 import dev.tkkr.moonbase.velocity.service.ResponseService;
 
@@ -17,7 +15,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
-import java.util.concurrent.CompletionException;
 import java.util.concurrent.CompletionStage;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -95,13 +92,7 @@ public final class ServerBroadcastCommand implements SimpleCommand {
             return;
         }
         messages.broadcast(invocation.source(), List.copyOf(targets), content).exceptionally(error -> {
-            Throwable cause = unwrap(error);
-            ResponseKey response = cause instanceof ItemLinkService.ItemLinkException
-                    ? ResponseKey.FEEDBACK_ITEM_LINK_FAILED
-                    : cause instanceof CoordinateService.CoordinateException
-                            ? ResponseKey.FEEDBACK_COORDINATE_FAILED
-                            : ResponseKey.BROADCAST_FAILED;
-            invocation.source().sendMessage(responses.message(response));
+            invocation.source().sendMessage(responses.deliveryFailure(error, ResponseKey.BROADCAST_FAILED));
             return null;
         });
     }
@@ -126,15 +117,5 @@ public final class ServerBroadcastCommand implements SimpleCommand {
                 .filter(name -> name.toLowerCase(Locale.ROOT).startsWith(partial))
                 .map(name -> listed + name)
                 .toList();
-    }
-
-    private static Throwable unwrap(Throwable error) {
-        Throwable current = error;
-        while ((current instanceof CompletionException
-                || current instanceof java.util.concurrent.ExecutionException)
-                && current.getCause() != null) {
-            current = current.getCause();
-        }
-        return current;
     }
 }

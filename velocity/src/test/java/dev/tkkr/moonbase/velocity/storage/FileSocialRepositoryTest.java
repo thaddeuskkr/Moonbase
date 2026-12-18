@@ -1,5 +1,7 @@
 package dev.tkkr.moonbase.velocity.storage;
 
+import dev.tkkr.moonbase.core.service.Friendship;
+import dev.tkkr.moonbase.core.service.RequestAudience;
 import dev.tkkr.moonbase.core.model.GroupAction;
 import dev.tkkr.moonbase.core.model.GroupException;
 import dev.tkkr.moonbase.core.model.GroupFailure;
@@ -63,6 +65,18 @@ class FileSocialRepositoryTest {
     }
 
     @Test
+    void oldContactsArePrivateAndCannotGrantAccess() throws Exception {
+        UUID a = UUID.randomUUID(), b = UUID.randomUUID();
+        Path properties = directory.resolve("old.properties");
+        java.nio.file.Files.writeString(properties, "preference." + a + "\\:friend-" + b + "=true\n");
+        var db = new StandaloneSocialRepository(properties);
+        var saved = db.preferences(a).toCompletableFuture().join();
+        assertEquals(Set.of(b), Friendship.ListKind.PREVIOUS.players(saved));
+        assertTrue(RequestAudience.friends(saved).isEmpty());
+        assertTrue(db.preferences(b).toCompletableFuture().join().isEmpty());
+    }
+
+    @Test
     void privacyInvitesBansAndOptOutSurviveRestartInBothFileFormats() throws Exception {
         Path file = directory.resolve("social-state.json");
         Path properties = directory.resolve("chat-state.properties");
@@ -72,6 +86,10 @@ class FileSocialRepositoryTest {
         try (var local = new FileSocialRepository(file, "global", logger)) {
             for (var db : List.of(standalone, local)) {
                 var group = db.createGroup(owner, "Team", GroupVisibility.INVITE_ONLY, null).toCompletableFuture().join();
+                db.setPreferences(invited, RequestAudience.BOTH.flags("summons")).toCompletableFuture().join();
+                db.friendship(invited, owner, Friendship.REQUEST).toCompletableFuture().join();
+                db.friendship(owner, invited, Friendship.ACCEPT).toCompletableFuture().join();
+                db.friendship(invited, banned, Friendship.REQUEST).toCompletableFuture().join();
                 db.setPreference(optedOut, "joins", false).toCompletableFuture().join();
                 db.setPreference(optedOut, "group-" + group.id(), false).toCompletableFuture().join();
                 db.setInvitesEnabled(optedOut, false).toCompletableFuture().join();
@@ -84,6 +102,11 @@ class FileSocialRepositoryTest {
         try (var local = new FileSocialRepository(file, "global", logger)) {
             for (var db : List.of(new StandaloneSocialRepository(properties), local)) {
                 var group = db.groupByName("Team").toCompletableFuture().join().orElseThrow();
+                var saved = db.preferences(invited).toCompletableFuture().join();
+                assertEquals(RequestAudience.BOTH, RequestAudience.read(saved, "summons"));
+                assertEquals(java.util.Set.of(owner), RequestAudience.friends(saved));
+                assertEquals(Set.of(banned), Friendship.ListKind.SENT.players(saved));
+                assertEquals(Set.of(invited), Friendship.ListKind.RECEIVED.players(db.preferences(banned).toCompletableFuture().join()));
                 assertEquals(GroupVisibility.INVITE_ONLY, group.visibility());
                 assertEquals(java.util.Map.of("joins", false, "group-" + group.id(), false),
                         db.preferences(optedOut).toCompletableFuture().join());

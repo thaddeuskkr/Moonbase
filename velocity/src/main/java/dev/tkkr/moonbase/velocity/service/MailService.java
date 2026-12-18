@@ -89,6 +89,10 @@ public final class MailService implements AutoCloseable {
         return values.filter(value -> value.toLowerCase(Locale.ROOT).startsWith(prefix)).toList();
     }
 
+    public CompletionStage<Void> send(Player player, MailCommands.Recipient recipient, String text) {
+        return commands.send(sender(player), recipient, text);
+    }
+
     public CompletionStage<Integer> unread(java.util.UUID player) {
         return commands.unread(player);
     }

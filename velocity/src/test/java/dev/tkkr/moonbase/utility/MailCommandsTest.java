@@ -1,28 +1,30 @@
 package dev.tkkr.moonbase.utility;
 
+import dev.tkkr.moonbase.MutableClock;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.nio.file.Files;
 import java.nio.file.Path;
-import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
-import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.CompletionStage;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class MailCommandsTest {
     @TempDir Path directory;
-    private final MutableClock clock = new MutableClock();
+    private final MutableClock clock = new MutableClock(Instant.parse("2026-12-10T00:00:00Z"));
     private final UUID aliceId = UUID.randomUUID();
     private final UUID bobId = UUID.randomUUID();
     private final Map<String, UUID> known = Map.of("alice", aliceId, "bob", bobId);
@@ -101,11 +103,7 @@ class MailCommandsTest {
     void staleActionsNeverDeleteAnotherLetter() throws Exception {
         var store = store();
         var mail = commands(store);
-        for (String text : List.of("first", "second", "third")) {
-            clock.advance(Duration.ofSeconds(1));
-            store.send(new MailStore.Letter(UUID.randomUUID(), bobId, aliceId, "Alice", clock.instant(), text, false),
-                    new UtilitySettings.Mail(50, 50, 30, 0));
-        }
+        seed(store, "first", "second", "third");
         String id = store.mailbox(bobId, limits).toCompletableFuture().join().get(1).id().toString();
         mail.execute(sender("Bob"), new String[]{"read"});
         assertTrue(take().get(2).contains("reference=" + id));
@@ -121,11 +119,7 @@ class MailCommandsTest {
     @Test
     void clearingDeletesAllReadOrOneLetter() throws Exception {
         var store = store();
-        for (String text : List.of("one", "two", "three")) {
-            clock.advance(Duration.ofSeconds(1));
-            store.send(new MailStore.Letter(UUID.randomUUID(), bobId, aliceId, "Alice", clock.instant(), text, false),
-                    new UtilitySettings.Mail(50, 50, 30, 0));
-        }
+        seed(store, "one", "two", "three");
         var mail = commands(store);
         mail.execute(sender("Bob"), new String[]{"clear", "4"});
         mail.execute(sender("Bob"), new String[]{"clear", "2"});
@@ -148,7 +142,7 @@ class MailCommandsTest {
         var first = new FileMailStore(file, clock, Runnable::run);
         first.send(new MailStore.Letter(UUID.randomUUID(), bobId, aliceId, "Alice", clock.instant(),
                 "line = with: special\\characters #and=more", false), limits);
-        clock.advance(Duration.ofDays(29));
+        clock.advance(Duration.ofDays(30).plusNanos(1));
         var restarted = new FileMailStore(file, clock, Runnable::run);
         var letters = restarted.mailbox(bobId, limits).toCompletableFuture().join();
         assertEquals(List.of("line = with: special\\characters #and=more"),
@@ -156,7 +150,7 @@ class MailCommandsTest {
         assertEquals("Alice", letters.getFirst().senderName());
         assertEquals(1, restarted.unread(bobId, limits).toCompletableFuture().join());
 
-        clock.advance(Duration.ofDays(2));
+        clock.advance(Duration.ofMillis(1));
         assertEquals(0, restarted.unread(bobId, limits).toCompletableFuture().join());
         var forever = new UtilitySettings.Mail(3, 2, 0, 5);
         restarted.send(new MailStore.Letter(UUID.randomUUID(), bobId, aliceId, "Alice", clock.instant(), "kept",
@@ -168,13 +162,8 @@ class MailCommandsTest {
     @Test
     void readingPagesThroughAFullMailbox() throws Exception {
         var store = store();
-        var roomy = new UtilitySettings.Mail(50, 50, 30, 0);
-        for (int index = 1; index <= MailCommands.PAGE_SIZE + 2; index++) {
-            clock.advance(Duration.ofSeconds(1));
-            store.send(new MailStore.Letter(UUID.randomUUID(), bobId, aliceId, "Alice", clock.instant(),
-                    "letter " + index, false), roomy);
-        }
-        limits = roomy;
+        seed(store, java.util.stream.IntStream.rangeClosed(1, MailCommands.PAGE_SIZE + 2)
+                .mapToObj(i -> "letter " + i).toArray(String[]::new));
         var mail = commands(store);
         mail.execute(sender("Bob"), new String[]{"read", "2"});
         List<String> second = take();
@@ -184,7 +173,42 @@ class MailCommandsTest {
         assertEquals(5, second.size(), second::toString);
         mail.execute(sender("Bob"), new String[]{"read", "3"});
         assertEquals(List.of("Bob mail-page-missing page=3 pages=2"), take());
-        assertEquals(8, store.unread(bobId, roomy).toCompletableFuture().join());
+        assertEquals(8, store.unread(bobId, limits).toCompletableFuture().join());
+    }
+
+    @Test
+    void failedWritesLeaveTheMailboxUnchanged() throws Exception {
+        var file = directory.resolve("mail.properties");
+        var store = new FileMailStore(file, clock, Runnable::run);
+        seed(store, "original");
+        var ids = List.of(store.mailbox(bobId, limits).toCompletableFuture().join().getFirst().id());
+
+        // A directory at the destination makes the atomic move fail even as a privileged user.
+        Files.move(file, directory.resolve("previous"));
+        Files.createDirectory(file);
+        var next = letter("retry");
+        assertThrows(CompletionException.class, () -> store.send(next, limits).toCompletableFuture().join());
+        assertEquals(List.of("original"), texts(store));
+        assertThrows(CompletionException.class, () -> store.markRead(bobId, ids).toCompletableFuture().join());
+        assertEquals(1, store.unread(bobId, limits).toCompletableFuture().join());
+        assertThrows(CompletionException.class, () -> store.delete(bobId, ids).toCompletableFuture().join());
+        assertEquals(List.of("original"), texts(store));
+
+        Files.delete(file);
+        assertEquals(MailStore.Delivery.SENT, store.send(next, limits).toCompletableFuture().join());
+        assertEquals(List.of("original", "retry"), texts(new FileMailStore(file, clock, Runnable::run)));
+    }
+
+    private void seed(MailStore store, String... texts) {
+        limits = new UtilitySettings.Mail(50, 50, 30, 0);
+        for (String text : texts) {
+            assertEquals(MailStore.Delivery.SENT, store.send(letter(text), limits).toCompletableFuture().join());
+        }
+    }
+
+    private MailStore.Letter letter(String text) {
+        clock.advance(1);
+        return new MailStore.Letter(UUID.randomUUID(), bobId, aliceId, "Alice", clock.instant(), text, false);
     }
 
     private List<String> texts(MailStore store) {
@@ -243,19 +267,5 @@ class MailCommandsTest {
                 heard.add(name + " delivered " + recipient.name());
             }
         };
-    }
-
-    private static final class MutableClock extends Clock {
-        private Instant instant = Instant.parse("2026-12-10T00:00:00Z");
-
-        void advance(Duration duration) {
-            instant = instant.plus(duration);
-        }
-
-        @Override public ZoneId getZone() { return ZoneOffset.UTC; }
-
-        @Override public Clock withZone(ZoneId zone) { return this; }
-
-        @Override public Instant instant() { return instant; }
     }
 }

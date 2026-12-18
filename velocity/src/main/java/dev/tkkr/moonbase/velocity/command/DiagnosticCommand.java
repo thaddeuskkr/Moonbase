@@ -147,9 +147,7 @@ record DiagnosticCommand(String name, ProxyServer proxy, String version, Respons
         if (!name.equals("debug") || args.length > 1) {
             return List.of();
         }
-        String prefix = args.length == 0 ? "" : args[0].toLowerCase(Locale.ROOT);
-        return proxy.getAllPlayers().stream().filter(target -> visible(invocation.source(), target))
-                .map(Player::getUsername).filter(player -> player.toLowerCase(Locale.ROOT).startsWith(prefix))
-                .sorted(String.CASE_INSENSITIVE_ORDER).toList();
+        return PlayerLookup.suggestions(proxy, args.length == 0 ? "" : args[0],
+                target -> visible(invocation.source(), target));
     }
 }

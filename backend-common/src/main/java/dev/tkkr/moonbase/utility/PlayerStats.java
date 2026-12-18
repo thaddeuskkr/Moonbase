@@ -2,10 +2,18 @@ package dev.tkkr.moonbase.utility;
 
 /** Lifetime vanilla counters on the current game server. */
 public record PlayerStats(int deaths, int kills, int mobs, long metres, int jumps) {
+    /** Compact representation for the last public sample on the recorded backend. */
+    public String encode() {
+        return deaths + " " + kills + " " + mobs + " " + metres + " " + jumps;
+    }
+
+    public static PlayerStats decode(String value) {
+        return value == null ? null : Sample.decode("0 " + value).stats();
+    }
+
     public record Sample(long idleMillis, PlayerStats stats) {
         public String encode() {
-            return idleMillis + " " + stats.deaths + " " + stats.kills + " " + stats.mobs + " "
-                    + stats.metres + " " + stats.jumps;
+            return idleMillis + " " + stats.encode();
         }
 
         public static Sample decode(String value) {
