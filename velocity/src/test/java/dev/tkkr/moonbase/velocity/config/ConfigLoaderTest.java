@@ -17,6 +17,20 @@ class ConfigLoaderTest {
     Path directory;
 
     @Test
+    void limboServersDefaultToNoneAndMatchExactNamesIgnoringCase() throws Exception {
+        var loader = new ConfigLoader();
+        var file = directory.resolve("config.yml");
+        Files.writeString(file, "backend-link:\n  enabled: true # keep\n");
+        assertTrue(loader.load(directory).backendLink.limboServers.isEmpty());
+        assertInOrder(Files.readString(file), "enabled: true # keep", "limbo-servers: []");
+        Files.writeString(file, "backend-link:\n  limbo-servers: [' Queue ', LIMBO, limbo]\n");
+        assertEquals(java.util.Set.of("queue", "limbo"), loader.load(directory).backendLink.limboServers);
+        Files.writeString(file, "backend-link:\n  limbo-servers: [' ']\n");
+        assertTrue(assertThrows(IllegalArgumentException.class, () -> loader.load(directory))
+                .getMessage().contains("limbo-servers"));
+    }
+
+    @Test
     void missingKeysFollowBundledNeighboursWithoutSortingExistingEntries() throws Exception {
         Path config = directory.resolve("config.yml");
         Path messages = directory.resolve("messages.yml");

@@ -75,7 +75,7 @@ record DiagnosticCommand(String name, ProxyServer proxy, String version, Respons
                 report.row("Backend link", "Disabled");
             } else {
                 for (String server : page.entries()) {
-                    backend(report, server, link.health(server), version, true);
+                    backend(report, server, link, true);
                 }
                 page.controls(out, "/moonbase network");
             }
@@ -107,11 +107,19 @@ record DiagnosticCommand(String name, ProxyServer proxy, String version, Respons
                 report.row("Backend link", "Disabled");
             } else {
                 for (String server : servers) {
-                    backend(report, server, link.health(server), version, false);
+                    backend(report, server, link, false);
                 }
             }
             report.finish();
         });
+    }
+
+    private void backend(Diagnostics report, String server, ConfigAuthority link, boolean details) {
+        if (link.limbo(server)) {
+            report.row(server, "Limbo · proxy-only vanish");
+        } else {
+            backend(report, server, link.health(server), version, details);
+        }
     }
 
     static void backend(Diagnostics report, String server, ConfigAuthority.Health health, String version, boolean details) {

@@ -262,6 +262,12 @@ public final class ConfigAuthority implements AutoCloseable {
         }
     }
 
+    /** Any authenticated link request takes precedence, even before a report or after polling stops. */
+    public synchronized boolean limbo(String server) {
+        String key = server.toLowerCase(java.util.Locale.ROOT);
+        return config.backendLink.limboServers.contains(key) && !peers.containsKey(key);
+    }
+
     /** Current connections still need visibility and preference updates if HTTP polling is delayed. */
     boolean reported(String server) {
         return compatibility.containsKey(server.toLowerCase(java.util.Locale.ROOT));

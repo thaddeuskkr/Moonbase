@@ -185,6 +185,18 @@ public final class AppConfig {
         public boolean enabled;
         public String bindHost = "127.0.0.1";
         public int port = 25765;
+        public Set<String> limboServers = Set.of();
+
+        private void validate() {
+            if (bindHost == null || bindHost.isBlank() || port < 1 || port > 65535) {
+                throw new IllegalArgumentException("Invalid backend-link bind address");
+            }
+            if (limboServers == null || limboServers.stream().anyMatch(name -> name == null || name.isBlank())) {
+                throw new IllegalArgumentException("backend-link.limbo-servers must be a list of server names");
+            }
+            limboServers = limboServers.stream().map(name -> name.strip().toLowerCase(Locale.ROOT))
+                    .collect(Collectors.toUnmodifiableSet());
+        }
     }
 
     public static final class Utilities {
@@ -333,10 +345,7 @@ public final class AppConfig {
     }
 
     public void validate() {
-        if (backendLink.bindHost == null || backendLink.bindHost.isBlank()
-                || backendLink.port < 1 || backendLink.port > 65535) {
-            throw new IllegalArgumentException("Invalid backend-link bind address");
-        }
+        backendLink.validate();
         if (utilities == null) {
             throw new IllegalArgumentException("utilities cannot be empty");
         }

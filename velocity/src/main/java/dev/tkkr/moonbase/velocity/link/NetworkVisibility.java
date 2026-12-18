@@ -12,6 +12,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 
 /** A change belongs to one login. Only its latest backend can settle it. */
 final class NetworkVisibility {
@@ -22,12 +23,15 @@ final class NetworkVisibility {
 
     private final Map<UUID, Hidden> hidden = new ConcurrentHashMap<>();
     private final Map<UUID, Change> changes = new HashMap<>();
+    private final Predicate<ServerConnection> limbo;
     private final BiFunction<ServerConnection, Boolean, CompletableFuture<Boolean>> send;
     private final BiConsumer<Player, Boolean> changed;
     private final Consumer<ServerConnection> unconfirmed;
 
-    NetworkVisibility(BiFunction<ServerConnection, Boolean, CompletableFuture<Boolean>> send,
+    NetworkVisibility(Predicate<ServerConnection> limbo,
+                      BiFunction<ServerConnection, Boolean, CompletableFuture<Boolean>> send,
                       BiConsumer<Player, Boolean> changed, Consumer<ServerConnection> unconfirmed) {
+        this.limbo = limbo;
         this.send = send;
         this.changed = changed;
         this.unconfirmed = unconfirmed;
@@ -73,7 +77,7 @@ final class NetworkVisibility {
         if (connection == null) return CompletableFuture.completedFuture(null);
         var change = new Change(player, next, new CompletableFuture<>());
         changes.put(id, change);
-        // Keep both transitions private until the backend acknowledges the change.
+        // Keep both transitions private until the change settles.
         hidden.put(id, new Hidden(player));
         apply(connection, change, false);
         return change.result();
@@ -92,6 +96,11 @@ final class NetworkVisibility {
     }
 
     private void apply(ServerConnection connection, Change change, boolean arrival) {
+        // In isolated limbo the proxy owns the entire change, including one started before a switch.
+        if (limbo.test(connection)) {
+            settle(connection, change, arrival, true);
+            return;
+        }
         send.apply(connection, change.hidden()).whenComplete((ok, error) ->
                 settle(connection, change, arrival, Boolean.TRUE.equals(ok)));
     }
@@ -124,6 +133,7 @@ final class NetworkVisibility {
     }
 
     private void protect(ServerConnection connection, boolean retry) {
+        if (limbo.test(connection)) return;
         UUID id = connection.getPlayer().getUniqueId();
         Hidden state = hidden.get(id);
         send.apply(connection, true).whenComplete((ok, error) -> {

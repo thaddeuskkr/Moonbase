@@ -18,10 +18,12 @@ import static org.junit.jupiter.api.Assertions.*;
 class NetworkVisibilityTest {
     private final UUID id = UUID.randomUUID();
     private ServerConnection current;
+    private ServerConnection limbo;
     private final List<Boolean> changes = new ArrayList<>();
     private final List<ServerConnection> dropped = new ArrayList<>();
     private final List<CompletableFuture<Boolean>> sent = new ArrayList<>();
-    private final NetworkVisibility visibility = new NetworkVisibility((connection, hidden) -> send(),
+    private final NetworkVisibility visibility = new NetworkVisibility(connection -> connection == limbo,
+            (connection, hidden) -> send(),
             (player, hidden) -> changes.add(hidden), dropped::add);
 
     private CompletableFuture<Boolean> send() {
@@ -49,6 +51,47 @@ class NetworkVisibilityTest {
         current = stub(ServerConnection.class, name -> player);
         visibility.login(player, hidden);
         return player;
+    }
+
+    @Test
+    void hiddenInLimboWithoutRequestsThenProtectedOnNextBackend() {
+        var player = login(true);
+        limbo = current;
+        visibility.arrived(current, false);
+        assertTrue(visibility.hidden(player));
+        assertTrue(sent.isEmpty());
+        assertTrue(changes.isEmpty());
+        current = stub(ServerConnection.class, name -> player);
+        visibility.arrived(current, true);
+        sent.getFirst().complete(false);
+        sent.get(1).complete(false);
+        assertEquals(List.of(current), dropped);
+    }
+
+    @Test
+    void limboSettlesPendingAndLocalChangesWithoutWaitingForOldBackend() {
+        var player = login(false);
+        var hiding = visibility.set(player, true);
+        limbo = current = stub(ServerConnection.class, name -> player);
+        visibility.arrived(current, false);
+        assertTrue(hiding.isDone());
+        assertTrue(hiding.join());
+        sent.getFirst().complete(false);
+        assertTrue(visibility.hidden(player));
+        assertFalse(visibility.set(player, false).join());
+        assertFalse(visibility.hidden(player));
+        assertEquals(List.of(true, false), changes);
+        assertEquals(1, sent.size());
+        assertTrue(dropped.isEmpty());
+    }
+
+    @Test
+    void missingReportAloneNeverExemptsHiddenPlayers() {
+        login(true);
+        visibility.arrived(current, false);
+        sent.getFirst().complete(false);
+        sent.get(1).complete(false);
+        assertEquals(List.of(current), dropped);
     }
 
     @Test

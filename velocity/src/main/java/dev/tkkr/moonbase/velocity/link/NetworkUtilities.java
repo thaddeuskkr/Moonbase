@@ -158,8 +158,9 @@ public final class NetworkUtilities implements AutoCloseable {
         this.responses = responses;
         this.settings = config.utilities;
         backend = new BackendRequests(proxy, LinkAuthentication.secret(System.getenv("MOONBASE_LINK_SECRET")), log);
-        visibility = new NetworkVisibility((connection, hidden) -> backend.request(connection,
-                new Action(Type.VANISH, hidden.toString()), 1500).thenApply(reply -> reply != null),
+        visibility = new NetworkVisibility(connection -> authority.limbo(connection.getServerInfo().getName()),
+                (connection, hidden) -> backend.request(connection,
+                        new Action(Type.VANISH, hidden.toString()), 1500).thenApply(reply -> reply != null),
                 (player, hidden) -> {
                     activity.hidden(player.getUniqueId(), hidden);
                     visibilityChanged.accept(player, hidden);
@@ -1390,17 +1391,16 @@ public final class NetworkUtilities implements AutoCloseable {
         release(player);
         samples.remove(player.getUniqueId());
         afk.forget(player.getUniqueId());
-        // A linked backend keeps every arriving player hidden until it learns whether they are vanished. A server
-        // without a report may not run Moonbase, and would never answer.
         boolean vanished = hidden(player);
-        boolean linked = settings.enabled && player.getCurrentServer()
-                .map(connection -> authority.reported(connection.getServerInfo().getName())).orElse(false);
         syncedTools.remove(player);
-        if (linked) {
-            syncPreferences(player.getUniqueId());
-            syncPowerTools(player);
-        }
-        player.getCurrentServer().ifPresent(connection -> visibility.arrived(connection, linked));
+        player.getCurrentServer().ifPresent(connection -> {
+            boolean linked = settings.enabled && authority.reported(connection.getServerInfo().getName());
+            if (linked) {
+                syncPreferences(player.getUniqueId());
+                syncPowerTools(player);
+            }
+            visibility.arrived(connection, linked);
+        });
         if (vanished && event.getPreviousServer() == null) {
             tell(player, "vanish-joined", UtilityCommands.toggleFallback("vanish-joined"));
         }

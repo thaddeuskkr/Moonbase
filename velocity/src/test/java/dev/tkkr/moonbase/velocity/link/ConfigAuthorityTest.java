@@ -23,6 +23,7 @@ import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ConfigAuthorityTest {
@@ -47,9 +48,16 @@ class ConfigAuthorityTest {
              var client = HttpClient.newHttpClient()) {
             endpoint = URI.create("http://127.0.0.1:" + authority.port() + LinkAuthentication.CONFIG_PATH);
             assertEquals(null, authority.health("lobby"));
+            assertFalse(authority.limbo("lobby"));
+            var replacement = new ConfigLoader().load(directory);
+            replacement.backendLink.limboServers = java.util.Set.of("lobby");
+            authority.update(replacement);
+            assertTrue(authority.limbo("LOBBY"));
+            assertFalse(authority.limbo("lobby2"));
             var first = request(new ConfigRequest(System.currentTimeMillis(), UUID.randomUUID(), "", revision), body, secret);
             var initial = client.send(first, bytes);
             assertEquals(200, initial.statusCode());
+            assertFalse(authority.limbo("lobby"));
             assertEquals(report, authority.compatibility("lobby"));
             assertEquals(false, authority.health("lobby").current());
             var replay = client.send(first, bytes);
@@ -79,6 +87,7 @@ class ConfigAuthorityTest {
             assertEquals(report, authority.compatibility("lobby"));
             now.addAndGet(16_000);
             assertTrue(authority.health("LOBBY").stale());
+            assertFalse(authority.limbo("lobby"));
             assertTrue(authority.reported("LOBBY"));
             assertEquals(report, authority.health("lobby").report());
             assertEquals(null, authority.compatibility("lobby"));

@@ -49,6 +49,9 @@ backend-link:
 | `backend-link.enabled` | Defaults to `false`. Set `true` for linked operation, including network teleports and vanish. |
 | `backend-link.bind-host` | Address on the proxy host. Default `127.0.0.1` works in the same network namespace. For separate hosts or containers use a reachable private address and limit access to the backends. |
 | `backend-link.port` | TCP port 1–65535, default 25765. This is the configuration service, separate from the Minecraft listener. |
+| `backend-link.limbo-servers` | Defaults to `[]`. List isolated servers without Moonbase by their names in `velocity.toml`, for example `[limbo, queue]`. Matching ignores case. Changes apply with `/moonbase reload`. |
+
+**Limbo and queues.** Only list servers that isolate players themselves. Velocity preserves vanish there without waiting for confirmation. Moonbase cannot hide players from one another inside an unlinked server. The next regular backend must confirm vanish. If a listed server authenticates with the backend link, Velocity treats it as a regular backend for the rest of the proxy run, even if it stops polling.
 
 | Environment variable | Process | Value |
 | --- | --- | --- |
@@ -80,7 +83,7 @@ The Fabric jar includes [Vanilla Permissions](https://modrinth.com/mod/vanilla-p
 
 1. Back up both YAML files and player data. Use `[]` for an empty list, `{}` for an empty mapping, `''` for empty text and `true` or `false` for switches. Quote Discord IDs, color codes, MiniMessage and text that begins with YAML punctuation.
 2. Run `/moonbase reload` on the authority after editing. It refreshes command and message settings, channels, announcements, Discord and utilities. A validation failure leaves the active settings in place. Correct the reported field and retry.
-3. Restart Velocity after changes to `instance-id`, `backend-link`, `mariadb` or `rabbitmq`. Restart the affected process for environment, forwarding or jar changes. Standalone alias additions and removals also need a restart.
+3. Restart Velocity after changes to `instance-id`, the backend link listener (enabled, bind host or port), `mariadb` or `rabbitmq`. Restart the affected process for environment, forwarding or jar changes. Standalone alias additions and removals also need a restart.
 4. Allow a few seconds for linked backends to fetch the update. Confirm the settings revision with `/moonbase network`. Test with a non-operator as well as staff.
 
 On startup and reload Moonbase inserts missing keys near their bundled neighbors. It preserves custom values, comments and relative key order. Unedited older defaults can upgrade to newer wording. Deleting a bundled key normally restores its default. To disable a feature use the corresponding switch or empty collection. Keep private tokens, webhooks and credentials out of shared copies and screenshots.

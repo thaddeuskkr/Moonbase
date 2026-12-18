@@ -6,6 +6,9 @@ backend-link:
   enabled: false
   bind-host: 127.0.0.1
   port: 25765
+  # Only list isolated servers without Moonbase, e.g. [limbo, queue]. They must hide players themselves.
+  # Velocity keeps vanish active there without waiting for a backend reply.
+  limbo-servers: []
 
 # Discord runs on Velocity. Each route groups backend names from velocity.toml.
 discord:

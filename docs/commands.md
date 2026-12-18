@@ -449,13 +449,15 @@ Open **Staff** in the main menu, or use the commands below. Grant each permissio
 | `/sudo <player> <command>` | `moonbase.command.sudo` | Run a command with arguments as a visible player, e.g. `/sudo Alex rules`. Uses their permissions. Exempt players, nested sudo and `c:` chat are excluded. |
 | `/vanish [on\|off]`, `/v [on\|off]` | `moonbase.command.vanish` | Hide yourself or reappear. See the limits below. |
 
-**Settings pending** means the proxy has yet to see the backend acknowledge the current settings. Allow a few seconds after a reload. **No recent contact** means the last authenticated request was over 15 seconds ago. For a missing report, check the backend ID, proxy URL and shared secret, then compare the jars on both sides. Unlinked servers registered in Velocity also appear as missing. Standalone players with permission can check local storage and settings, inspect online players and confirm standalone mode.
+**Settings pending** means the proxy has yet to see the backend acknowledge the current settings. Allow a few seconds after a reload. **No recent contact** means the last authenticated request was over 15 seconds ago. For a missing report, check the backend ID, proxy URL and shared secret, then compare the jars on both sides. Unlinked servers registered in Velocity appear as missing unless configured as **Limbo**. Standalone players with permission can check local storage and settings, inspect online players and confirm standalone mode.
 
 Use a player for gameplay commands. The Velocity console can also run diagnostics, reload, broadcasts, forced channel changes with a target and global chat clearing. A server-scoped clear needs a connected player.
 
 ### Vanish and visibility
 
 Other players see a leave when you vanish and a join when you reappear. With `moonbase.vanish.join` you start hidden without a join message. Staff with `moonbase.vanish.see` can still see you. On linked servers, arrivals stay hidden pending the proxy's decision. Ordinary players appear after five seconds if there is no answer. For an already vanished player Velocity retries once, then disconnects them if the same connection still cannot confirm vanish.
+
+On [configured limbo servers](configuration.md#velocity-network) without Moonbase, vanish applies on the proxy only. The limbo server must isolate players itself. Velocity resumes confirmation when you leave limbo for a regular backend.
 
 | Surface | What players without visibility can see |
 | --- | --- |
