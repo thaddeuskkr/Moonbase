@@ -3,9 +3,11 @@ package dev.tkkr.moonbase.velocity.storage;
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
 import dev.tkkr.moonbase.core.model.Group;
+import dev.tkkr.moonbase.core.model.GroupAction;
+import dev.tkkr.moonbase.core.model.GroupChange;
 import dev.tkkr.moonbase.core.model.GroupException;
 import dev.tkkr.moonbase.core.model.GroupFailure;
-import dev.tkkr.moonbase.core.model.GroupLeaveResult;
+import dev.tkkr.moonbase.core.model.GroupInvitation;
 import dev.tkkr.moonbase.core.model.GroupMembership;
 import dev.tkkr.moonbase.core.model.GroupRole;
 import dev.tkkr.moonbase.core.model.GroupVisibility;
@@ -14,6 +16,7 @@ import dev.tkkr.moonbase.core.model.PlayerSocialState;
 import dev.tkkr.moonbase.core.service.GroupChannels;
 import dev.tkkr.moonbase.core.service.GroupNames;
 import dev.tkkr.moonbase.core.service.GroupPasswords;
+import dev.tkkr.moonbase.core.service.GroupUpdate;
 import dev.tkkr.moonbase.core.service.SocialRepository;
 import dev.tkkr.moonbase.velocity.config.AppConfig;
 
@@ -22,6 +25,7 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
@@ -67,6 +71,8 @@ public final class MariaDbSocialRepository implements SocialRepository {
     private final String settingsTable;
     private final String groupsTable;
     private final String membersTable;
+    private final String preferencesTable;
+    private final String bansTable;
     private final String invitesTable;
     private final String ignoresTable;
     private volatile String defaultChannel;
@@ -78,6 +84,8 @@ public final class MariaDbSocialRepository implements SocialRepository {
         settingsTable = table(prefix + "_player_settings");
         groupsTable = table(prefix + "_groups");
         membersTable = table(prefix + "_group_members");
+        preferencesTable = table(prefix + "_preferences");
+        bansTable = table(prefix + "_group_bans");
         invitesTable = table(prefix + "_group_invites");
         ignoresTable = table(prefix + "_ignores");
         executor = new ThreadPoolExecutor(
@@ -120,6 +128,14 @@ public final class MariaDbSocialRepository implements SocialRepository {
         }
     }
 
+    public CompletionStage<Boolean> probe() {
+        return supply(() -> {
+            try (Connection connection = dataSource.getConnection()) {
+                return connection.isValid(2);
+            }
+        });
+    }
+
     @Override
     public void setDefaultChannel(String defaultChannel) {
         this.defaultChannel = defaultChannel;
@@ -139,8 +155,17 @@ public final class MariaDbSocialRepository implements SocialRepository {
             statement.executeUpdate("""
                     CREATE TABLE IF NOT EXISTS %s (
                         player_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                        preference VARCHAR(64) NOT NULL,
+                        enabled BOOLEAN NOT NULL,
+                        PRIMARY KEY (player_id, preference)
+                    ) ENGINE=InnoDB
+                    """.formatted(preferencesTable));
+            statement.executeUpdate("""
+                    CREATE TABLE IF NOT EXISTS %s (
+                        player_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
                         active_channel VARCHAR(96) NOT NULL,
                         direct_messages_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+                        group_invites_enabled BOOLEAN NOT NULL DEFAULT TRUE,
                         PRIMARY KEY (player_id)
                     ) ENGINE=InnoDB
                     """.formatted(settingsTable));
@@ -152,22 +177,44 @@ public final class MariaDbSocialRepository implements SocialRepository {
                         owner_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
                         visibility VARCHAR(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
                         password_hash VARCHAR(255) NULL,
+                        tag VARCHAR(6) NOT NULL DEFAULT '',
+                        colour VARCHAR(16) NOT NULL DEFAULT '',
                         created_at BIGINT NOT NULL,
                         PRIMARY KEY (group_id),
                         UNIQUE KEY uq_normalized_name (normalized_name)
                     ) ENGINE=InnoDB
                     """.formatted(groupsTable));
+            try (ResultSet columns = statement.executeQuery("SHOW COLUMNS FROM " + groupsTable
+                    + " WHERE Field IN ('tag','colour')")) {
+                if (!columns.next() || !columns.next()) {
+                    statement.executeUpdate("ALTER TABLE " + groupsTable
+                            + " ADD COLUMN IF NOT EXISTS tag VARCHAR(6) NOT NULL DEFAULT '',"
+                            + " ADD COLUMN IF NOT EXISTS colour VARCHAR(16) NOT NULL DEFAULT ''");
+                }
+            }
             statement.executeUpdate("""
                     CREATE TABLE IF NOT EXISTS %s (
                         player_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
                         group_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
                         role VARCHAR(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
                         joined_at BIGINT NOT NULL,
-                        PRIMARY KEY (player_id),
+                        inactive BOOLEAN NOT NULL DEFAULT FALSE,
+                        PRIMARY KEY (player_id, group_id),
                         KEY idx_group_members_group (group_id),
                         FOREIGN KEY (group_id) REFERENCES %s (group_id) ON DELETE CASCADE
                     ) ENGINE=InnoDB
                     """.formatted(membersTable, groupsTable));
+            // Existing rows are the player's only membership, so each starts selected.
+            boolean legacy;
+            try (ResultSet columns = statement.executeQuery("SHOW INDEX FROM " + membersTable
+                    + " WHERE Key_name = 'PRIMARY' AND Column_name = 'group_id'")) {
+                legacy = !columns.next();
+            }
+            if (legacy) {
+                statement.executeUpdate("ALTER TABLE " + membersTable
+                        + " DROP PRIMARY KEY, ADD PRIMARY KEY (player_id, group_id),"
+                        + " ADD COLUMN IF NOT EXISTS inactive BOOLEAN NOT NULL DEFAULT FALSE");
+            }
             statement.executeUpdate("""
                     CREATE TABLE IF NOT EXISTS %s (
                         invited_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
@@ -180,6 +227,23 @@ public final class MariaDbSocialRepository implements SocialRepository {
                         FOREIGN KEY (group_id) REFERENCES %s (group_id) ON DELETE CASCADE
                     ) ENGINE=InnoDB
                     """.formatted(invitesTable, groupsTable));
+            statement.executeUpdate("""
+                    CREATE TABLE IF NOT EXISTS %s (
+                        group_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                        player_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                        PRIMARY KEY (group_id, player_id),
+                        FOREIGN KEY (group_id) REFERENCES %s (group_id) ON DELETE CASCADE
+                    ) ENGINE=InnoDB
+                    """.formatted(bansTable, groupsTable));
+            boolean needsInvitePreference;
+            try (ResultSet columns = statement.executeQuery("SHOW COLUMNS FROM " + settingsTable
+                    + " WHERE Field = 'group_invites_enabled'")) {
+                needsInvitePreference = !columns.next();
+            }
+            if (needsInvitePreference) {
+                statement.executeUpdate("ALTER TABLE " + settingsTable
+                        + " ADD COLUMN IF NOT EXISTS group_invites_enabled BOOLEAN NOT NULL DEFAULT TRUE");
+            }
             statement.executeUpdate("""
                     CREATE TABLE IF NOT EXISTS %s (
                         owner_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
@@ -235,12 +299,13 @@ public final class MariaDbSocialRepository implements SocialRepository {
             }
             ensureSettings(connection, playerId, requestedDefaultChannel);
             PlayerSettings settings = requireSettings(connection, playerId);
-            Optional<GroupMembership> membership = findMembership(connection, playerId, false);
+            List<GroupMembership> all = findMemberships(connection, playerId, false);
+            Optional<GroupMembership> membership = all.stream().filter(m -> !m.inactive()).findFirst();
             Set<UUID> members = membership.isEmpty()
                     ? Set.of()
                     : findGroupMembers(connection, membership.get().group().id());
             Set<UUID> ignored = findIgnoredPlayers(connection, playerId);
-            return new PlayerSocialState(settings, membership, ignored, members);
+            return new PlayerSocialState(settings, all, ignored, members);
         }));
     }
 
@@ -298,18 +363,25 @@ public final class MariaDbSocialRepository implements SocialRepository {
     }
 
     @Override
-    public CompletionStage<Void> setActiveGroupChannel(UUID playerId, UUID groupId) {
+    public CompletionStage<Void> selectGroup(UUID playerId, UUID groupId, boolean changeChannel) {
         return run(() -> transaction(connection -> {
             lockPlayer(connection, playerId);
-            Optional<GroupMembership> membership = findMembership(connection, playerId, true);
-            if (membership.isEmpty() || !membership.get().group().id().equals(groupId)) {
-                throw new IllegalArgumentException("Player is not in that group");
+            if (findMemberships(connection, playerId, true).stream().noneMatch(m -> m.group().id().equals(groupId))) {
+                throw failure(GroupFailure.NOT_MEMBER, "You are not in that group.");
             }
             try (PreparedStatement statement = connection.prepareStatement(
-                    "UPDATE " + settingsTable + " SET active_channel = ? WHERE player_id = ?")) {
-                statement.setString(1, GroupChannels.id(groupId));
+                    "UPDATE " + membersTable + " SET inactive = (group_id <> ?) WHERE player_id = ?")) {
+                statement.setString(1, groupId.toString());
                 statement.setString(2, playerId.toString());
                 statement.executeUpdate();
+            }
+            if (changeChannel || GroupChannels.groupId(requireSettings(connection, playerId).activeChannel()).isPresent()) {
+                try (PreparedStatement statement = connection.prepareStatement(
+                        "UPDATE " + settingsTable + " SET active_channel = ? WHERE player_id = ?")) {
+                    statement.setString(1, GroupChannels.id(groupId));
+                    statement.setString(2, playerId.toString());
+                    statement.executeUpdate();
+                }
             }
             return null;
         }));
@@ -360,7 +432,7 @@ public final class MariaDbSocialRepository implements SocialRepository {
     ) {
         return supply(() -> {
             String normalizedName = GroupNames.normalize(name);
-            String passwordHash = visibility == GroupVisibility.PRIVATE
+            String passwordHash = visibility.requiresPassword()
                     ? GroupPasswords.hash(password)
                     : null;
             UUID groupId = UUID.randomUUID();
@@ -381,15 +453,12 @@ public final class MariaDbSocialRepository implements SocialRepository {
                         insertGroup.setLong(7, System.currentTimeMillis());
                         insertGroup.executeUpdate();
                     }
-                    insertMember(connection, ownerId, groupId, GroupRole.OWNER);
+                    insertMember(connection, ownerId, groupId, GroupRole.OWNER, findMemberships(connection, ownerId, true));
                     return new Group(groupId, name, normalizedName, ownerId, visibility,
                             passwordHash != null);
                 });
             } catch (SQLException error) {
                 if (isConstraintViolation(error)) {
-                    if (memberExists(ownerId)) {
-                        throw failure(GroupFailure.ALREADY_MEMBER, "Player is already in a group");
-                    }
                     if (groupNameExists(normalizedName)) {
                         throw failure(GroupFailure.NAME_TAKEN, "A group with that name already exists");
                     }
@@ -412,15 +481,16 @@ public final class MariaDbSocialRepository implements SocialRepository {
     @Override
     public CompletionStage<List<Group>> listGroups(boolean includePrivate) {
         return supply(() -> {
-            String sql = "SELECT group_id, name, normalized_name, owner_id, visibility, password_hash FROM "
+            String sql = "SELECT group_id, name, normalized_name, owner_id, visibility, password_hash, tag, colour FROM "
                     + groupsTable
-                    + (includePrivate ? "" : " WHERE visibility = ?")
+                    + (includePrivate ? "" : " WHERE visibility IN (?, ?)")
                     + " ORDER BY normalized_name";
             List<Group> result = new ArrayList<>();
             try (Connection connection = dataSource.getConnection();
                  PreparedStatement statement = connection.prepareStatement(sql)) {
                 if (!includePrivate) {
                     statement.setString(1, GroupVisibility.PUBLIC.name());
+                    statement.setString(2, GroupVisibility.LISTED_PASSWORD.name());
                 }
                 try (ResultSet rows = statement.executeQuery()) {
                     while (rows.next()) {
@@ -434,10 +504,10 @@ public final class MariaDbSocialRepository implements SocialRepository {
     }
 
     @Override
-    public CompletionStage<Optional<GroupMembership>> groupForMember(UUID playerId) {
+    public CompletionStage<List<GroupMembership>> memberships(UUID playerId) {
         return supply(() -> {
             try (Connection connection = dataSource.getConnection()) {
-                return findMembership(connection, playerId, false);
+                return findMemberships(connection, playerId, false);
             }
         });
     }
@@ -448,6 +518,176 @@ public final class MariaDbSocialRepository implements SocialRepository {
             try (Connection connection = dataSource.getConnection()) {
                 return findGroupMembers(connection, groupId);
             }
+        });
+    }
+
+    @Override
+    public CompletionStage<Optional<UUID>> knownPlayer(String username) {
+        return supply(() -> {
+            try (Connection connection = dataSource.getConnection();
+                 PreparedStatement statement = connection.prepareStatement(
+                         "SELECT player_id, username FROM " + playersTable + " WHERE username = ? LIMIT 2")) {
+                statement.setString(1, username);
+                try (ResultSet row = statement.executeQuery()) {
+                    if (!row.next() || !username.equalsIgnoreCase(row.getString(2))) {
+                        return Optional.empty();
+                    }
+                    UUID id = UUID.fromString(row.getString(1));
+                    return row.next() ? Optional.empty() : Optional.of(id);
+                }
+            }
+        });
+    }
+
+    @Override
+    public CompletionStage<GroupChange> updateGroup(UUID actor, UUID groupId, GroupUpdate change) {
+        return supply(() -> transaction(connection -> {
+            StoredGroup stored;
+            try (PreparedStatement statement = connection.prepareStatement(
+                    "SELECT * FROM " + groupsTable + " WHERE group_id = ? FOR UPDATE")) {
+                statement.setString(1, groupId.toString());
+                try (ResultSet row = statement.executeQuery()) {
+                    if (!row.next()) {
+                        throw failure(GroupFailure.NOT_FOUND, "That group does not exist.");
+                    }
+                    stored = readStoredGroup(row);
+                }
+            }
+            Group group = change.apply(stored.group(), actor);
+            try (PreparedStatement statement = connection.prepareStatement(
+                    "UPDATE " + groupsTable + " SET visibility = ?, password_hash = ?, tag = ?, colour = ? WHERE group_id = ?")) {
+                statement.setString(1, group.visibility().name());
+                statement.setString(2, change.passwordHash(stored.passwordHash()));
+                statement.setString(3, group.tag());
+                statement.setString(4, group.colour());
+                statement.setString(5, groupId.toString());
+                statement.executeUpdate();
+            }
+            return new GroupChange(group, findGroupMembers(connection, groupId), false);
+        }));
+    }
+
+    @Override
+    public CompletionStage<List<GroupInvitation>> invitations(UUID player, Instant now) {
+        return supply(() -> {
+            List<GroupInvitation> result = new ArrayList<>();
+            try (Connection connection = dataSource.getConnection();
+                 PreparedStatement statement = connection.prepareStatement(
+                         "SELECT g.*, i.inviter_id, i.expires_at FROM " + invitesTable + " i JOIN " + groupsTable
+                                 + " g ON g.group_id = i.group_id WHERE invited_id = ? AND expires_at > ? ORDER BY expires_at")) {
+                statement.setString(1, player.toString());
+                statement.setLong(2, now.toEpochMilli());
+                try (ResultSet rows = statement.executeQuery()) {
+                    while (rows.next()) {
+                        result.add(new GroupInvitation(readStoredGroup(rows).group(),
+                                UUID.fromString(rows.getString("inviter_id")), Instant.ofEpochMilli(rows.getLong("expires_at"))));
+                    }
+                }
+            }
+            return List.copyOf(result);
+        });
+    }
+
+    @Override
+    public CompletionStage<Void> declineInvite(UUID player, String groupName, Instant now) {
+        return run(() -> transaction(connection -> {
+            StoredGroup stored = findStoredGroup(connection, GroupNames.normalize(groupName), true);
+            if (stored == null || !validInvite(connection, player, stored.group().id(), now.toEpochMilli(), true)) {
+                throw failure(GroupFailure.INVITE_MISSING_OR_EXPIRED, "No pending invitation.");
+            }
+            deleteInvite(connection, player, stored.group().id());
+            return null;
+        }));
+    }
+
+    @Override
+    public CompletionStage<Boolean> invitesEnabled(UUID player) {
+        return supply(() -> {
+            try (Connection connection = dataSource.getConnection();
+                 PreparedStatement query = connection.prepareStatement(
+                         "SELECT group_invites_enabled FROM " + settingsTable + " WHERE player_id = ?")) {
+                query.setString(1, player.toString());
+                try (ResultSet rows = query.executeQuery()) {
+                    return !rows.next() || rows.getBoolean(1);
+                }
+            }
+        });
+    }
+
+    @Override
+    public CompletionStage<Map<String, Boolean>> preferences(UUID player) {
+        return supply(() -> {
+            try (Connection connection = dataSource.getConnection();
+                 PreparedStatement query = connection.prepareStatement(
+                         "SELECT preference, enabled FROM " + preferencesTable + " WHERE player_id = ?")) {
+                query.setString(1, player.toString());
+                Map<String, Boolean> values = new LinkedHashMap<>();
+                try (ResultSet rows = query.executeQuery()) {
+                    while (rows.next()) {
+                        values.put(rows.getString(1), rows.getBoolean(2));
+                    }
+                }
+                return Map.copyOf(values);
+            }
+        });
+    }
+
+    @Override
+    public CompletionStage<Void> setPreference(UUID player, String key, boolean enabled) {
+        return run(() -> {
+            try (Connection connection = dataSource.getConnection();
+                 PreparedStatement update = connection.prepareStatement("INSERT INTO " + preferencesTable
+                         + " (player_id, preference, enabled) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE enabled = VALUES(enabled)")) {
+                update.setString(1, player.toString());
+                update.setString(2, key);
+                update.setBoolean(3, enabled);
+                update.executeUpdate();
+            }
+        });
+    }
+
+    @Override
+    public CompletionStage<Void> setInvitesEnabled(UUID player, boolean enabled) {
+        return run(() -> transaction(connection -> {
+            lockPlayer(connection, player);
+            try (PreparedStatement statement = connection.prepareStatement(
+                    "UPDATE " + settingsTable + " SET group_invites_enabled = ? WHERE player_id = ?")) {
+                statement.setBoolean(1, enabled);
+                statement.setString(2, player.toString());
+                statement.executeUpdate();
+            }
+            return null;
+        }));
+    }
+
+    private void checkBan(Connection connection, UUID group, UUID player) throws SQLException {
+        try (PreparedStatement statement = connection.prepareStatement(
+                "SELECT 1 FROM " + bansTable + " WHERE group_id = ? AND player_id = ? FOR UPDATE")) {
+            statement.setString(1, group.toString());
+            statement.setString(2, player.toString());
+            try (ResultSet rows = statement.executeQuery()) {
+                if (rows.next()) {
+                    throw failure(GroupFailure.BANNED, "A group ban prevents joining or inviting this player.");
+                }
+            }
+        }
+    }
+
+    @Override
+    public CompletionStage<Set<UUID>> bannedPlayers(UUID groupId) {
+        return supply(() -> {
+            Set<UUID> result = new HashSet<>();
+            try (Connection connection = dataSource.getConnection();
+                 PreparedStatement statement = connection.prepareStatement(
+                         "SELECT player_id FROM " + bansTable + " WHERE group_id = ?")) {
+                statement.setString(1, groupId.toString());
+                try (ResultSet rows = statement.executeQuery()) {
+                    while (rows.next()) {
+                        result.add(UUID.fromString(rows.getString(1)));
+                    }
+                }
+            }
+            return Set.copyOf(result);
         });
     }
 
@@ -480,12 +720,24 @@ public final class MariaDbSocialRepository implements SocialRepository {
     ) {
         return run(() -> transaction(connection -> {
             lockPlayer(connection, invitedId);
-            Optional<GroupMembership> inviter = findMembership(connection, inviterId, true);
-            if (inviter.isEmpty() || !inviter.get().group().id().equals(groupId)) {
+            if (findMemberships(connection, inviterId, true).stream().noneMatch(m -> m.group().id().equals(groupId))) {
                 throw failure(GroupFailure.NOT_MEMBER, "Inviter is not a member of that group");
             }
-            if (findMembership(connection, invitedId, true).isPresent()) {
-                throw failure(GroupFailure.ALREADY_MEMBER, "That player is already in a group");
+            checkBan(connection, groupId, invitedId);
+            try (PreparedStatement statement = connection.prepareStatement(
+                    "SELECT 1 FROM " + settingsTable + " WHERE player_id = ? AND group_invites_enabled"
+                            + " AND NOT EXISTS (SELECT 1 FROM " + ignoresTable + " WHERE owner_id = ? AND ignored_id = ?)")) {
+                statement.setString(1, invitedId.toString());
+                statement.setString(2, invitedId.toString());
+                statement.setString(3, inviterId.toString());
+                try (ResultSet rows = statement.executeQuery()) {
+                    if (!rows.next()) {
+                        throw failure(GroupFailure.INVITES_DISABLED, "That player is not accepting invitations.");
+                    }
+                }
+            }
+            if (findMemberships(connection, invitedId, true).stream().anyMatch(m -> m.group().id().equals(groupId))) {
+                throw failure(GroupFailure.ALREADY_MEMBER, "That player is already in this group");
             }
             try (PreparedStatement statement = connection.prepareStatement("""
                     INSERT INTO %s (invited_id, group_id, inviter_id, expires_at)
@@ -542,8 +794,9 @@ public final class MariaDbSocialRepository implements SocialRepository {
                     if (stored == null) {
                         throw failure(GroupFailure.NOT_FOUND, "That group does not exist");
                     }
-                    if (findMembership(connection, playerId, true).isPresent()) {
-                        throw failure(GroupFailure.ALREADY_MEMBER, "Player is already in a group");
+                    List<GroupMembership> all = findMemberships(connection, playerId, true);
+                    if (all.stream().anyMatch(m -> m.group().id().equals(stored.group().id()))) {
+                        throw failure(GroupFailure.ALREADY_MEMBER, "Player is already in this group");
                     }
                     boolean invited = validInvite(
                             connection, playerId, stored.group().id(), now.toEpochMilli(), true);
@@ -562,15 +815,16 @@ public final class MariaDbSocialRepository implements SocialRepository {
                         throw failure(GroupFailure.INVALID_PASSWORD,
                                 "The group password is incorrect");
                     }
-                    insertMember(connection, playerId, stored.group().id(), GroupRole.MEMBER);
+                    checkBan(connection, stored.group().id(), playerId);
+                    insertMember(connection, playerId, stored.group().id(), GroupRole.MEMBER, all);
                     if (invited) {
                         deleteInvite(connection, playerId, stored.group().id());
                     }
                     return stored.group();
                 });
             } catch (SQLException error) {
-                if (isConstraintViolation(error) && memberExists(playerId)) {
-                    throw failure(GroupFailure.ALREADY_MEMBER, "Player is already in a group");
+                if (isConstraintViolation(error) && memberExists(playerId, normalized)) {
+                    throw failure(GroupFailure.ALREADY_MEMBER, "Player is already in this group");
                 }
                 throw error;
             }
@@ -578,18 +832,49 @@ public final class MariaDbSocialRepository implements SocialRepository {
     }
 
     @Override
-    public CompletionStage<GroupLeaveResult> leaveGroup(UUID playerId) {
+    public CompletionStage<GroupChange> manage(
+            UUID actor, UUID groupId, GroupAction action, UUID target, String name) {
         return supply(() -> transaction(connection -> {
-            lockPlayer(connection, playerId);
-            Optional<GroupMembership> membership = findMembership(connection, playerId, true);
-            if (membership.isEmpty()) {
-                throw failure(GroupFailure.NOT_MEMBER, "Player is not in a group");
+            if (action == GroupAction.TRANSFER || action == GroupAction.KICK || action == GroupAction.BAN) {
+                lockPlayer(connection, target);
+            } else {
+                lockPlayer(connection, actor);
             }
-            Group group = membership.get().group();
-            boolean deleted = membership.get().role() == GroupRole.OWNER;
-            Set<UUID> affected;
+            Group group = findMemberships(connection, actor, true).stream()
+                    .filter(m -> m.group().id().equals(groupId)).findFirst().orElseThrow(() ->
+                            failure(GroupFailure.NOT_MEMBER, "You are not in this group.")).group();
+            Map<UUID, GroupRole> roles = roles(connection, groupId, true);
+            action.validate(group, roles, actor, target, name);
+            Set<UUID> affected = roles.keySet();
+            boolean deleted = action == GroupAction.DISBAND;
+            if (action == GroupAction.REVOKE) {
+                if (!validInvite(connection, target, groupId, System.currentTimeMillis(), true)) {
+                    throw failure(GroupFailure.INVITE_MISSING_OR_EXPIRED, "No pending invitation.");
+                }
+                deleteInvite(connection, target, groupId);
+                return new GroupChange(group, Set.of(), false);
+            }
+            if (action == GroupAction.UNBAN || action == GroupAction.BAN) {
+                boolean ban = action == GroupAction.BAN;
+                String sql = ban ? "INSERT INTO " + bansTable + " (group_id, player_id) VALUES (?, ?)"
+                        + " ON DUPLICATE KEY UPDATE player_id = VALUE(player_id)"
+                        : "DELETE FROM " + bansTable + " WHERE group_id = ? AND player_id = ?";
+                try (PreparedStatement statement = connection.prepareStatement(sql)) {
+                    statement.setString(1, groupId.toString());
+                    statement.setString(2, target.toString());
+                    if (statement.executeUpdate() == 0 && !ban) {
+                        throw failure(GroupFailure.INVALID_TARGET, "That player is not banned.");
+                    }
+                }
+                if (!ban) {
+                    return new GroupChange(group, Set.of(), false);
+                }
+                deleteInvite(connection, target, groupId);
+                if (!roles.containsKey(target)) {
+                    return new GroupChange(group, Set.of(), false);
+                }
+            }
             if (deleted) {
-                affected = findGroupMembers(connection, group.id());
                 try (PreparedStatement statement = connection.prepareStatement(
                         "DELETE FROM " + groupsTable + " WHERE group_id = ?")) {
                     statement.setString(1, group.id().toString());
@@ -602,10 +887,12 @@ public final class MariaDbSocialRepository implements SocialRepository {
                     statement.setString(2, GroupChannels.id(group.id()));
                     statement.executeUpdate();
                 }
-            } else {
+            } else if (action == GroupAction.KICK || action == GroupAction.BAN || action == GroupAction.LEAVE) {
+                UUID playerId = action == GroupAction.LEAVE ? actor : target;
                 affected = Set.of(playerId);
                 try (PreparedStatement statement = connection.prepareStatement(
-                        "DELETE FROM " + membersTable + " WHERE player_id = ?")) {
+                        "DELETE FROM " + membersTable + " WHERE player_id = ? AND group_id = ?")) {
+                    statement.setString(2, groupId.toString());
                     statement.setString(1, playerId.toString());
                     statement.executeUpdate();
                 }
@@ -617,8 +904,37 @@ public final class MariaDbSocialRepository implements SocialRepository {
                     statement.setString(3, GroupChannels.id(group.id()));
                     statement.executeUpdate();
                 }
+            } else if (action == GroupAction.RENAME) {
+                String normalized = GroupNames.normalize(name);
+                try (PreparedStatement statement = connection.prepareStatement(
+                        "UPDATE " + groupsTable + " SET name = ?, normalized_name = ? WHERE group_id = ?")) {
+                    statement.setString(1, name);
+                    statement.setString(2, normalized);
+                    statement.setString(3, groupId.toString());
+                    statement.executeUpdate();
+                } catch (SQLException error) {
+                    if (isConstraintViolation(error)) {
+                        throw failure(GroupFailure.NAME_TAKEN, "That group name is taken.");
+                    }
+                    throw error;
+                }
+                group = new Group(groupId, name, normalized, group.ownerId(), group.visibility(), group.passwordProtected(), group.tag(), group.colour());
+            } else {
+                if (action == GroupAction.TRANSFER) {
+                    GroupAction.checkCapacity(findMemberships(connection, target, true), false, true);
+                    try (PreparedStatement statement = connection.prepareStatement(
+                            "UPDATE " + groupsTable + " SET owner_id = ? WHERE group_id = ?")) {
+                        statement.setString(1, target.toString());
+                        statement.setString(2, groupId.toString());
+                        statement.executeUpdate();
+                    }
+                    updateRole(connection, groupId, actor, GroupRole.MEMBER);
+                    group = new Group(groupId, group.name(), group.normalizedName(), target,
+                            group.visibility(), group.passwordProtected(), group.tag(), group.colour());
+                }
+                updateRole(connection, groupId, target, action.newRole());
             }
-            return new GroupLeaveResult(group, affected, deleted);
+            return new GroupChange(group, affected, deleted);
         }));
     }
 
@@ -752,14 +1068,14 @@ public final class MariaDbSocialRepository implements SocialRepository {
         }
     }
 
-    private Optional<GroupMembership> findMembership(
+    private List<GroupMembership> findMemberships(
             Connection connection,
             UUID playerId,
             boolean lock
     ) throws SQLException {
         String sql = """
                 SELECT g.group_id, g.name, g.normalized_name, g.owner_id, g.visibility,
-                       g.password_hash, m.role
+                       g.password_hash, g.tag, g.colour, m.role, m.inactive
                 FROM %s m
                 JOIN %s g ON g.group_id = m.group_id
                 WHERE m.player_id = ?%s
@@ -767,13 +1083,36 @@ public final class MariaDbSocialRepository implements SocialRepository {
         try (PreparedStatement statement = connection.prepareStatement(sql)) {
             statement.setString(1, playerId.toString());
             try (ResultSet row = statement.executeQuery()) {
-                if (!row.next()) {
-                    return Optional.empty();
+                List<GroupMembership> all = new ArrayList<>();
+                while (row.next()) {
+                    all.add(new GroupMembership(readStoredGroup(row).group(), playerId,
+                            GroupRole.valueOf(row.getString("role")), row.getBoolean("inactive")));
                 }
-                return Optional.of(new GroupMembership(
-                        readStoredGroup(row).group(), playerId,
-                        GroupRole.valueOf(row.getString("role"))));
+                return List.copyOf(all);
             }
+        }
+    }
+
+    @Override
+    public CompletionStage<Map<UUID, GroupRole>> groupRoles(UUID groupId) {
+        return supply(() -> {
+            try (Connection connection = dataSource.getConnection()) {
+                return roles(connection, groupId, false);
+            }
+        });
+    }
+
+    private Map<UUID, GroupRole> roles(Connection connection, UUID groupId, boolean lock) throws SQLException {
+        try (PreparedStatement statement = connection.prepareStatement(
+                "SELECT player_id, role FROM " + membersTable + " WHERE group_id = ?" + (lock ? " FOR UPDATE" : ""))) {
+            statement.setString(1, groupId.toString());
+            Map<UUID, GroupRole> result = new LinkedHashMap<>();
+            try (ResultSet rows = statement.executeQuery()) {
+                while (rows.next()) {
+                    result.put(UUID.fromString(rows.getString(1)), GroupRole.valueOf(rows.getString(2)));
+                }
+            }
+            return Map.copyOf(result);
         }
     }
 
@@ -810,7 +1149,7 @@ public final class MariaDbSocialRepository implements SocialRepository {
             String normalizedName,
             boolean lock
     ) throws SQLException {
-        String sql = "SELECT group_id, name, normalized_name, owner_id, visibility, password_hash FROM "
+        String sql = "SELECT group_id, name, normalized_name, owner_id, visibility, password_hash, tag, colour FROM "
                 + groupsTable + " WHERE normalized_name = ?" + (lock ? " FOR UPDATE" : "");
         try (PreparedStatement statement = connection.prepareStatement(sql)) {
             statement.setString(1, normalizedName);
@@ -828,22 +1167,35 @@ public final class MariaDbSocialRepository implements SocialRepository {
                 row.getString("normalized_name"),
                 UUID.fromString(row.getString("owner_id")),
                 GroupVisibility.valueOf(row.getString("visibility")),
-                passwordHash != null && !passwordHash.isBlank()), passwordHash);
+                passwordHash != null && !passwordHash.isBlank(), row.getString("tag"), row.getString("colour")), passwordHash);
+    }
+
+    private void updateRole(Connection connection, UUID group, UUID player, GroupRole role) throws SQLException {
+        try (PreparedStatement statement = connection.prepareStatement(
+                "UPDATE " + membersTable + " SET role = ? WHERE group_id = ? AND player_id = ?")) {
+            statement.setString(1, role.name());
+            statement.setString(2, group.toString());
+            statement.setString(3, player.toString());
+            statement.executeUpdate();
+        }
     }
 
     private void insertMember(
             Connection connection,
             UUID playerId,
             UUID groupId,
-            GroupRole role
+            GroupRole role,
+            List<GroupMembership> all
     ) throws SQLException {
+        GroupAction.checkCapacity(all, true, role == GroupRole.OWNER);
         try (PreparedStatement statement = connection.prepareStatement(
                 "INSERT INTO " + membersTable
-                        + " (player_id, group_id, role, joined_at) VALUES (?, ?, ?, ?)")) {
+                        + " (player_id, group_id, role, joined_at, inactive) VALUES (?, ?, ?, ?, ?)")) {
             statement.setString(1, playerId.toString());
             statement.setString(2, groupId.toString());
             statement.setString(3, role.name());
             statement.setLong(4, System.currentTimeMillis());
+            statement.setBoolean(5, all.stream().anyMatch(m -> !m.inactive()));
             statement.executeUpdate();
         }
     }
@@ -900,11 +1252,13 @@ public final class MariaDbSocialRepository implements SocialRepository {
         }
     }
 
-    private boolean memberExists(UUID playerId) throws SQLException {
+    private boolean memberExists(UUID playerId, String normalized) throws SQLException {
         try (Connection connection = dataSource.getConnection();
              PreparedStatement statement = connection.prepareStatement(
-                     "SELECT 1 FROM " + membersTable + " WHERE player_id = ?")) {
+                     "SELECT 1 FROM " + membersTable + " m JOIN " + groupsTable
+                             + " g ON g.group_id = m.group_id WHERE m.player_id = ? AND g.normalized_name = ?")) {
             statement.setString(1, playerId.toString());
+            statement.setString(2, normalized);
             try (ResultSet row = statement.executeQuery()) {
                 return row.next();
             }

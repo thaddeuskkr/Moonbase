@@ -53,6 +53,18 @@ val thirdPartyNotices = tasks.register("generateThirdPartyNotices") {
     }
 }
 
+val backendVersion = tasks.register("generateBackendVersion") {
+    val artifactVersion = project.version.toString()
+    val output = layout.buildDirectory.file("generated/backend/moonbase-version.txt")
+    inputs.property("version", artifactVersion)
+    outputs.file(output)
+    doLast {
+        val file = output.get().asFile
+        file.parentFile.mkdirs()
+        file.writeText(artifactVersion)
+    }
+}
+
 subprojects {
     plugins.withType<JavaPlugin> {
         extensions.configure<JavaPluginExtension> {
@@ -62,6 +74,34 @@ subprojects {
         tasks.withType<JavaCompile>().configureEach {
             options.encoding = "UTF-8"
             options.release.set(25)
+        }
+        if (name !in setOf("core", "yaml")) {
+            dependencies.add("compileOnly", "maven.modrinth:tab-was-taken:HlsRTW5F")
+            // The installed voice plugins supply these classes, including on standalone servers.
+            listOf(
+                "su.plo.voice.addon:groups-api:2.0.0-beta.2",
+                "su.plo.voice.api:server-proxy-common:2.2.0",
+                "su.plo.voice.api:common:2.2.0",
+                "su.plo.voice:protocol:2.2.0",
+                "su.plo.slib:api-common:2.2.1",
+                "org.jetbrains.kotlin:kotlin-stdlib:2.3.10"
+            ).forEach { module ->
+                dependencies.add("compileOnly", dependencies.create(module) { isTransitive = false })
+            }
+        }
+        if (name !in setOf("core", "velocity", "yaml")) {
+            val parser = configurations.create("embeddedYaml") {
+                isCanBeConsumed = false
+            }
+            dependencies.add(parser.name, dependencies.project(mapOf("path" to ":yaml", "configuration" to "embedded")))
+            dependencies.add("implementation", files(parser))
+            tasks.named<Jar>("jar") {
+                from(backendVersion) { into("dev/tkkr/moonbase/link") }
+                dependsOn(parser)
+                from(parser.elements.map { files -> files.map { zipTree(it) } }) {
+                    include("dev/tkkr/moonbase/**", "META-INF/licenses/SnakeYAML*")
+                }
+            }
         }
         tasks.withType<Test>().configureEach { useJUnitPlatform() }
         tasks.withType<Jar>().configureEach {
@@ -73,7 +113,7 @@ subprojects {
     }
 }
 
-val releaseProjects = subprojects.filter { it.name != "core" }
+val releaseProjects = subprojects.filter { it.name !in setOf("core", "yaml") }
 tasks.register<Sync>("releaseArtifacts") {
     group = "build"
     description = "Stages the selected Moonbase runtime jars in build/releases."

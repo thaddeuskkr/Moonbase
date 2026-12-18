@@ -11,58 +11,59 @@ import com.velocitypowered.api.plugin.PluginContainer;
 import com.velocitypowered.api.plugin.annotation.DataDirectory;
 import com.velocitypowered.api.proxy.ProxyServer;
 import com.velocitypowered.api.scheduler.ScheduledTask;
-import dev.tkkr.moonbase.link.MoonbaseLog;
 import dev.tkkr.moonbase.core.service.ChannelRegistry;
 import dev.tkkr.moonbase.core.service.ChatRouter;
 import dev.tkkr.moonbase.core.service.InMemorySocialRepository;
 import dev.tkkr.moonbase.core.service.LocalMessageTransport;
 import dev.tkkr.moonbase.core.service.MessageTransport;
 import dev.tkkr.moonbase.core.service.SocialRepository;
+import dev.tkkr.moonbase.link.MoonbaseLog;
 import dev.tkkr.moonbase.placeholder.MiniPlaceholderResolver;
+import dev.tkkr.moonbase.utility.FileMailStore;
+import dev.tkkr.moonbase.utility.GroupVoice;
+import dev.tkkr.moonbase.utility.MailStore;
+import dev.tkkr.moonbase.utility.PlayerActivity;
+import dev.tkkr.moonbase.utility.TeleportPreferences;
 import dev.tkkr.moonbase.velocity.command.CommandRegistrar;
 import dev.tkkr.moonbase.velocity.config.AppConfig;
-import dev.tkkr.moonbase.velocity.discord.DiscordIntegration;
 import dev.tkkr.moonbase.velocity.config.ConfigLoader;
 import dev.tkkr.moonbase.velocity.config.ConfigReloadResult;
 import dev.tkkr.moonbase.velocity.delivery.VelocityDeliveryService;
+import dev.tkkr.moonbase.velocity.discord.DiscordIntegration;
 import dev.tkkr.moonbase.velocity.integration.ChatWarningSuppression;
 import dev.tkkr.moonbase.velocity.integration.PlasmoVoiceVanishIntegration;
 import dev.tkkr.moonbase.velocity.integration.TabVanishIntegration;
 import dev.tkkr.moonbase.velocity.integration.VelocityAccessController;
-import dev.tkkr.moonbase.velocity.listener.ChatListener;
 import dev.tkkr.moonbase.velocity.link.ConfigAuthority;
-import dev.tkkr.moonbase.velocity.link.SignedInputBridge;
-import dev.tkkr.moonbase.utility.PlayerActivity;
-import dev.tkkr.moonbase.utility.TeleportPreferences;
-import dev.tkkr.moonbase.velocity.storage.ActivityStore;
-import dev.tkkr.moonbase.velocity.storage.FileActivityStore;
-import dev.tkkr.moonbase.velocity.storage.FileTeleportPreferenceStore;
-import dev.tkkr.moonbase.velocity.storage.MariaDbActivityStore;
-import dev.tkkr.moonbase.velocity.storage.MariaDbTeleportPreferenceStore;
-import dev.tkkr.moonbase.velocity.storage.MariaDbMailStore;
-import dev.tkkr.moonbase.velocity.service.MailService;
-import dev.tkkr.moonbase.velocity.service.MentionCompletions;
-import dev.tkkr.moonbase.velocity.service.AnnouncementService;
-import dev.tkkr.moonbase.utility.FileMailStore;
-import dev.tkkr.moonbase.utility.MailStore;
-import dev.tkkr.moonbase.velocity.storage.TeleportPreferenceStore;
 import dev.tkkr.moonbase.velocity.link.NetworkActivity;
 import dev.tkkr.moonbase.velocity.link.NetworkUtilities;
-import dev.tkkr.moonbase.velocity.listener.PlayerLifecycleListener;
+import dev.tkkr.moonbase.velocity.link.SignedInputBridge;
+import dev.tkkr.moonbase.velocity.listener.ChatListener;
 import dev.tkkr.moonbase.velocity.listener.CommandRestrictionListener;
+import dev.tkkr.moonbase.velocity.listener.PlayerLifecycleListener;
 import dev.tkkr.moonbase.velocity.listener.VanillaCommandBypassListener;
-import dev.tkkr.moonbase.velocity.service.VelocityChatService;
+import dev.tkkr.moonbase.velocity.service.AnnouncementService;
 import dev.tkkr.moonbase.velocity.service.CoordinateService;
 import dev.tkkr.moonbase.velocity.service.ExternalPlaceholderService;
 import dev.tkkr.moonbase.velocity.service.ItemLinkService;
+import dev.tkkr.moonbase.velocity.service.MailService;
+import dev.tkkr.moonbase.velocity.service.MentionCompletions;
+import dev.tkkr.moonbase.velocity.service.NetworkMessageService;
 import dev.tkkr.moonbase.velocity.service.PlayerFormattingService;
 import dev.tkkr.moonbase.velocity.service.ResponseService;
-import dev.tkkr.moonbase.velocity.service.NetworkMessageService;
+import dev.tkkr.moonbase.velocity.service.VelocityChatService;
 import dev.tkkr.moonbase.velocity.state.ConversationTracker;
 import dev.tkkr.moonbase.velocity.state.PlayerStateService;
 import dev.tkkr.moonbase.velocity.state.SocialSpyService;
-import dev.tkkr.moonbase.velocity.storage.MariaDbSocialRepository;
+import dev.tkkr.moonbase.velocity.storage.ActivityStore;
+import dev.tkkr.moonbase.velocity.storage.FileActivityStore;
 import dev.tkkr.moonbase.velocity.storage.FileSocialRepository;
+import dev.tkkr.moonbase.velocity.storage.FileTeleportPreferenceStore;
+import dev.tkkr.moonbase.velocity.storage.MariaDbActivityStore;
+import dev.tkkr.moonbase.velocity.storage.MariaDbMailStore;
+import dev.tkkr.moonbase.velocity.storage.MariaDbSocialRepository;
+import dev.tkkr.moonbase.velocity.storage.MariaDbTeleportPreferenceStore;
+import dev.tkkr.moonbase.velocity.storage.TeleportPreferenceStore;
 import dev.tkkr.moonbase.velocity.transport.RabbitMessageTransport;
 import org.slf4j.Logger;
 
@@ -88,6 +89,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
                 @Dependency(id = "miniplaceholders", optional = true),
                 @Dependency(id = "packetevents", optional = true),
                 @Dependency(id = "plasmovoice", optional = true),
+                @Dependency(id = "pv-addon-groups", optional = true),
                 @Dependency(id = "tab", optional = true)
         }
 )
@@ -217,7 +219,10 @@ public final class MoonbasePlugin {
     private ScheduledTask globalChatFlush;
     private MentionCompletions mentionCompletions;
     private ScheduledTask mentionFlush;
+    private GroupVoice voice;
+    private ScheduledTask voiceRefresh;
     private Runnable unregisterTab;
+    private Runnable unregisterAfk;
     private Runnable unregisterPlasmoVoice;
     private Runnable unregisterChatWarningSuppression;
     private volatile boolean suppressUnsecuredChatWarning;
@@ -264,7 +269,7 @@ public final class MoonbasePlugin {
                     config.formats.responsePrefix, config.messages);
             access = new VelocityAccessController(proxy, config.libertyBans.failClosed);
             states = new PlayerStateService(repository, channels, config.defaultChannel,
-                    config.rabbitmq.enabled && repository instanceof MariaDbSocialRepository);
+                    repository instanceof MariaDbSocialRepository);
             ChatRouter router = new ChatRouter(
                     channels, access, states, config.policy(), Clock.systemUTC(),
                     Permissions.BYPASS_CHANNEL_RESTRICTIONS);
@@ -297,7 +302,7 @@ public final class MoonbasePlugin {
             ActivityStore activity = createActivityStore(config);
             activityStore = activity;
             mail = new MailService(proxy, createMailStore(config), activity, chat, responses, logger,
-                    config.utilities.settings().mail());
+                    config.utilities.settings());
             registerRuntimeListener(mail);
 
             mentionCompletions = new MentionCompletions(proxy::getAllPlayers, chat::canSee, config.mentions);
@@ -305,7 +310,20 @@ public final class MoonbasePlugin {
             mentionFlush = proxy.getScheduler().buildTask(this, mentionCompletions::flush)
                     .repeat(java.time.Duration.ofMillis(250)).schedule();
 
-            commandRegistrar = new CommandRegistrar(this, proxy, version, mentionCompletions::suggest);
+            voice = GroupVoice.start(repository, logger::warn);
+            if (repository instanceof MariaDbSocialRepository) {
+                voiceRefresh = proxy.getScheduler().buildTask(this, voice::refresh)
+                        .repeat(java.time.Duration.ofSeconds(5)).schedule();
+            }
+            commandRegistrar = new CommandRegistrar(this, proxy, version, mentionCompletions::suggest, voice);
+            commandRegistrar.network(() -> networkUtilities);
+            commandRegistrar.diagnostics(() -> configAuthority, dataDirectory);
+            commandRegistrar.discord(() -> discord);
+            states.configurePreferences(config.utilities.settings().preferencesOff(), id -> {
+                if (networkUtilities != null) {
+                    networkUtilities.syncPreferences(id);
+                }
+            });
             commandRegistrar.register(
                     proxy, channels, states, repository, chat, access, networkMessages, spies,
                     responses, mail, config, this::reloadConfig);
@@ -316,12 +334,14 @@ public final class MoonbasePlugin {
             registerRuntimeListener(new ChatListener(chat, states, responses));
             TeleportPreferenceStore preferences = configAuthority == null ? null : createTeleportPreferences(config);
             if (configAuthority != null) {
-                networkUtilities = new NetworkUtilities(proxy, this, access, responses, config.utilities, activity,
-                        preferences, linkLog, configAuthority::compatibility);
+                networkUtilities = new NetworkUtilities(proxy, this, access, responses, config, activity,
+                        preferences, linkLog, configAuthority, dataDirectory, states);
                 registerRuntimeListener(networkUtilities);
                 registerRuntimeListener(new SignedInputBridge(proxy, networkUtilities));
                 chat.visibility(networkUtilities::canSee);
                 if (proxy.getPluginManager().isLoaded("tab")) {
+                    unregisterAfk = dev.tkkr.moonbase.utility.TabAfk.register(
+                            id -> proxy.getPlayer(id).map(networkUtilities::away).orElse(false), logger::warn);
                     try {
                         unregisterTab = TabVanishIntegration.register(proxy, networkUtilities);
                     } catch (LinkageError | RuntimeException unavailable) {
@@ -338,7 +358,7 @@ public final class MoonbasePlugin {
             }
             networkActivity = new NetworkActivity(proxy, this, activity, access, responses,
                     (viewer, target) -> networkUtilities == null || networkUtilities.canSee(viewer, target),
-                    target -> networkUtilities != null && networkUtilities.hidden(target), logger, config.utilities);
+                    target -> networkUtilities != null && networkUtilities.hidden(target), logger, config, networkUtilities);
             activityStore = null;
             registerRuntimeListener(networkActivity);
             announcements = new AnnouncementService(proxy, this, logger,
@@ -347,10 +367,12 @@ public final class MoonbasePlugin {
             PlayerLifecycleListener lifecycle = new PlayerLifecycleListener(
                     this, proxy, logger, states, conversations, spies, chat,
                     networkMessages, responses, player -> networkUtilities != null && networkUtilities.hidden(player));
+            lifecycle.onVoiceDisconnect(voice::disconnect);
             registerRuntimeListener(lifecycle);
             if (networkUtilities != null) {
                 MentionCompletions completions = mentionCompletions;
                 networkUtilities.onVisibilityChange((player, vanished) -> {
+                    if (vanished && voice != null) voice.disconnect(player.getUniqueId());
                     lifecycle.visibilityChanged(player, vanished);
                     completions.visibilityChanged();
                 });
@@ -372,13 +394,15 @@ public final class MoonbasePlugin {
                 }
             }
             configureChatWarningSuppression(config.chat.suppressUnsecuredChatWarning);
-            discord = new DiscordIntegration(proxy, delivery, player -> networkUtilities != null && networkUtilities.hidden(player), logger);
+            discord = new DiscordIntegration(proxy, delivery, player -> networkUtilities != null && networkUtilities.hidden(player),
+                    logger, dataDirectory, responses, activity, networkUtilities);
             discord.configure(config.discord);
             chat.onPublished(discord::observer);
             networkMessages.onBroadcast(discord::observer);
             networkMessages.onPresence(discord::presence);
             if (networkUtilities != null) {
                 networkUtilities.onDeath(discord::death);
+                networkUtilities.onAdvancement(discord::advancement);
             }
             infrastructure = InfrastructureSnapshot.from(config);
             ready = true;
@@ -459,17 +483,22 @@ public final class MoonbasePlugin {
                     java.time.Duration.ofMillis(config.chat.maxMessageAgeMillis));
             channels = replacementChannels;
             responses.reconfigure(config.formats.responsePrefix, config.messages);
-            networkActivity.reconfigure(config.utilities);
+            networkActivity.reconfigure(config);
             if (commandRestrictions != null) {
                 commandRestrictions.reconfigure(config.commandRestrictions.settings());
             }
-            mail.reconfigure(config.utilities.settings().mail());
+            mail.reconfigure(config.utilities.settings());
             announcements.reconfigure(config.announcements.settings());
             if (configAuthority != null) {
                 configAuthority.update(config);
-                networkUtilities.reconfigure(config.utilities);
+                networkUtilities.reconfigure(config);
             }
 
+            states.configurePreferences(config.utilities.settings().preferencesOff(), id -> {
+                if (networkUtilities != null) {
+                    networkUtilities.syncPreferences(id);
+                }
+            });
             discord.configure(config.discord);
             CompletionStage<Void> repairs = states.reconfigure(
                     replacementChannels, config.defaultChannel);
@@ -565,6 +594,14 @@ public final class MoonbasePlugin {
             globalChatFlush.cancel();
             globalChatFlush = null;
         }
+        if (voiceRefresh != null) {
+            voiceRefresh.cancel();
+            voiceRefresh = null;
+        }
+        if (voice != null) {
+            voice.close();
+            voice = null;
+        }
         if (mentionFlush != null) {
             mentionFlush.cancel();
             mentionFlush = null;
@@ -572,6 +609,10 @@ public final class MoonbasePlugin {
         if (configAuthority != null) {
             configAuthority.close();
             configAuthority = null;
+        }
+        if (unregisterAfk != null) {
+            unregisterAfk.run();
+            unregisterAfk = null;
         }
         if (unregisterTab != null) {
             unregisterTab.run();

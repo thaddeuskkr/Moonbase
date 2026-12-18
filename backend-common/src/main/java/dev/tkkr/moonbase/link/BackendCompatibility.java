@@ -18,11 +18,25 @@ import java.util.TreeMap;
  *
  * @param platform         the server software, such as {@code paper} or {@code neoforge}
  * @param minecraftVersion the game version the server runs, shown to operators
+ * @param moonbaseVersion the backend artifact version, or empty for an older backend
  * @param content          each namespace of modded content a client must have, such as blocks, items, and entity
  *                         types outside {@code minecraft}, with the version of the mod that provides it, or an empty
  *                         string when no mod of that name is loaded
  */
-public record BackendCompatibility(String platform, String minecraftVersion, Map<String, String> content) {
+public record BackendCompatibility(String platform, String minecraftVersion, Map<String, String> content,
+                                   String moonbaseVersion) {
+    public BackendCompatibility(String platform, String minecraftVersion, Map<String, String> content) {
+        this(platform, minecraftVersion, content, version());
+    }
+
+    private static String version() {
+        try (var stream = BackendCompatibility.class.getResourceAsStream("moonbase-version.txt")) {
+            return stream == null ? "" : new String(stream.readAllBytes(), StandardCharsets.UTF_8).strip();
+        } catch (IOException unavailable) {
+            return "";
+        }
+    }
+
     public static final int MAX_BYTES = 64 * 1024;
 
     public BackendCompatibility {
@@ -48,6 +62,9 @@ public record BackendCompatibility(String platform, String minecraftVersion, Map
     public byte[] encode() throws IOException {
         Properties values = new Properties();
         values.setProperty("platform", platform);
+        if (!moonbaseVersion.isBlank()) {
+            values.setProperty("moonbase-version", moonbaseVersion);
+        }
         values.setProperty("minecraft-version", minecraftVersion);
         content.forEach((namespace, version) -> values.setProperty("content." + namespace, version));
         var bytes = new ByteArrayOutputStream();
@@ -77,6 +94,6 @@ public record BackendCompatibility(String platform, String minecraftVersion, Map
                 content.put(key.substring("content.".length()), values.getProperty(key));
             }
         }
-        return new BackendCompatibility(platform, version, content);
+        return new BackendCompatibility(platform, version, content, values.getProperty("moonbase-version", ""));
     }
 }

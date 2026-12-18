@@ -70,10 +70,15 @@ public final class ChatRouter {
         boolean containsLink = URL.matcher(content).find();
         return accessController.authorize(
                         sender, channel.sendPermission(), channel.bypassPermission(), containsLink)
-                .<RouteDecision>thenApply(access -> access.allowed()
-                        ? approved(sender, channel, RouteKind.CHANNEL, channel.id(), channel.displayName(), content,
-                                Set.of(), access)
-                        : new RouteDecision.Denied(access.denialReason(), ""))
+                .<RouteDecision>thenCompose(access -> {
+                    if (!access.allowed()) {
+                        return denied(access.denialReason(), "");
+                    }
+                    return chatState.publicGroup(sender.playerId())
+                            .exceptionally(error -> java.util.Optional.empty())
+                            .thenApply(group -> approved(sender, channel, RouteKind.CHANNEL, channel.id(),
+                                    channel.displayName(), content, Set.of(), access, group.orElse(null)));
+                })
                 .exceptionally(error -> new RouteDecision.Denied(DenialReason.INTERNAL_ERROR, error.getMessage()));
     }
 
@@ -108,13 +113,17 @@ public final class ChatRouter {
                                                 "direct", "Direct", "", "", "");
                                         return approved(sender, direct, RouteKind.DIRECT,
                                                 recipientId.toString(),
-                                                recipientName, content, Set.of(sender.playerId(), recipientId), access);
+                                                recipientName, content, Set.of(sender.playerId(), recipientId), access, null);
                                     });
                 })
                 .exceptionally(error -> new RouteDecision.Denied(DenialReason.STORAGE_UNAVAILABLE, error.getMessage()));
     }
 
     public CompletionStage<RouteDecision> routeGroup(SenderContext sender, String content) {
+        return routeGroup(sender, null, content);
+    }
+
+    public CompletionStage<RouteDecision> routeGroup(SenderContext sender, UUID groupId, String content) {
         RouteDecision invalid = validate(sender, content);
         if (invalid != null) {
             return CompletableFuture.completedFuture(invalid);
@@ -127,7 +136,9 @@ public final class ChatRouter {
                         return CompletableFuture.completedFuture(
                                 new RouteDecision.Denied(access.denialReason(), ""));
                     }
-                    return chatState.groupState(sender.playerId()).thenApply(state -> {
+                    var destination = groupId == null ? chatState.groupState(sender.playerId())
+                            : chatState.groupState(sender.playerId(), groupId);
+                    return destination.thenApply(state -> {
                         if (state.isEmpty()) {
                             return (RouteDecision) new RouteDecision.Denied(
                                     DenialReason.NOT_IN_GROUP, "");
@@ -138,8 +149,8 @@ public final class ChatRouter {
                                 "moonbase.channel.group.receive",
                                 groupBypassPermission);
                         return approved(sender, group, RouteKind.GROUP,
-                                groupState.group().id().toString(), groupState.group().name(),
-                                content, groupState.members(), access);
+                                groupState.group().id().toString(), groupState.group().label(),
+                                content, groupState.members(), access, groupState.group());
                     });
                 })
                 .exceptionally(error -> new RouteDecision.Denied(DenialReason.STORAGE_UNAVAILABLE, error.getMessage()));
@@ -173,7 +184,8 @@ public final class ChatRouter {
             String routeDisplayName,
             String content,
             Set<UUID> recipients,
-            AccessDecision access
+            AccessDecision access,
+            dev.tkkr.moonbase.core.model.Group style
     ) {
         Instant now = clock.instant();
         if (!sender.bypassRateLimit() && !rateLimiter.tryAcquire(sender.playerId(), now)) {
@@ -182,7 +194,7 @@ public final class ChatRouter {
         return new RouteDecision.Approved(new ApprovedMessage(
                 UUID.randomUUID(), now, routeKind, routeId, routeDisplayName, channel.id(), channel.scope(),
                 sender.playerId(), sender.playerName(), sender.serverId(), access.prefix(), access.suffix(),
-                content, Set.of(), null, recipients));
+                content, Set.of(), null, recipients).withGroupStyle(style));
     }
 
     private static ChannelDefinition syntheticChannel(
@@ -215,13 +227,21 @@ public final class ChatRouter {
 
             @Override
             public CompletionStage<java.util.Optional<GroupState>> groupState(UUID playerId) {
-                return repository.groupForMember(playerId).thenCompose(membership -> {
+                return groupState(playerId, null);
+            }
+
+            @Override
+            public CompletionStage<java.util.Optional<GroupState>> groupState(UUID playerId, UUID groupId) {
+                return repository.memberships(playerId).thenCompose(all -> {
+                    var membership = all.stream().filter(m -> groupId == null
+                            ? !m.inactive() : m.group().id().equals(groupId)).findFirst();
                     if (membership.isEmpty()) {
                         return CompletableFuture.completedFuture(java.util.Optional.empty());
                     }
                     return repository.groupMembers(membership.get().group().id())
-                            .thenApply(members -> java.util.Optional.of(
-                                    new GroupState(membership.get().group(), members)));
+                            .thenApply(members -> members.contains(playerId)
+                                    ? java.util.Optional.of(new GroupState(membership.get().group(), members))
+                                    : java.util.Optional.empty());
                 });
             }
         };

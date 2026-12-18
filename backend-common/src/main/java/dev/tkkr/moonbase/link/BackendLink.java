@@ -49,7 +49,7 @@ public final class BackendLink implements AutoCloseable {
         if (!networked) {
             client = null;
             executor = null;
-            log.info("Moonbase is running standalone with its local config.properties. Set MOONBASE_PROXY_URL, "
+            log.info("Moonbase is running standalone with its local config.yml and messages.yml. Set MOONBASE_PROXY_URL, "
                     + "MOONBASE_BACKEND_ID, and MOONBASE_LINK_SECRET to link this server to Velocity.");
             return;
         }
@@ -138,6 +138,12 @@ public final class BackendLink implements AutoCloseable {
      */
     public void report(BackendCompatibility report) throws IOException {
         compatibility = new Report(report.encode());
+    }
+
+    /** A missing or expired snapshot must not reveal a vanished arrival. */
+    public boolean holdsArrivals() {
+        BackendSettings current = settings();
+        return networked && (current == BackendSettings.UNAVAILABLE || current.utilitiesEnabled());
     }
 
     public BackendSettings settings() {

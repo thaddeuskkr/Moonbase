@@ -118,15 +118,6 @@ public record CommandRestrictions(Set<String> disabled, Set<String> disabledPlug
         return new CommandRestrictions(list(values, "disabled"), list(values, "disabled-plugins"), list(values, "hidden"));
     }
 
-    /** The properties for a new standalone {@code config.properties}, in their documented order. */
-    public static java.util.Map<String, String> defaultProperties() {
-        var ordered = new java.util.LinkedHashMap<String, String>();
-        for (String key : java.util.List.of("disabled", "disabled-plugins", "hidden")) {
-            ordered.put(PREFIX + key, "");
-        }
-        return ordered;
-    }
-
     private static Set<String> list(Properties values, String key) {
         return Arrays.stream(values.getProperty(PREFIX + key, "").split(",")).map(String::strip)
                 .filter(entry -> !entry.isEmpty()).collect(Collectors.toSet());

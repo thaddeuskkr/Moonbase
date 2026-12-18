@@ -1,6 +1,11 @@
 package dev.tkkr.moonbase.velocity.storage;
 
+import dev.tkkr.moonbase.core.model.ChannelDefinition;
+import dev.tkkr.moonbase.core.model.ChannelScope;
+import dev.tkkr.moonbase.core.service.ChannelRegistry;
+import dev.tkkr.moonbase.velocity.state.PlayerStateService;
 import dev.tkkr.moonbase.core.model.GroupException;
+import dev.tkkr.moonbase.core.model.GroupAction;
 import dev.tkkr.moonbase.core.model.GroupFailure;
 import dev.tkkr.moonbase.core.model.GroupVisibility;
 import dev.tkkr.moonbase.core.service.GroupChannels;
@@ -60,12 +65,63 @@ class MariaDbSocialRepositoryIntegrationTest {
                 config.jdbcUrl, config.username, config.password);
              Statement statement = connection.createStatement()) {
             for (String suffix : List.of(
-                    "group_invites", "group_members", "ignores", "groups", "player_settings",
+                    "preferences", "group_bans", "group_invites", "group_members", "ignores", "groups", "player_settings",
                     "players")) {
                 statement.executeUpdate("DROP TABLE IF EXISTS `"
                         + config.tablePrefix + "_" + suffix + "`");
             }
         }
+    }
+
+    @Test
+    void managementAndLimits() {
+        GroupManagementTest.checkManagement(repository);
+        GroupManagementTest.checkLimits(repository);
+        GroupManagementTest.checkInvitations(repository);
+    }
+
+    @Test
+    void remoteKickRevokesRoutingAndPublicTagWithoutMessagingTransport() throws Exception {
+        UUID owner = UUID.randomUUID();
+        UUID member = UUID.randomUUID();
+        var group = repository.createGroup(owner, "Builders", GroupVisibility.PUBLIC, null).toCompletableFuture().join();
+        repository.joinGroup(member, "Builders", null, false, Instant.now()).toCompletableFuture().join();
+        try (var other = new MariaDbSocialRepository(config, "global")) {
+            var channels = new ChannelRegistry(List.of(new ChannelDefinition("global", "Global", ChannelScope.GLOBAL,
+                    "send", "receive", "bypass", List.of(), "<message>")));
+            var states = new PlayerStateService(other, channels, "global", true);
+            for (UUID id : List.of(owner, member)) {
+                states.activate(id);
+                states.load(id).toCompletableFuture().join();
+            }
+            assertTrue(states.publicGroup(member).toCompletableFuture().join().isPresent());
+            assertTrue(states.groupState(member).toCompletableFuture().join().isPresent());
+            repository.manage(owner, group.id(), GroupAction.KICK, member, null).toCompletableFuture().join();
+            assertTrue(states.groupState(member, group.id()).toCompletableFuture().join().isEmpty());
+            assertTrue(states.publicGroup(member).toCompletableFuture().join().isEmpty());
+            assertEquals(Set.of(owner), states.groupState(owner).toCompletableFuture().join().orElseThrow().members());
+        }
+    }
+
+    @Test
+    void upgradesLegacyPrimaryKeyWithExistingGroupChannel() throws Exception {
+        UUID player = UUID.randomUUID();
+        var original = repository.createGroup(player, "Original", GroupVisibility.PUBLIC, null).toCompletableFuture().join();
+        repository.setActiveGroupChannel(player, original.id()).toCompletableFuture().join();
+        repository.close();
+        try (Connection connection = DriverManager.getConnection(config.jdbcUrl, config.username, config.password);
+             Statement statement = connection.createStatement()) {
+            statement.executeUpdate("ALTER TABLE " + config.tablePrefix
+                    + "_player_settings DROP COLUMN group_invites_enabled");
+            statement.executeUpdate("ALTER TABLE " + config.tablePrefix
+                    + "_group_members DROP COLUMN inactive, DROP PRIMARY KEY, ADD PRIMARY KEY (player_id)");
+        }
+        repository = new MariaDbSocialRepository(config, "global");
+        repository.createGroup(player, "Second", GroupVisibility.PUBLIC, null).toCompletableFuture().join();
+        var state = repository.loadPlayerState(player, "global").toCompletableFuture().join();
+        assertEquals(2, state.memberships().size());
+        assertEquals(original, state.groupMembership().orElseThrow().group());
+        assertEquals(GroupChannels.id(original.id()), state.settings().activeChannel());
     }
 
     @Test
@@ -131,12 +187,8 @@ class MariaDbSocialRepositoryIntegrationTest {
                 .toCompletableFuture().join());
         assertEquals(GroupFailure.NAME_TAKEN,
                 assertInstanceOf(GroupException.class, duplicateName.getCause()).failure());
-        CompletionException secondMembership = assertThrows(CompletionException.class, () -> repository
-                .createGroup(owner, "MustRollback", GroupVisibility.PUBLIC, null)
-                .toCompletableFuture().join());
-        assertEquals(GroupFailure.ALREADY_MEMBER,
-                assertInstanceOf(GroupException.class, secondMembership.getCause()).failure());
-        assertTrue(repository.groupByName("mustrollback").toCompletableFuture().join().isEmpty());
+        repository.createGroup(owner, "Second", GroupVisibility.PUBLIC, null).toCompletableFuture().join();
+        assertEquals(2, repository.memberships(owner).toCompletableFuture().join().size());
 
         CompletionException badPassword = assertThrows(CompletionException.class, () -> repository
                 .joinGroup(member, "privateteam", "wrong-password", false, Instant.now())
@@ -169,7 +221,7 @@ class MariaDbSocialRepositoryIntegrationTest {
         repository.setActiveChannel(owner, GroupChannels.id(group.id())).toCompletableFuture().join();
         repository.setActiveChannel(member, GroupChannels.id(group.id())).toCompletableFuture().join();
 
-        var leave = repository.leaveGroup(owner).toCompletableFuture().join();
+        var leave = repository.manage(owner, group.id(), GroupAction.DISBAND, owner, group.name()).toCompletableFuture().join();
 
         assertTrue(leave.deleted());
         assertEquals(java.util.Set.of(owner, member), leave.affectedMembers());
@@ -182,7 +234,7 @@ class MariaDbSocialRepositoryIntegrationTest {
     }
 
     @Test
-    void concurrentJoinsCannotPutAPlayerInTwoGroups() {
+    void concurrentJoinsCannotDuplicateAMembership() {
         UUID firstOwner = UUID.randomUUID();
         UUID secondOwner = UUID.randomUUID();
         UUID joiningPlayer = UUID.randomUUID();
@@ -194,7 +246,7 @@ class MariaDbSocialRepositoryIntegrationTest {
         var first = repository.joinGroup(
                 joiningPlayer, "first", null, false, Instant.now()).toCompletableFuture();
         var second = repository.joinGroup(
-                joiningPlayer, "second", null, false, Instant.now()).toCompletableFuture();
+                joiningPlayer, "first", null, false, Instant.now()).toCompletableFuture();
         int successes = (first.handle((value, error) -> error == null ? 1 : 0).join())
                 + (second.handle((value, error) -> error == null ? 1 : 0).join());
 

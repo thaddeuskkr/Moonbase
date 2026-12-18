@@ -58,6 +58,27 @@ public record ApprovedMessage(
         recipients = Set.copyOf(recipients == null ? Set.of() : recipients);
     }
 
+    public ApprovedMessage withGroupStyle(Group group) {
+        if (group == null || (routeKind == RouteKind.CHANNEL && group.tag().isEmpty())) {
+            return this;
+        }
+        ApprovedMessage result = this;
+        if (routeKind == RouteKind.CHANNEL) {
+            result = result.withMarker("moonbase:tag:" + group.tag());
+        }
+        return group.colour().isEmpty() ? result : result.withMarker("moonbase:colour:" + group.colour());
+    }
+
+    public String groupTag() {
+        return formatting.stream().filter(value -> value.matches("moonbase:tag:[a-zA-Z0-9_]{1,6}"))
+                .map(value -> value.substring("moonbase:tag:".length())).findFirst().orElse("");
+    }
+
+    public Optional<String> groupColour() {
+        return formatting.stream().filter(value -> value.startsWith("moonbase:colour:"))
+                .map(value -> value.substring("moonbase:colour:".length())).filter(Group.COLOURS::contains).findFirst();
+    }
+
     public ApprovedMessage withItemLink(ItemLink replacement) {
         return new ApprovedMessage(
                 messageId, createdAt, routeKind, routeId, routeDisplayName, channelId, channelScope,

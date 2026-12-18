@@ -57,6 +57,7 @@ class BackendChatSuppressionTest {
                 .defaultAnswer(CALLS_REAL_METHODS));
         recipient = mock(ServerPlayer.class);
         players.getPlayers().add(recipient);
+        when(server.getPlayerList()).thenReturn(players);
     }
 
     @Test

@@ -2,6 +2,7 @@ package dev.tkkr.moonbase.velocity.service;
 
 import dev.tkkr.moonbase.core.model.DenialReason;
 import dev.tkkr.moonbase.utility.ClickArguments;
+import dev.tkkr.moonbase.utility.Dashboard;
 import dev.tkkr.moonbase.velocity.config.ResponseKey;
 import dev.tkkr.moonbase.velocity.config.ResponseMessages;
 import net.kyori.adventure.text.Component;
@@ -51,6 +52,16 @@ public final class ResponseService {
     public Component message(ResponseKey key, TagResolver... placeholders) {
         State current = state;
         return current.prefix().append(render(current, key, placeholders));
+    }
+
+    public Dashboard.Output dashboard(java.util.function.Consumer<Component> send) {
+        return (key, fallback, values) -> {
+            State current = state;
+            String template = Dashboard.template(key, current.messages().templates().get("backend." + key), fallback, values);
+            Component rendered = deserialize(template, values.entrySet().stream()
+                    .map(entry -> text(entry.getKey(), entry.getValue())).toArray(TagResolver[]::new));
+            send.accept(Dashboard.continuation(key) ? rendered : current.prefix().append(rendered));
+        };
     }
 
     public Component backend(String key, String fallback, TagResolver... placeholders) {

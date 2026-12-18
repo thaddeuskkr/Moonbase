@@ -16,13 +16,18 @@ public final class FileTeleportPreferenceStore implements TeleportPreferenceStor
     }
 
     @Override
-    public boolean autoAccept(UUID player) {
-        return preferences.autoAccept(player);
+    public TeleportPreferences.Preference get(UUID player) {
+        return preferences.get(player);
     }
 
     @Override
-    public boolean allowsTeleport(UUID player) {
-        return preferences.allowsTeleport(player);
+    public CompletionStage<Void> trust(UUID player, UUID target, boolean allow) {
+        try {
+            preferences.trust(player, target, allow);
+            return CompletableFuture.completedFuture(null);
+        } catch (IOException failure) {
+            return CompletableFuture.failedFuture(failure);
+        }
     }
 
     @Override

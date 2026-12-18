@@ -24,6 +24,18 @@ public final class SignedInput {
                         ? (BRIDGE.arm(player.getUUID(), value) ? "" : null) : MinecraftUtilities.action(player, type, value));
     }
 
+    static byte[] advancement(ServerPlayer player, String text) {
+        return ACTIONS.advancement(player.getUUID(), text);
+    }
+
+    static byte[] powerTool(ServerPlayer player, String item) {
+        return ACTIONS.encode(player.getUUID(), new BackendActions.Action(BackendActions.Type.POWERTOOL_USE, item));
+    }
+
+    static byte[] presence(ServerPlayer player, dev.tkkr.moonbase.utility.PlayerStats.Sample sample) {
+        return ACTIONS.encode(player.getUUID(), new BackendActions.Action(BackendActions.Type.PRESENCE, sample.encode()));
+    }
+
     static byte[] death(ServerPlayer victim, String text) {
         return ACTIONS.death(victim.getUUID(), text);
     }

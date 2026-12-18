@@ -144,18 +144,19 @@ public final class VelocityChatService {
         return direct(sender, recipient, content);
     }
 
-    public CompletionStage<Void> group(Player sender, String content) {
-        return send(sender, context -> router.routeGroup(context, content), false);
+    public CompletionStage<Void> group(Player sender, UUID groupId, String content) {
+        return send(sender, context -> router.routeGroup(context, groupId, content), false);
     }
 
-    public CompletionStage<RouteDecision> interceptGroup(Player sender, String content) {
-        return intercept(sender, context -> router.routeGroup(context, content));
+    public CompletionStage<RouteDecision> interceptGroup(Player sender, UUID groupId, String content) {
+        return intercept(sender, context -> router.routeGroup(context, groupId, content));
     }
 
     public CompletionStage<Void> action(Player sender, String channelId, String content) {
+        var groupId = GroupChannels.groupId(channelId);
         Function<SenderContext, CompletionStage<RouteDecision>> route =
-                GroupChannels.groupId(channelId).isPresent()
-                        ? context -> router.routeGroup(context, content)
+                groupId.isPresent()
+                        ? context -> router.routeGroup(context, groupId.get(), content)
                         : context -> router.routeChannel(context, channelId, content);
         return send(sender, route, true);
     }
@@ -213,7 +214,9 @@ public final class VelocityChatService {
             return java.util.concurrent.CompletableFuture.completedFuture(null);
         }
         RouteDecision.Approved approved = (RouteDecision.Approved) decision;
-        var prepared = approved.message().withFormatting(formatting.allowed(sender));
+        var styles = new java.util.HashSet<>(formatting.allowed(sender));
+        styles.addAll(approved.message().formatting());
+        var prepared = approved.message().withFormatting(styles);
         if (action) {
             prepared = prepared.asAction();
         }

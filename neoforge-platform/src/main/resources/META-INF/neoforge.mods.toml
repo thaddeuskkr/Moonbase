@@ -26,5 +26,8 @@ side = "SERVER"
 config = "moonbase-signed.mixins.json"
 
 [[mixins]]
+config = "moonbase-forwarding.mixins.json"
+
+[[mixins]]
 config = "moonbase-neoforge.mixins.json"
 ${commandMixins}

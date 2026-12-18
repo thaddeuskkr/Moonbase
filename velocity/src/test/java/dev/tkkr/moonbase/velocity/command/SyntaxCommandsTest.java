@@ -44,6 +44,20 @@ class SyntaxCommandsTest {
     }
 
     @Test
+    void discordHasExplicitLinkAndUnlinkActions() throws Exception {
+        var dispatcher = new CommandDispatcher<CommandSource>();
+        SimpleCommand discord = invocation -> calls.add(List.of(invocation.arguments()).toString());
+        dispatcher.getRoot().addChild(SyntaxCommands.brigadier("discord", "discord", discord).getNode());
+        var source = source();
+        var suggestions = dispatcher.getCompletionSuggestions(dispatcher.parse("discord ", source)).join();
+        assertEquals(List.of("link", "unlink"), suggestions.getList().stream().map(value -> value.getText()).toList());
+        dispatcher.execute("discord", source);
+        dispatcher.execute("discord link", source);
+        dispatcher.execute("discord unlink", source);
+        assertEquals(List.of("[]", "[link]", "[unlink]"), calls);
+    }
+
+    @Test
     void endsTheChainWhereAPlainWordCannotHoldTheArgument() {
         var tp = SyntaxCommands.brigadier("tp", "tp", command).getNode();
 

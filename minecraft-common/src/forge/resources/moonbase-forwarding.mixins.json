@@ -1,0 +1,7 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "dev.tkkr.moonbase.minecraft.forwarding.mixin",
+  "mixins": ["ForwardingAnswerMixin", "ForwardingLoginMixin", "ForwardingConnectionAccessor"],
+  "injectors": { "defaultRequire": 1 }
+}

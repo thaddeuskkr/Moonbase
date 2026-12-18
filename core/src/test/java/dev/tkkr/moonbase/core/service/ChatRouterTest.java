@@ -201,6 +201,24 @@ class ChatRouterTest {
     }
 
     @Test
+    void namedGroupRoutingKeepsItsDestinationDuringAuthorization() throws Exception {
+        var repository = new InMemorySocialRepository();
+        var first = repository.createGroup(ALICE, "Friends", GroupVisibility.PUBLIC, null).toCompletableFuture().join();
+        var second = repository.createGroup(ALICE, "Builders", GroupVisibility.PUBLIC, null).toCompletableFuture().join();
+        repository.joinGroup(BOB, "Friends", null, false, NOW).toCompletableFuture().join();
+        var permission = new CompletableFuture<AccessDecision>();
+        var router = router(repository, (sender, name, bypass, links) -> permission, 5);
+        var pending = router.routeGroup(sender(), first.id(), "private");
+        repository.selectGroup(ALICE, second.id(), false).toCompletableFuture().join();
+        permission.complete(AccessDecision.allow("", ""));
+        var approved = assertInstanceOf(RouteDecision.Approved.class, pending.toCompletableFuture().join());
+        assertEquals(first.id().toString(), approved.message().routeId());
+        assertTrue(approved.message().recipients().contains(BOB));
+        assertInstanceOf(RouteDecision.Denied.class, router.routeGroup(sender(), UUID.randomUUID(), "outside")
+                .toCompletableFuture().join());
+    }
+
+    @Test
     void honorsRecipientIgnoreListForDirectMessages() throws Exception {
         InMemorySocialRepository repository = new InMemorySocialRepository();
         repository.setIgnoring(BOB, ALICE, true).toCompletableFuture().join();

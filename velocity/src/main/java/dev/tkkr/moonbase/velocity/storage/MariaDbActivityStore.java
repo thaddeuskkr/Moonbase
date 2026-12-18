@@ -3,14 +3,13 @@ package dev.tkkr.moonbase.velocity.storage;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import dev.tkkr.moonbase.utility.PlayerActivity;
+import dev.tkkr.moonbase.utility.PlaytimePeriod;
 import dev.tkkr.moonbase.utility.PlayerActivity.View;
 import dev.tkkr.moonbase.velocity.config.AppConfig;
 import org.slf4j.Logger;
 
 import javax.sql.DataSource;
 import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
@@ -66,16 +65,19 @@ public final class MariaDbActivityStore implements ActivityStore {
             if (delta == null) {
                 return stored == null ? null : stored.offline();
             }
+            Map<String, Long> days = new HashMap<>(delta.days());
             Map<String, Long> totals = new HashMap<>(delta.serverMillis());
             if (stored != null) {
+                stored.days().forEach((day, millis) -> days.merge(day, millis, Long::sum));
                 stored.serverMillis().forEach((server, millis) -> totals.merge(server, millis, Long::sum));
             }
             return new View(delta.id(), delta.name(), delta.server(), delta.lastSeen(), false,
-                    Map.copyOf(totals), false, null);
+                    Map.copyOf(totals), false, null, days);
         }
     }
 
-    private record Batch(UUID id, Map<UUID, Map<String, Long>> playtime, List<Row> rows, Map<UUID, Freeze> freezes) {
+    private record Batch(UUID id, Map<UUID, Map<String, Long>> playtime, Map<UUID, Map<String, Long>> days,
+                         List<Row> rows, Map<UUID, Freeze> freezes) {
         boolean empty() {
             return playtime.isEmpty() && rows.isEmpty();
         }
@@ -101,7 +103,7 @@ public final class MariaDbActivityStore implements ActivityStore {
 
     @FunctionalInterface
     private interface SqlSupplier<T> {
-        T get() throws SQLException;
+        T get(Connection connection) throws SQLException;
     }
 
     private final DataSource dataSource;
@@ -109,6 +111,9 @@ public final class MariaDbActivityStore implements ActivityStore {
     private final Logger logger;
     private final String activityTable;
     private final String playtimeTable;
+    private final String daysTable;
+    private Instant nextPrune = Instant.MIN;
+    private final Map<UUID, Map<String, Long>> daily = new HashMap<>();
     private final String checkpointTable;
     // Only the single storage worker advances this writer, always resolving a failed commit before the next one.
     private final UUID writer = UUID.randomUUID();
@@ -133,6 +138,7 @@ public final class MariaDbActivityStore implements ActivityStore {
         this.clock = clock;
         this.logger = logger;
         activityTable = MariaDbSocialRepository.table(config.tablePrefix + "_player_activity");
+        daysTable = MariaDbSocialRepository.table(config.tablePrefix + "_playtime_days");
         playtimeTable = MariaDbSocialRepository.table(config.tablePrefix + "_playtime");
         checkpointTable = MariaDbSocialRepository.table(config.tablePrefix + "_activity_commits");
         initializeSchema();
@@ -173,6 +179,15 @@ public final class MariaDbActivityStore implements ActivityStore {
                         PRIMARY KEY (player_id, server)
                     ) ENGINE=InnoDB
                     """.formatted(playtimeTable));
+            statement.executeUpdate("""
+                    CREATE TABLE IF NOT EXISTS %s (
+                        player_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                        day_key DATE NOT NULL,
+                        millis BIGINT NOT NULL,
+                        PRIMARY KEY (player_id, day_key),
+                        KEY day_index (day_key)
+                    ) ENGINE=InnoDB
+                    """.formatted(daysTable));
         }
     }
 
@@ -241,30 +256,24 @@ public final class MariaDbActivityStore implements ActivityStore {
 
     private void freeze(UUID id, String name, String server, Instant now) {
         freezes.put(id, new Freeze(new View(id, name, server, now, false,
-                Map.copyOf(unsaved.getOrDefault(id, Map.of())), false, null)));
+                Map.copyOf(unsaved.getOrDefault(id, Map.of())), false, null, daily.getOrDefault(id, Map.of()))));
     }
 
     @Override
     public CompletionStage<Lookup> find(String name) {
         String key = name.toLowerCase(Locale.ROOT);
-        return supply(() -> {
+        return supply(connection -> {
             UUID id = localId(key);
-            try (Connection connection = dataSource.getConnection()) {
-                if (id == null) {
-                    id = storedId(connection, key);
-                }
-                return id == null ? null : load(connection, id);
+            if (id == null) {
+                id = storedId(connection, key);
             }
+            return id == null ? null : load(connection, id);
         });
     }
 
     @Override
     public CompletionStage<Lookup> find(UUID id) {
-        return supply(() -> {
-            try (Connection connection = dataSource.getConnection()) {
-                return load(connection, id);
-            }
-        });
+        return supply(connection -> load(connection, id));
     }
 
     /**
@@ -276,61 +285,102 @@ public final class MariaDbActivityStore implements ActivityStore {
     @Override
     public CompletionStage<PlayerActivity.Ranking> ranking(String server, int offset, int limit, UUID self) {
         String key = server == null ? null : server.toLowerCase(Locale.ROOT);
-        return supply(() -> {
+        return supply(connection -> {
+            Instant now = clock.instant();
+            var period = PlaytimePeriod.of(key);
+            var filter = new RankingFilter(key, period == null ? null : period.window(now));
             Map<UUID, Long> pending;
             Map<UUID, String> localNames;
             String localSpelling;
             synchronized (this) {
-                pending = pending(key);
+                pending = pending(filter, now);
                 localNames = localNames();
-                localSpelling = key == null ? null : localSpelling(key);
+                localSpelling = period != null || key == null ? key : localSpelling(key);
             }
-            try (Connection connection = dataSource.getConnection()) {
-                Set<UUID> excluded = new HashSet<>(pending.keySet());
-                Map<UUID, Long> stored = storedTotals(connection, key, union(pending.keySet(), self));
-                Map<UUID, Long> merged = new HashMap<>();
-                for (UUID id : pending.keySet()) {
-                    merged.put(id, stored.getOrDefault(id, 0L) + pending.get(id));
-                }
-                int total = Math.toIntExact(Math.min(Integer.MAX_VALUE, countStored(connection, key, excluded)
-                        + merged.values().stream().filter(millis -> millis > 0).count()));
-                Map<UUID, Long> candidates = new HashMap<>(merged);
-                if (offset < total) {
-                    topStored(connection, key, (long) offset + limit).forEach(candidates::putIfAbsent);
-                }
-                var order = candidates.entrySet().stream().filter(entry -> entry.getValue() > 0)
-                        .sorted(PlayerActivity.LEADERBOARD).toList();
-                List<Map.Entry<UUID, Long>> page = order.subList(Math.min(offset, order.size()),
-                        Math.min(offset + limit, order.size()));
-                Long own = self == null ? null : merged.getOrDefault(self, stored.get(self));
-                Set<UUID> named = new HashSet<>();
-                page.forEach(entry -> named.add(entry.getKey()));
-                if (own != null && own > 0) {
-                    named.add(self);
-                }
-                Map<UUID, String> names = new HashMap<>(storedNames(connection, named));
-                names.putAll(localNames);
-                List<PlayerActivity.Ranked> entries = new ArrayList<>();
-                for (int index = 0; index < page.size(); index++) {
-                    var entry = page.get(index);
-                    entries.add(new PlayerActivity.Ranked(offset + index + 1, entry.getKey(),
-                            names.getOrDefault(entry.getKey(), entry.getKey().toString()), entry.getValue()));
-                }
-                PlayerActivity.Ranked ranked = null;
-                if (own != null && own > 0) {
-                    var mine = Map.entry(self, own);
-                    long ahead = merged.entrySet().stream().filter(entry -> !entry.getKey().equals(self)
-                            && entry.getValue() > 0 && PlayerActivity.LEADERBOARD.compare(entry, mine) < 0).count();
-                    excluded.add(self);
-                    ahead += countAhead(connection, key, excluded, self, own);
-                    ranked = new PlayerActivity.Ranked(Math.toIntExact(Math.min(Integer.MAX_VALUE, ahead + 1)), self,
-                            names.getOrDefault(self, self.toString()), own);
-                }
-                String spelling = key == null ? null
-                        : localSpelling != null ? localSpelling : storedSpelling(connection, key, server);
-                return new PlayerActivity.Ranking(spelling, total, entries, ranked);
+            Map<UUID, View> hidden = frozenRankings(connection);
+            Set<UUID> excluded = new HashSet<>(pending.keySet());
+            excluded.addAll(hidden.keySet());
+            Map<UUID, Long> stored = storedTotals(connection, filter, union(pending.keySet(), self));
+            Map<UUID, Long> merged = new HashMap<>();
+            for (UUID id : pending.keySet()) {
+                merged.put(id, stored.getOrDefault(id, 0L) + pending.get(id));
             }
+            hidden.forEach((id, view) -> {
+                long millis = view == null ? 0 : period == null ? PlayerActivity.millis(view, key)
+                        : filter.window().millis(view.days());
+                merged.put(id, millis);
+                if (view != null) {
+                    localNames.put(id, view.name());
+                }
+            });
+            int total = Math.toIntExact(Math.min(Integer.MAX_VALUE, countStored(connection, filter, excluded)
+                    + merged.values().stream().filter(millis -> millis > 0).count()));
+            Map<UUID, Long> candidates = new HashMap<>(merged);
+            if (offset < total) {
+                topStored(connection, filter, (long) offset + limit + hidden.size()).forEach(candidates::putIfAbsent);
+            }
+            var order = candidates.entrySet().stream().filter(entry -> entry.getValue() > 0)
+                    .sorted(PlayerActivity.LEADERBOARD).toList();
+            List<Map.Entry<UUID, Long>> page = order.subList(Math.min(offset, order.size()),
+                    (int) Math.min((long) offset + limit, order.size()));
+            Long own = self == null ? null : merged.getOrDefault(self, stored.get(self));
+            Set<UUID> named = new HashSet<>();
+            page.forEach(entry -> named.add(entry.getKey()));
+            if (own != null && own > 0) {
+                named.add(self);
+            }
+            Map<UUID, String> names = new HashMap<>(storedNames(connection, named));
+            names.putAll(localNames);
+            List<PlayerActivity.Ranked> entries = new ArrayList<>();
+            for (int index = 0; index < page.size(); index++) {
+                var entry = page.get(index);
+                entries.add(new PlayerActivity.Ranked(offset + index + 1, entry.getKey(),
+                        names.getOrDefault(entry.getKey(), entry.getKey().toString()), entry.getValue()));
+            }
+            PlayerActivity.Ranked ranked = null;
+            if (own != null && own > 0) {
+                var mine = Map.entry(self, own);
+                long ahead = merged.entrySet().stream().filter(entry -> !entry.getKey().equals(self)
+                        && entry.getValue() > 0 && PlayerActivity.LEADERBOARD.compare(entry, mine) < 0).count();
+                excluded.add(self);
+                ahead += countAhead(connection, filter, excluded, self, own);
+                ranked = new PlayerActivity.Ranked(Math.toIntExact(Math.min(Integer.MAX_VALUE, ahead + 1)), self,
+                        names.getOrDefault(self, self.toString()), own);
+            }
+            String spelling = key == null ? null
+                    : localSpelling != null ? localSpelling : storedSpelling(connection, key, server);
+            return new PlayerActivity.Ranking(spelling, total, entries, ranked);
         });
+    }
+
+    /** A public leaderboard uses the same snapshot as /seen, including a pending vanish on this proxy. */
+    private Map<UUID, View> frozenRankings(Connection connection) throws SQLException {
+        Map<UUID, View> hidden = new HashMap<>();
+        try (PreparedStatement statement = connection.prepareStatement(
+                "SELECT player_id, last_visible FROM " + activityTable + " WHERE hidden = TRUE");
+             ResultSet rows = statement.executeQuery()) {
+            while (rows.next()) {
+                String snapshot = rows.getString(2);
+                hidden.put(UUID.fromString(rows.getString(1)), snapshot == null ? null : JSON.readValue(snapshot, View.class));
+            }
+        } catch (IOException failure) {
+            throw new SQLException("Cannot decode public activity", failure);
+        }
+        Set<UUID> changed;
+        synchronized (this) {
+            changed = new HashSet<>(freezes.keySet());
+            if (retry != null) {
+                changed.addAll(retry.freezes().keySet());
+            }
+            hidden.keySet().removeIf(id -> sessions.containsKey(id) && !sessions.get(id).hidden);
+        }
+        for (UUID id : changed) {
+            Lookup lookup = load(connection, id);
+            if (lookup != null && lookup.hidden()) {
+                hidden.put(id, lookup.view().lastVisible());
+            }
+        }
+        return hidden;
     }
 
     private static Set<UUID> union(Set<UUID> ids, UUID extra) {
@@ -342,9 +392,20 @@ public final class MariaDbActivityStore implements ActivityStore {
     }
 
     /** Time this proxy has not saved yet, per player, on servers named {@code key} or on every server when null. */
-    private Map<UUID, Long> pending(String key) {
-        Instant now = clock.instant();
+    private Map<UUID, Long> pending(RankingFilter filter, Instant now) {
+        String key = filter.key();
         Map<UUID, Long> pending = new HashMap<>();
+        if (filter.window() != null) {
+            for (var source : List.of(unconfirmedDays(), daily)) {
+                source.forEach((id, days) -> pending.merge(id, filter.window().millis(days), Long::sum));
+            }
+            sessions.forEach((id, session) -> {
+                Map<String, Long> days = new HashMap<>();
+                PlaytimePeriod.add(days, session.started, now);
+                pending.merge(id, filter.window().millis(days), Long::sum);
+            });
+            return pending;
+        }
         for (Map<UUID, Map<String, Long>> source : List.of(unconfirmedPlaytime(), unsaved)) {
             source.forEach((id, totals) -> totals.forEach((server, millis) -> {
                 if (key == null || server.toLowerCase(Locale.ROOT).equals(key)) {
@@ -354,10 +415,14 @@ public final class MariaDbActivityStore implements ActivityStore {
         }
         sessions.forEach((id, session) -> {
             if (key == null || session.server.toLowerCase(Locale.ROOT).equals(key)) {
-                pending.merge(id, elapsed(session, now), Long::sum);
+                pending.merge(id, PlaytimePeriod.elapsed(session.started, now), Long::sum);
             }
         });
         return pending;
+    }
+
+    private Map<UUID, Map<String, Long>> unconfirmedDays() {
+        return retry == null ? Map.of() : retry.days();
     }
 
     private Map<UUID, Map<String, Long>> unconfirmedPlaytime() {
@@ -404,43 +469,50 @@ public final class MariaDbActivityStore implements ActivityStore {
         return null;
     }
 
-    private String serverFilter(String key) {
-        return key == null ? "" : " WHERE LOWER(server) = ?";
+    private record RankingFilter(String key, PlaytimePeriod.Window window) {
+        String clause(String prefix) {
+            if (key == null) return "";
+            return prefix + (window == null ? "LOWER(server) = ?" : "day_key BETWEEN ? AND ?");
+        }
+
+        int bind(PreparedStatement statement, int index) throws SQLException {
+            if (window != null) {
+                statement.setString(index++, window.start());
+                statement.setString(index++, window.end());
+            } else if (key != null) {
+                statement.setString(index++, key);
+            }
+            return index;
+        }
+    }
+
+    private String rankingTable(RankingFilter filter) {
+        return filter.window() == null ? playtimeTable : daysTable;
     }
 
     private static String notIn(Set<UUID> ids) {
         return ids.isEmpty() ? "" : " AND player_id NOT IN (" + String.join(", ", java.util.Collections.nCopies(ids.size(), "?")) + ")";
     }
 
-    /** Sets the server filter and {@code ids}, in order, starting at parameter {@code index}; returns the next index. */
-    private static int bind(PreparedStatement statement, int index, String key, java.util.Collection<UUID> ids)
+    private static int bindIds(PreparedStatement statement, int index, java.util.Collection<UUID> ids)
             throws SQLException {
-        if (key != null) {
-            statement.setString(index++, key);
-        }
         for (UUID id : ids) {
             statement.setString(index++, id.toString());
         }
         return index;
     }
 
-    private Map<UUID, Long> storedTotals(Connection connection, String key, Set<UUID> ids) throws SQLException {
+    private Map<UUID, Long> storedTotals(Connection connection, RankingFilter filter, Set<UUID> ids) throws SQLException {
         Map<UUID, Long> totals = new HashMap<>();
         if (ids.isEmpty()) {
             return totals;
         }
         List<UUID> ordered = new ArrayList<>(ids);
-        String sql = "SELECT player_id, SUM(millis) FROM " + playtimeTable + " WHERE player_id IN ("
+        String sql = "SELECT player_id, SUM(millis) FROM " + rankingTable(filter) + " WHERE player_id IN ("
                 + String.join(", ", java.util.Collections.nCopies(ordered.size(), "?")) + ")"
-                + (key == null ? "" : " AND LOWER(server) = ?") + " GROUP BY player_id";
+                + filter.clause(" AND ") + " GROUP BY player_id";
         try (PreparedStatement statement = connection.prepareStatement(sql)) {
-            int index = 1;
-            for (UUID id : ordered) {
-                statement.setString(index++, id.toString());
-            }
-            if (key != null) {
-                statement.setString(index, key);
-            }
+            filter.bind(statement, bindIds(statement, 1, ordered));
             try (ResultSet result = statement.executeQuery()) {
                 while (result.next()) {
                     totals.put(UUID.fromString(result.getString(1)), result.getLong(2));
@@ -451,12 +523,12 @@ public final class MariaDbActivityStore implements ActivityStore {
     }
 
     /** Counts stored players with playtime, leaving out {@code excluded}, whose totals this proxy counts itself. */
-    private long countStored(Connection connection, String key, Set<UUID> excluded) throws SQLException {
+    private long countStored(Connection connection, RankingFilter filter, Set<UUID> excluded) throws SQLException {
         List<UUID> ids = new ArrayList<>(excluded);
-        String sql = "SELECT COUNT(*) FROM (SELECT player_id FROM " + playtimeTable + serverFilter(key)
+        String sql = "SELECT COUNT(*) FROM (SELECT player_id FROM " + rankingTable(filter) + filter.clause(" WHERE ")
                 + " GROUP BY player_id HAVING SUM(millis) > 0) ranked WHERE 1 = 1" + notIn(excluded);
         try (PreparedStatement statement = connection.prepareStatement(sql)) {
-            bind(statement, 1, key, ids);
+            bindIds(statement, filter.bind(statement, 1), ids);
             try (ResultSet result = statement.executeQuery()) {
                 return result.next() ? result.getLong(1) : 0;
             }
@@ -464,12 +536,12 @@ public final class MariaDbActivityStore implements ActivityStore {
     }
 
     /** Returns the {@code limit} players with the most stored playtime, in leaderboard order. */
-    private Map<UUID, Long> topStored(Connection connection, String key, long limit) throws SQLException {
+    private Map<UUID, Long> topStored(Connection connection, RankingFilter filter, long limit) throws SQLException {
         Map<UUID, Long> top = new HashMap<>();
-        String sql = "SELECT player_id, SUM(millis) AS total FROM " + playtimeTable + serverFilter(key)
+        String sql = "SELECT player_id, SUM(millis) AS total FROM " + rankingTable(filter) + filter.clause(" WHERE ")
                 + " GROUP BY player_id HAVING total > 0 ORDER BY total DESC, player_id ASC LIMIT ?";
         try (PreparedStatement statement = connection.prepareStatement(sql)) {
-            int index = bind(statement, 1, key, List.of());
+            int index = filter.bind(statement, 1);
             statement.setLong(index, Math.min(limit, Integer.MAX_VALUE));
             try (ResultSet result = statement.executeQuery()) {
                 while (result.next()) {
@@ -481,18 +553,18 @@ public final class MariaDbActivityStore implements ActivityStore {
     }
 
     /** Counts stored players, other than {@code excluded}, who rank ahead of {@code self} with {@code millis}. */
-    private long countAhead(Connection connection, String key, Set<UUID> excluded, UUID self, long millis)
+    private long countAhead(Connection connection, RankingFilter filter, Set<UUID> excluded, UUID self, long millis)
             throws SQLException {
         List<UUID> ids = new ArrayList<>(excluded);
-        String sql = "SELECT COUNT(*) FROM (SELECT player_id, SUM(millis) AS total FROM " + playtimeTable
-                + serverFilter(key) + " GROUP BY player_id) ranked WHERE (total > ? OR (total = ? AND player_id < ?))"
+        String sql = "SELECT COUNT(*) FROM (SELECT player_id, SUM(millis) AS total FROM " + rankingTable(filter)
+                + filter.clause(" WHERE ") + " GROUP BY player_id) ranked WHERE (total > ? OR (total = ? AND player_id < ?))"
                 + notIn(excluded);
         try (PreparedStatement statement = connection.prepareStatement(sql)) {
-            int index = bind(statement, 1, key, List.of());
+            int index = filter.bind(statement, 1);
             statement.setLong(index++, millis);
             statement.setLong(index++, millis);
             statement.setString(index++, self.toString());
-            bind(statement, index, null, ids);
+            bindIds(statement, index, ids);
             try (ResultSet result = statement.executeQuery()) {
                 return result.next() ? result.getLong(1) : 0;
             }
@@ -508,7 +580,7 @@ public final class MariaDbActivityStore implements ActivityStore {
         try (PreparedStatement statement = connection.prepareStatement("SELECT player_id, username FROM "
                 + activityTable + " WHERE player_id IN ("
                 + String.join(", ", java.util.Collections.nCopies(ordered.size(), "?")) + ")")) {
-            bind(statement, 1, null, ordered);
+            bindIds(statement, 1, ordered);
             try (ResultSet result = statement.executeQuery()) {
                 while (result.next()) {
                     names.put(UUID.fromString(result.getString(1)), result.getString(2));
@@ -592,15 +664,12 @@ public final class MariaDbActivityStore implements ActivityStore {
     }
 
     private void settle(UUID id, Session session, Instant now) {
-        long elapsed = elapsed(session, now);
+        long elapsed = PlaytimePeriod.elapsed(session.started, now);
         if (elapsed > 0) {
             unsaved.computeIfAbsent(id, ignored -> new HashMap<>()).merge(session.server, elapsed, Long::sum);
+            PlaytimePeriod.add(daily.computeIfAbsent(id, ignored -> new HashMap<>()), session.started, now);
         }
         session.started = now;
-    }
-
-    private static long elapsed(Session session, Instant now) {
-        return Math.max(0, Duration.between(session.started, now).toMillis());
     }
 
     private void requestFlush() {
@@ -618,6 +687,22 @@ public final class MariaDbActivityStore implements ActivityStore {
         }
     }
 
+    /** Run outside the retryable playtime transaction, bounding catch-up work per flush. */
+    private void pruneDays(Instant now) {
+        if (now.isBefore(nextPrune)) return;
+        try (Connection connection = dataSource.getConnection();
+             PreparedStatement statement = connection.prepareStatement(
+                     "DELETE FROM " + daysTable + " WHERE day_key < ? LIMIT 4096")) {
+            statement.setString(1, PlaytimePeriod.oldestDay(now));
+            if (statement.executeUpdate() < 4096) {
+                nextPrune = now.truncatedTo(java.time.temporal.ChronoUnit.DAYS).plus(Duration.ofDays(1));
+            }
+        } catch (SQLException failure) {
+            nextPrune = now.plus(Duration.ofHours(1));
+            logger.warn("Could not prune old daily playtime records", failure);
+        }
+    }
+
     private void flush() {
         try {
             retryPending();
@@ -628,6 +713,7 @@ public final class MariaDbActivityStore implements ActivityStore {
                 write(retry, false);
             }
             retry = null;
+            pruneDays(clock.instant());
             synchronized (this) {
                 if (failing) {
                     failing = false;
@@ -662,7 +748,8 @@ public final class MariaDbActivityStore implements ActivityStore {
             }
         }
         dirty.clear();
-        Batch batch = new Batch(UUID.randomUUID(), playtime, rows, Map.copyOf(freezes));
+        Batch batch = new Batch(UUID.randomUUID(), playtime, Map.copyOf(daily), rows, Map.copyOf(freezes));
+        daily.clear();
         freezes.clear();
         return batch;
     }
@@ -709,7 +796,8 @@ public final class MariaDbActivityStore implements ActivityStore {
                         throw new SQLException("Cannot encode public activity", failure);
                     }
                 }
-                addPlaytime(connection, batch.playtime());
+                addPlaytime(connection, batch.playtime(), playtimeTable, "server");
+                addPlaytime(connection, batch.days(), daysTable, "day_key");
                 List<Row> rows = new ArrayList<>(batch.rows());
                 // A consistent lock order keeps two proxies saving the same players from deadlocking.
                 rows.sort(Comparator.comparing(row -> row.id().toString()));
@@ -728,14 +816,14 @@ public final class MariaDbActivityStore implements ActivityStore {
         }
     }
 
-    private void addPlaytime(Connection connection, Map<UUID, Map<String, Long>> playtime) throws SQLException {
+    private void addPlaytime(Connection connection, Map<UUID, Map<String, Long>> playtime, String table, String column) throws SQLException {
         if (playtime.isEmpty()) {
             return;
         }
         try (PreparedStatement statement = connection.prepareStatement("""
-                INSERT INTO %s (player_id, server, millis) VALUES (?, ?, ?)
+                INSERT INTO %s (player_id, %s, millis) VALUES (?, ?, ?)
                 ON DUPLICATE KEY UPDATE millis = millis + VALUE(millis)
-                """.formatted(playtimeTable))) {
+                """.formatted(table, column))) {
             List<UUID> ids = new ArrayList<>(playtime.keySet());
             ids.sort(Comparator.comparing(UUID::toString));
             for (UUID id : ids) {
@@ -756,7 +844,7 @@ public final class MariaDbActivityStore implements ActivityStore {
         try (PreparedStatement statement = connection.prepareStatement(
                 "SELECT player_id, session_token, online, last_seen FROM " + activityTable
                         + " WHERE player_id IN (" + parameters + ") ORDER BY player_id FOR UPDATE")) {
-            bind(statement, 1, null, rows.stream().map(Row::id).toList());
+            bindIds(statement, 1, rows.stream().map(Row::id).toList());
             try (ResultSet result = statement.executeQuery()) {
                 while (result.next()) {
                     stored.put(UUID.fromString(result.getString(1)), new Stored(UUID.fromString(result.getString(2)),
@@ -863,7 +951,18 @@ public final class MariaDbActivityStore implements ActivityStore {
                 }
             }
         }
-        return new View(id, name, server, seen, online, Map.copyOf(totals), hidden, visible);
+        Map<String, Long> days = new HashMap<>();
+        try (PreparedStatement statement = connection.prepareStatement(
+                "SELECT day_key, millis FROM " + daysTable + " WHERE player_id = ? AND day_key >= ?")) {
+            statement.setString(1, id.toString());
+            statement.setString(2, PlaytimePeriod.oldestDay(clock.instant()));
+            try (ResultSet result = statement.executeQuery()) {
+                while (result.next()) {
+                    days.put(result.getString(1), result.getLong(2));
+                }
+            }
+        }
+        return new View(id, name, server, seen, online, Map.copyOf(totals), hidden, visible, days);
     }
 
     /** Adds this proxy's unsaved and unconfirmed time and live sessions to a stored record. */
@@ -873,13 +972,17 @@ public final class MariaDbActivityStore implements ActivityStore {
         if (session == null && departure == null) {
             departure = unconfirmedDeparture(id);
         }
+        Map<String, Long> days = new HashMap<>(record == null ? Map.of() : record.days());
+        for (var source : List.of(unconfirmedDays(), daily)) {
+            source.getOrDefault(id, Map.of()).forEach((day, millis) -> days.merge(day, millis, Long::sum));
+        }
         Map<String, Long> merged = new HashMap<>(record == null ? Map.of() : record.serverMillis());
         unconfirmedPlaytime().getOrDefault(id, Map.of())
                 .forEach((server, millis) -> merged.merge(server, millis, Long::sum));
         unsaved.getOrDefault(id, Map.of()).forEach((server, millis) -> merged.merge(server, millis, Long::sum));
         if (session == null && departure == null) {
             return record == null ? null : new Lookup(new View(id, record.name(), record.server(), record.lastSeen(),
-                    record.online(), Map.copyOf(merged), record.hidden(), record.lastVisible()));
+                    record.online(), Map.copyOf(merged), record.hidden(), record.lastVisible(), days));
         }
         Instant now = clock.instant();
         boolean hidden = session != null ? session.hidden : departure.hidden();
@@ -892,19 +995,25 @@ public final class MariaDbActivityStore implements ActivityStore {
             visible = effective != null ? effective.resolve(record) : record == null ? null : record.lastVisible();
         }
         if (session != null) {
-            merged.merge(session.server, elapsed(session, now), Long::sum);
+            PlaytimePeriod.add(days, session.started, now);
+            merged.merge(session.server, PlaytimePeriod.elapsed(session.started, now), Long::sum);
             return new Lookup(new View(id, session.name, session.server, now, true, Map.copyOf(merged),
-                    hidden, visible));
+                    hidden, visible, days));
         }
         return new Lookup(new View(id, departure.name(), departure.server(), Instant.ofEpochMilli(departure.seen()),
-                false, Map.copyOf(merged), hidden, visible));
+                false, Map.copyOf(merged), hidden, visible, days));
     }
 
     private <T> CompletionStage<T> supply(SqlSupplier<T> supplier) {
         try {
             return CompletableFuture.supplyAsync(() -> {
-                try {
-                    return supplier.get();
+                try (Connection connection = dataSource.getConnection()) {
+                    // A lost commit reply leaves the same time in both retry and the stored totals.
+                    // The single worker can retire that batch without waiting for the next checkpoint.
+                    if (retry != null && committed(connection, retry.id())) {
+                        retry = null;
+                    }
+                    return supplier.get(connection);
                 } catch (SQLException failure) {
                     throw new CompletionException(failure);
                 }

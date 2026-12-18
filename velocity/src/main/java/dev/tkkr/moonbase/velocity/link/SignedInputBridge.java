@@ -6,16 +6,25 @@ import com.velocitypowered.api.event.command.CommandExecuteEvent;
 import com.velocitypowered.api.event.player.PlayerChatEvent;
 import com.velocitypowered.api.proxy.Player;
 import com.velocitypowered.api.proxy.ProxyServer;
+import com.velocitypowered.api.proxy.ServerConnection;
 import dev.tkkr.moonbase.link.SignedCommands;
+
+import java.util.concurrent.CompletableFuture;
+import java.util.function.BiFunction;
 
 /** Applies proxy decisions after the backend has processed the original signed input. */
 public final class SignedInputBridge {
     private final ProxyServer proxy;
-    private final NetworkUtilities utilities;
+    private final BiFunction<ServerConnection, SignedCommands.Decision, CompletableFuture<Boolean>> arm;
 
     public SignedInputBridge(ProxyServer proxy, NetworkUtilities utilities) {
+        this(proxy, utilities::armSignedCommand);
+    }
+
+    SignedInputBridge(ProxyServer proxy,
+                      BiFunction<ServerConnection, SignedCommands.Decision, CompletableFuture<Boolean>> arm) {
         this.proxy = proxy;
-        this.utilities = utilities;
+        this.arm = arm;
     }
 
     @Subscribe(priority = Short.MIN_VALUE)
@@ -33,10 +42,13 @@ public final class SignedInputBridge {
         if (invocation.source() != CommandExecuteEvent.Source.PLAYER
                 || invocation.signedState() == CommandExecuteEvent.SignedState.UNSIGNED
                 || invocation.signedState() == CommandExecuteEvent.SignedState.UNSUPPORTED
-                || !(event.getCommandSource() instanceof Player player)
-                || player.getCurrentServer().isEmpty()) {
+                || !(event.getCommandSource() instanceof Player player)) {
             return null;
         }
+
+        // A switch during command resolution must never arm the next backend.
+        var source = player.getCurrentServer().orElse(null);
+        if (source == null) return null;
 
         var result = event.getResult();
         String original = event.getCommand();
@@ -50,8 +62,7 @@ public final class SignedInputBridge {
         }
 
         var decision = new SignedCommands.Decision(original, cancelled ? null : replacement);
-        var source = player.getCurrentServer().orElseThrow();
-        return EventTask.resumeWhenComplete(utilities.armSignedCommand(player, decision).handle((armed, error) -> {
+        return EventTask.resumeWhenComplete(arm.apply(source, decision).handle((armed, error) -> {
             if (error == null && Boolean.TRUE.equals(armed) && player.getCurrentServer().orElse(null) == source) {
                 event.setResult(CommandExecuteEvent.CommandResult.forwardToServer());
             } else {

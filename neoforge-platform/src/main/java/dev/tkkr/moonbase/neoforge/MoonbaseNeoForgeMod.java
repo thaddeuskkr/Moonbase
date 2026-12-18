@@ -2,7 +2,7 @@ package dev.tkkr.moonbase.neoforge;
 
 import dev.tkkr.moonbase.link.BackendLink;
 import dev.tkkr.moonbase.minecraft.MinecraftUtilities;
-import dev.tkkr.moonbase.minecraft.MinecraftVanish;
+import dev.tkkr.moonbase.minecraft.forwarding.ModernForwarding;
 import net.minecraft.server.level.ServerPlayer;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.fml.common.Mod;
@@ -20,7 +20,7 @@ public final class MoonbaseNeoForgeMod {
     private static final Logger LOGGER = LoggerFactory.getLogger("Moonbase");
 
     public MoonbaseNeoForgeMod() {
-        NeoForgeForwarding.validate();
+        ModernForwarding.enable();
 
         NeoForge.EVENT_BUS.addListener(this::start);
         NeoForge.EVENT_BUS.addListener(this::stop);
@@ -59,7 +59,6 @@ public final class MoonbaseNeoForgeMod {
 
     private void quit(PlayerEvent.PlayerLoggedOutEvent event) {
         if (event.getEntity() instanceof ServerPlayer player) {
-            MinecraftVanish.disconnected(player);
             MinecraftUtilities.disconnect(player);
         }
     }

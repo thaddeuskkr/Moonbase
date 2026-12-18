@@ -189,16 +189,42 @@ public final class MinecraftVanish {
      * bypassed the normal death path.
      */
     public static boolean hideAnnouncement(MinecraftServer server, Component message) {
-        Set<UUID> named = hiddenNamed(message);
-        if (named.isEmpty()) {
+        if (!(message.getContents() instanceof TranslatableContents text)) {
             return false;
         }
-        if (message.getContents() instanceof TranslatableContents text && text.getKey().startsWith(DEATH)) {
+        String key = text.getKey();
+        String notice = switch (key) {
+            case JOINED, JOINED_RENAMED -> "joins";
+            case LEFT -> "leaves";
+            default -> key.startsWith(DEATH) ? "deaths" : key.startsWith(ADVANCEMENT) ? "advancements" : null;
+        };
+        if (notice == null) {
+            return false;
+        }
+        if (notice.equals("joins") || notice.equals("leaves")) {
+            if (dev.tkkr.moonbase.link.BackendLink.configured()) {
+                return false;
+            }
+            if (suppressed(message)) {
+                return true;
+            }
+        }
+        Set<UUID> named = hiddenNamed(message);
+        if (named.isEmpty() && notice.equals("advancements")) {
+            UUID id = subject(text);
+            if (id != null) {
+                MinecraftUtilities.publicAdvancement(server.getPlayerList().getPlayer(id), message);
+            }
+        }
+        if (!named.isEmpty() && notice.equals("deaths")) {
             return true;
+        }
+        if (named.isEmpty() && server.getPlayerList().getPlayers().stream().allMatch(p -> MinecraftUtilities.receives(p, notice))) {
+            return false;
         }
         server.sendSystemMessage(message);
         for (ServerPlayer viewer : server.getPlayerList().getPlayers()) {
-            if (canSeeAll(server, viewer, named)) {
+            if (MinecraftUtilities.receives(viewer, notice) && canSeeAll(server, viewer, named)) {
                 viewer.sendSystemMessage(message);
             }
         }
@@ -364,7 +390,8 @@ public final class MinecraftVanish {
         MinecraftServer server = player.level().getServer();
         server.sendSystemMessage(message);
         for (ServerPlayer viewer : server.getPlayerList().getPlayers()) {
-            if (viewer != player) {
+            if (viewer != player && MinecraftUtilities.receives(viewer,
+                    message.getContents() instanceof TranslatableContents t && t.getKey().equals(LEFT) ? "leaves" : "joins")) {
                 viewer.sendSystemMessage(message);
             }
         }

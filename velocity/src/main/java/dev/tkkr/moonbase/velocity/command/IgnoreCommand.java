@@ -34,7 +34,7 @@ public final class IgnoreCommand implements SimpleCommand {
             player.sendMessage(responses.denial(dev.tkkr.moonbase.core.model.DenialReason.NOT_READY));
             return;
         }
-        Player target = proxy.getPlayer(invocation.arguments()[0]).orElse(null);
+        Player target = PlayerLookup.visible(proxy, player, invocation.arguments()[0], visible).orElse(null);
         if (target == null || target.equals(player)) {
             player.sendMessage(responses.message(ResponseKey.IGNORE_UNAVAILABLE));
             return;
@@ -56,9 +56,9 @@ public final class IgnoreCommand implements SimpleCommand {
         if (invocation.arguments().length > 1 || !(invocation.source() instanceof Player viewer)) {
             return List.of();
         }
-        String prefix = invocation.arguments().length == 0 ? "" : invocation.arguments()[0].toLowerCase();
+        String prefix = invocation.arguments().length == 0 ? "" : invocation.arguments()[0].toLowerCase(java.util.Locale.ROOT);
         return proxy.getAllPlayers().stream().filter(target -> target != viewer && visible.test(viewer, target))
-                .map(Player::getUsername).filter(name -> name.toLowerCase().startsWith(prefix))
+                .map(Player::getUsername).filter(name -> name.toLowerCase(java.util.Locale.ROOT).startsWith(prefix))
                 .sorted(String.CASE_INSENSITIVE_ORDER).toList();
     }
 }

@@ -34,21 +34,22 @@ public final class MailService implements AutoCloseable {
     private final VelocityChatService chat;
     private final ResponseService responses;
     private final MailCommands commands;
-    private volatile UtilitySettings.Mail limits;
+    private volatile UtilitySettings utilities;
 
     public MailService(ProxyServer proxy, MailStore store, ActivityStore activity, VelocityChatService chat,
-                       ResponseService responses, Logger logger, UtilitySettings.Mail limits) {
+                       ResponseService responses, Logger logger, UtilitySettings utilities) {
         this.proxy = proxy;
         this.store = store;
         this.activity = activity;
         this.chat = chat;
         this.responses = responses;
-        this.limits = limits;
-        commands = new MailCommands(store, Clock.systemUTC(), () -> this.limits, logger::warn);
+        this.utilities = utilities;
+        commands = new MailCommands(store, Clock.systemUTC(), () -> this.utilities.mail(),
+                () -> this.utilities.timezone(), logger::warn);
     }
 
-    public void reconfigure(UtilitySettings.Mail limits) {
-        this.limits = limits;
+    public void reconfigure(UtilitySettings utilities) {
+        this.utilities = utilities;
     }
 
     /** The {@code /mail} command. Its permission is checked where it is registered. */
@@ -88,6 +89,10 @@ public final class MailService implements AutoCloseable {
         return values.filter(value -> value.toLowerCase(Locale.ROOT).startsWith(prefix)).toList();
     }
 
+    public CompletionStage<Integer> unread(java.util.UUID player) {
+        return commands.unread(player);
+    }
+
     /** Tells a player who joined the network how much unread mail is waiting. */
     @Subscribe
     public void joined(ServerPostConnectEvent event) {
@@ -121,7 +126,7 @@ public final class MailService implements AutoCloseable {
 
             @Override
             public CompletionStage<MailCommands.Recipient> find(String name) {
-                Player online = proxy.getPlayer(name).orElse(null);
+                Player online = proxy.getPlayer(name).filter(target -> chat.canSee(player, target)).orElse(null);
                 if (online != null) {
                     return CompletableFuture.completedFuture(
                             new MailCommands.Recipient(online.getUniqueId(), online.getUsername()));

@@ -2,7 +2,11 @@ package dev.tkkr.moonbase.velocity.command;
 
 import com.velocitypowered.api.command.CommandSource;
 import com.velocitypowered.api.command.SimpleCommand;
+import com.velocitypowered.api.proxy.Player;
 import dev.tkkr.moonbase.utility.ClickArguments;
+import dev.tkkr.moonbase.utility.CommandRestrictions;
+import dev.tkkr.moonbase.utility.Dashboard;
+import dev.tkkr.moonbase.velocity.Permissions;
 import dev.tkkr.moonbase.velocity.config.ResponseKey;
 import dev.tkkr.moonbase.velocity.service.ResponseService;
 
@@ -47,16 +51,27 @@ public final class MoonbaseCommand implements SimpleCommand {
     private record HelpEntry(String name, String permission, Help help) {
     }
 
+    private static final HelpEntry DISCORD = new HelpEntry("discord", Permissions.command("discord"),
+            new Help("/discord [link|unlink]", "Check your Discord link, get a code or disconnect.", List.of()));
+    private final boolean discordEnabled;
     private final Map<String, Child> children;
     private final Map<String, Child> helpTargets;
     private final String version;
     private final ResponseService responses;
+    private final CommandRestrictions restrictions;
 
     public MoonbaseCommand(
             List<Child> children,
             String version,
             ResponseService responses
     ) {
+        this(children, version, responses, CommandRestrictions.NONE, false);
+    }
+
+    MoonbaseCommand(List<Child> children, String version, ResponseService responses, CommandRestrictions restrictions,
+                    boolean discordEnabled) {
+        this.discordEnabled = discordEnabled;
+        this.restrictions = restrictions;
         LinkedHashMap<String, Child> indexed = new LinkedHashMap<>();
         for (Child child : children) {
             if (HELP_NAME.equals(child.name())) {
@@ -131,6 +146,7 @@ public final class MoonbaseCommand implements SimpleCommand {
         if (arguments.length <= 1) {
             String prefix = arguments.length == 0 ? "" : normalize(arguments[0]);
             return availableNames(invocation.source()).stream()
+                    .filter(name -> HELP_NAME.equals(name) || children.containsKey(name))
                     .filter(name -> name.startsWith(prefix))
                     .toList();
         }
@@ -152,7 +168,25 @@ public final class MoonbaseCommand implements SimpleCommand {
                 Arrays.copyOfRange(arguments, 1, arguments.length)));
     }
 
+    boolean staffAvailable(CommandSource source) {
+        Child staff = children.get("staff");
+        return staff != null && canUse(source, staff);
+    }
+
     private void showStatus(CommandSource source) {
+        if (source instanceof Player player && children.containsKey("settings")
+                && children.get("settings").command() instanceof SettingsCommand settings) {
+            settings.menu(player, (travel, summary) -> Dashboard.menu(responses.dashboard(source::sendMessage), player.getUsername(),
+                    command -> switch (command) {
+                        case "homes", "warps", "spawn" -> travel.contains(command);
+                        case "staff" -> staffAvailable(player);
+                        case "discord" -> offersDiscord(source);
+                        case "playtime", "profile" -> settings.offers(player, command);
+                        default -> children.containsKey(command) && canUse(source, children.get(command))
+                                && !restrictions.hides(command, List.of("moonbase"), source::hasPermission);
+                    }, summary));
+            return;
+        }
         showVersion(source);
         source.sendMessage(responses.message(ResponseKey.ROOT_STATUS_HELP));
     }
@@ -192,7 +226,8 @@ public final class MoonbaseCommand implements SimpleCommand {
         }
         source.sendMessage(responses.message(
                 ResponseKey.ROOT_HELP_DETAIL_HEADING,
-                ResponseService.text("command", entry.name())));
+                ResponseService.text("command", entry.name()),
+                ResponseService.text("path", (entry == DISCORD ? "/" : "/moonbase ") + entry.name())));
         source.sendMessage(responses.message(
                 ResponseKey.ROOT_HELP_DETAIL_DESCRIPTION,
                 ResponseService.text("description", entry.help().description())));
@@ -215,10 +250,18 @@ public final class MoonbaseCommand implements SimpleCommand {
         }
     }
 
+    private boolean offersDiscord(CommandSource source) {
+        return discordEnabled && source.hasPermission(DISCORD.permission())
+                && !restrictions.hides(DISCORD.name(), List.of("moonbase"), source::hasPermission);
+    }
+
     private HelpEntry helpEntry(CommandSource source, String requested) {
         String name = normalize(requested.startsWith("/") ? requested.substring(1) : requested);
         if (HELP_NAME.equals(name)) {
             return new HelpEntry(HELP_NAME, "", HELP);
+        }
+        if (DISCORD.name().equals(name) && offersDiscord(source)) {
+            return DISCORD;
         }
         Child child = helpTargets.get(name);
         return child != null && canUse(source, child)
@@ -229,6 +272,9 @@ public final class MoonbaseCommand implements SimpleCommand {
     private List<HelpEntry> availableEntries(CommandSource source) {
         ArrayList<HelpEntry> available = new ArrayList<>();
         available.add(new HelpEntry(HELP_NAME, "", HELP));
+        if (offersDiscord(source)) {
+            available.add(DISCORD);
+        }
         children.values().stream()
                 .filter(child -> canUse(source, child))
                 .map(child -> new HelpEntry(child.name(), child.permission(), child.help()))
@@ -241,6 +287,9 @@ public final class MoonbaseCommand implements SimpleCommand {
     }
 
     private static boolean canUse(CommandSource source, Child child) {
+        if (child.command() instanceof SettingsCommand settings) {
+            return source instanceof Player player && settings.available(player);
+        }
         return child.permission().isBlank() || source.hasPermission(child.permission());
     }
 

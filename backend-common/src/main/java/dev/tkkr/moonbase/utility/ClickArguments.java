@@ -55,6 +55,20 @@ public final class ClickArguments {
         return output.toString();
     }
 
+    /** Style a label without changing the command that uses the same placeholder. */
+    static String styleLabel(String template, String placeholder, String styled) {
+        if (placeholder.equals(styled)) return template;
+        Matcher click = CLICK.matcher(template);
+        StringBuilder result = new StringBuilder();
+        int start = 0;
+        while (click.find()) {
+            result.append(template.substring(start, click.start()).replace(placeholder, styled));
+            result.append(click.group());
+            start = click.end();
+        }
+        return result.append(template.substring(start).replace(placeholder, styled)).toString();
+    }
+
     public static String inline(String template, Map<String, String> values) {
         if (values.isEmpty() || !template.contains("<click:")) {
             return template;

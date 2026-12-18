@@ -9,6 +9,7 @@ import com.velocitypowered.api.command.SimpleCommand;
 import com.velocitypowered.api.proxy.ProxyServer;
 import dev.tkkr.moonbase.core.service.ChannelRegistry;
 import dev.tkkr.moonbase.core.service.SocialRepository;
+import dev.tkkr.moonbase.utility.GroupVoice;
 import dev.tkkr.moonbase.utility.UtilityCommands;
 import dev.tkkr.moonbase.velocity.Permissions;
 import dev.tkkr.moonbase.velocity.config.AppConfig;
@@ -17,8 +18,8 @@ import dev.tkkr.moonbase.velocity.config.ResponseKey;
 import dev.tkkr.moonbase.velocity.integration.VelocityAccessController;
 import dev.tkkr.moonbase.velocity.service.MailService;
 import dev.tkkr.moonbase.velocity.service.NetworkMessageService;
-import dev.tkkr.moonbase.velocity.service.VelocityChatService;
 import dev.tkkr.moonbase.velocity.service.ResponseService;
+import dev.tkkr.moonbase.velocity.service.VelocityChatService;
 import dev.tkkr.moonbase.velocity.state.PlayerStateService;
 import dev.tkkr.moonbase.velocity.state.SocialSpyService;
 
@@ -55,6 +56,28 @@ public final class CommandRegistrar {
     private record RegisteredCommand(CommandMeta meta, Command command) {
     }
 
+    private Supplier<dev.tkkr.moonbase.velocity.link.NetworkUtilities> network = () -> null;
+
+    public void network(Supplier<dev.tkkr.moonbase.velocity.link.NetworkUtilities> network) {
+        this.network = network;
+    }
+
+    private Supplier<dev.tkkr.moonbase.velocity.discord.DiscordIntegration> discord = () -> null;
+
+    public void discord(Supplier<dev.tkkr.moonbase.velocity.discord.DiscordIntegration> discord) {
+        this.discord = discord;
+    }
+
+    private Supplier<dev.tkkr.moonbase.velocity.link.ConfigAuthority> authority = () -> null;
+    private java.nio.file.Path directory;
+
+    public void diagnostics(Supplier<dev.tkkr.moonbase.velocity.link.ConfigAuthority> authority, java.nio.file.Path directory) {
+        this.authority = authority;
+        this.directory = directory;
+    }
+
+    private final GroupVoice voice;
+
     private final Object plugin;
     private final CommandManager commands;
     private final String version;
@@ -63,7 +86,8 @@ public final class CommandRegistrar {
 
     /** {@code mentions} completes the word being typed in a chat command's message, such as {@code @Al}. */
     public CommandRegistrar(Object plugin, ProxyServer proxy, String version,
-                            BiFunction<CommandSource, String, List<String>> mentions) {
+                            BiFunction<CommandSource, String, List<String>> mentions, GroupVoice voice) {
+        this.voice = voice;
         this.plugin = plugin;
         this.commands = proxy.getCommandManager();
         this.version = Objects.requireNonNull(version, "version");
@@ -99,6 +123,9 @@ public final class CommandRegistrar {
                     BrigadierCommand brigadier = spec.subcommands().isEmpty()
                             ? SyntaxCommands.brigadier(label, spec.syntax(), command, mentions)
                             : SyntaxCommands.brigadier(label, spec.subcommands(), name -> {
+                                if (command instanceof MoonbaseCommand root && name.equals("staff")) {
+                                    return root::staffAvailable;
+                                }
                                 String required = spec.permissions().getOrDefault(name, "");
                                 return required.isBlank() ? null : source -> source.hasPermission(required);
                             }, command, mentions);
@@ -152,8 +179,8 @@ public final class CommandRegistrar {
         add(specs, rootChildren, rootSyntax, "channel", "channel", Permissions.command("channel"),
                 channelCommand,
                 "/moonbase channel [channel] [player]",
-                "View or choose an active channel; targeting another player requires "
-                        + Permissions.CHANNEL_OTHERS + ".",
+                "View or choose an active channel. Targeting a player requires "
+                        + Permissions.CHANNEL_OTHERS + ". Use * for all visible players with " + Permissions.CHANNEL_ALL + ".",
                 "ch");
         add(specs, rootChildren, rootSyntax, "msg", "message", Permissions.command("message"),
                 new MessageCommand(proxy, chat, responses),
@@ -171,8 +198,8 @@ public final class CommandRegistrar {
                 "Send an action to your active chat channel.",
                 "action", "describe");
         add(specs, rootChildren, rootSyntax, "group", "group", Permissions.command("group"),
-                new GroupCommand(proxy, repository, chat, states, channels, access, responses),
-                "/moonbase group <create|list|join|invite|accept|leave|chat>",
+                new GroupCommand(proxy, repository, chat, states, channels, access, responses, config.utilities.settings().groupInviteMinutes(), network, voice),
+                "/moonbase group <create|list|mine|members|settings|voice|homes|home|sethome|delhome|tag|colour|switch|join|invite|invites|accept|decline|revoke|leave|chat|send|kick|ban|unban|bans|promote|demote|transfer|rename|privacy|password|listing|disband>",
                 "Create, browse, join, and manage chat groups.",
                 "party");
         SimpleCommand groupChat = invocation -> {
@@ -186,19 +213,18 @@ public final class CommandRegistrar {
                         dev.tkkr.moonbase.core.model.DenialReason.NOT_READY));
                 return;
             }
-            if (invocation.arguments().length == 0) {
-                var group = states.group(player.getUniqueId()).orElse(null);
-                if (group == null) {
-                    player.sendMessage(responses.message(ResponseKey.GROUP_NOT_MEMBER));
-                } else {
-                    states.setActiveGroup(player.getUniqueId(), group).whenComplete((ignored, error) ->
-                            player.sendMessage(error == null
-                                    ? responses.message(ResponseKey.CHANNEL_ACTIVE_SET,
-                                    ResponseService.text("channel", group.name()))
-                                    : responses.message(ResponseKey.CHANNEL_GROUP_SAVE_FAILED)));
-                }
+            var group = states.group(player.getUniqueId()).orElse(null);
+            if (group == null) {
+                player.sendMessage(responses.message(states.groups(player.getUniqueId()).isEmpty()
+                        ? ResponseKey.GROUP_NOT_MEMBER : ResponseKey.GROUP_NO_SELECTION));
+            } else if (invocation.arguments().length == 0) {
+                states.setActiveGroup(player.getUniqueId(), group).whenComplete((ignored, error) ->
+                        player.sendMessage(error == null
+                                ? responses.message(ResponseKey.CHANNEL_ACTIVE_SET,
+                                ResponseService.text("channel", group.name()))
+                                : responses.message(ResponseKey.CHANNEL_GROUP_SAVE_FAILED)));
             } else {
-                chat.group(player, String.join(" ", invocation.arguments()));
+                chat.group(player, group.id(), String.join(" ", invocation.arguments()));
             }
         };
         add(specs, rootChildren, rootSyntax, "groupchat", "groupchat", Permissions.command("groupchat"),
@@ -254,6 +280,37 @@ public final class CommandRegistrar {
                     channel.aliases().toArray(String[]::new));
         }
 
+        for (String panel : List.of("settings", "staff")) {
+            rootSyntax.put(panel, panel);
+            putRoot(rootChildren, new MoonbaseCommand.Child(panel, "",
+                    new SettingsCommand(panel.equals("staff"), network, repository, states, spies, access, config, responses, mail),
+                    new MoonbaseCommand.Help("/moonbase " + panel, panel.equals("staff")
+                            ? "Manage your staff controls." : "Manage your personal settings.", List.of())));
+        }
+        if (config.discord.botEnabled) {
+            specs.add(new CommandSpec("discord", Permissions.command("discord"), invocation -> {
+                var bridge = discord.get();
+                if (bridge == null) {
+                    invocation.source().sendMessage(responses.message(ResponseKey.DISCORD_UNAVAILABLE));
+                } else {
+                    bridge.linkCommand(invocation);
+                }
+            }, List.of(), "discord"));
+        }
+        for (String name : List.of("doctor", "network", "debug")) {
+            rootSyntax.put(name, name);
+            var diagnostic = new DiagnosticCommand(name, proxy, version, responses, states, repository, access, network,
+                    authority, () -> {
+                        var bridge = discord.get();
+                        return bridge == null ? null : bridge.health();
+                    }, directory);
+            var help = switch (name) {
+                case "doctor" -> new MoonbaseCommand.Help("/moonbase doctor", "Check storage, integrations and backend links.", List.of());
+                case "network" -> new MoonbaseCommand.Help("/moonbase network [page]", "Inspect backend reports and settings.", List.of());
+                default -> new MoonbaseCommand.Help("/moonbase debug <player>", "Inspect a visible player's routing and permissions.", List.of());
+            };
+            putRoot(rootChildren, new MoonbaseCommand.Child(name, Permissions.command(name), diagnostic, help));
+        }
         rootSyntax.put("reload", "reload");
         putRoot(rootChildren, new MoonbaseCommand.Child(
                 "reload",
@@ -266,7 +323,7 @@ public final class CommandRegistrar {
         LinkedHashMap<String, String> rootPermissions = new LinkedHashMap<>();
         rootChildren.values().forEach(child -> rootPermissions.put(child.name(), child.permission()));
         specs.add(new CommandSpec("moonbase", "", new MoonbaseCommand(
-                List.copyOf(rootChildren.values()), version, responses), List.of(), "moonbase",
+                List.copyOf(rootChildren.values()), version, responses, config.commandRestrictions.settings(), config.discord.botEnabled), List.of(), "moonbase",
                 java.util.Collections.unmodifiableMap(rootSyntax), Map.copyOf(rootPermissions)));
         return List.copyOf(specs);
     }

@@ -16,14 +16,36 @@ import java.util.UUID;
 /** Tracks time spent connected to a game server, splitting sessions on backend changes. */
 public final class PlayerActivity {
     public record View(UUID id, String name, String server, Instant lastSeen, boolean online,
-                       Map<String, Long> serverMillis, boolean hidden, View lastVisible) {
+                       Map<String, Long> serverMillis, boolean hidden, View lastVisible, Map<String, Long> days) {
+        public View {
+            days = days == null ? Map.of() : Map.copyOf(days);
+        }
+
+        public View(UUID id, String name, String server, Instant lastSeen, boolean online,
+                    Map<String, Long> serverMillis, boolean hidden, View lastVisible) {
+            this(id, name, server, lastSeen, online, serverMillis, hidden, lastVisible, Map.of());
+        }
+
         /** Returns only activity visible before vanish, or null if there was no public session. */
         public View offline() {
-            return hidden ? lastVisible : new View(id, name, server, lastSeen, false, serverMillis, false, null);
+            return hidden ? lastVisible : new View(id, name, server, lastSeen, false, serverMillis, false, null, days);
+        }
+
+        /** Select the logout record without exposing an online player's current backend. */
+        public View logout(boolean connected, boolean canSee) {
+            if (hidden && !canSee) return lastVisible;
+            return connected || online ? null : this;
         }
 
         public long totalMillis() {
-            return serverMillis.values().stream().mapToLong(Long::longValue).sum();
+            return millis(serverMillis, null);
+        }
+
+        /** A change in server name capitalization must not split the displayed playtime. */
+        public Map<String, Long> serverTotals() {
+            var totals = new java.util.TreeMap<String, Long>(String.CASE_INSENSITIVE_ORDER);
+            serverMillis.forEach((server, time) -> totals.merge(server, time, Long::sum));
+            return totals;
         }
     }
 
@@ -51,42 +73,73 @@ public final class PlayerActivity {
      * Returns a player's playtime on {@code server}, matched without regard to case, or in total when it is null.
      */
     public static long millis(View view, String server) {
-        if (server == null) {
-            return view.totalMillis();
-        }
-        return view.serverMillis().entrySet().stream().filter(entry -> entry.getKey().equalsIgnoreCase(server))
-                .mapToLong(Map.Entry::getValue).sum();
+        return millis(view.serverMillis(), server);
     }
 
-    /**
-     * Builds the leaderboard page starting at {@code offset} from {@code views}, ranking players with any playtime on
-     * {@code server}, or in total when it is null.
-     */
-    public static Ranking rank(java.util.Collection<View> views, String server, int offset, int limit, UUID self) {
-        Map<UUID, View> byId = new HashMap<>();
-        views.forEach(view -> byId.put(view.id(), view));
-        var order = byId.values().stream().map(view -> Map.entry(view.id(), millis(view, server)))
-                .filter(entry -> entry.getValue() > 0).sorted(LEADERBOARD).toList();
-        java.util.List<Ranked> page = new java.util.ArrayList<>();
-        Ranked own = null;
-        for (int index = 0; index < order.size(); index++) {
-            var entry = order.get(index);
-            Ranked ranked = new Ranked(index + 1, entry.getKey(), byId.get(entry.getKey()).name(), entry.getValue());
-            if (index >= offset && index < offset + limit) {
-                page.add(ranked);
-            }
-            if (entry.getKey().equals(self)) {
-                own = ranked;
-            }
+    private static long millis(Map<String, Long> totals, String server) {
+        long sum = 0;
+        for (var entry : totals.entrySet()) {
+            if (server == null || server.equalsIgnoreCase(entry.getKey())) sum += entry.getValue();
         }
-        String spelling = server == null ? null : byId.values().stream()
-                .flatMap(view -> view.serverMillis().keySet().stream())
-                .filter(name -> name.equalsIgnoreCase(server)).findFirst().orElse(server);
-        return new Ranking(spelling, order.size(), page, own);
+        return sum;
+    }
+
+    /** Builds a leaderboard from an existing collection of activity records. */
+    public static Ranking rank(java.util.Collection<View> views, String server, int offset, int limit, UUID self) {
+        var board = new Board(server, null);
+        views.forEach(board::add);
+        return board.page(offset, limit, self);
+    }
+
+    private static final class Board {
+        final Map<UUID, Long> scores = new HashMap<>();
+        final Map<UUID, String> names = new HashMap<>();
+        final PlaytimePeriod.Window window;
+        String server;
+
+        Board(String server, PlaytimePeriod.Window window) {
+            this.server = server;
+            this.window = window;
+        }
+
+        void add(View view) {
+            add(view.id(), view.name(), view.serverMillis(), view.days());
+        }
+
+        void add(UUID id, String name, Map<String, Long> totals, Map<String, Long> days) {
+            long score = window == null ? millis(totals, server) : window.millis(days);
+            if (score <= 0) {
+                scores.remove(id);
+                names.remove(id);
+                return;
+            }
+            if (scores.isEmpty() && server != null && window == null) {
+                server = totals.keySet().stream().filter(server::equalsIgnoreCase).findFirst().orElse(server);
+            }
+            scores.put(id, score);
+            names.put(id, name);
+        }
+
+        Ranking page(int offset, int limit, UUID self) {
+            var order = scores.entrySet().stream().sorted(LEADERBOARD).toList();
+            java.util.List<Ranked> page = new java.util.ArrayList<>();
+            Ranked own = null;
+            for (int index = 0; index < order.size(); index++) {
+                var entry = order.get(index);
+                boolean onPage = index >= offset && index - offset < limit;
+                boolean mine = entry.getKey().equals(self);
+                if (!onPage && !mine) continue;
+                Ranked ranked = new Ranked(index + 1, entry.getKey(), names.get(entry.getKey()), entry.getValue());
+                if (onPage) page.add(ranked);
+                if (mine) own = ranked;
+            }
+            return new Ranking(server, order.size(), page, own);
+        }
     }
 
     private static final class Entry {
         final Map<String, Long> totals = new HashMap<>();
+        final Map<String, Long> days = new HashMap<>();
         String name;
         String server;
         Instant lastSeen;
@@ -102,6 +155,7 @@ public final class PlayerActivity {
     private final Map<String, UUID> names = new HashMap<>();
     private final Object writeLock = new Object();
     private boolean dirty;
+    private Instant nextPrune = Instant.MIN;
 
     public PlayerActivity(Path file, Clock clock) throws IOException {
         this.file = file;
@@ -129,7 +183,9 @@ public final class PlayerActivity {
                     case "server" -> entry.server = value;
                     case "seen" -> entry.lastSeen = Instant.ofEpochMilli(Long.parseLong(value));
                     default -> {
-                        if (field.startsWith("time.")) {
+                        if (field.startsWith("day.")) {
+                            entry.days.put(java.time.LocalDate.parse(field.substring(4)).toString(), Long.parseLong(value));
+                        } else if (field.startsWith("time.")) {
                             long millis = Long.parseLong(value);
                             if (millis < 0) {
                                 throw new IllegalArgumentException("negative playtime");
@@ -146,11 +202,12 @@ public final class PlayerActivity {
                 Entry snapshot = snapshots.get(id);
                 if (snapshot != null) {
                     entry.lastVisible = new View(id, snapshot.name, snapshot.server, snapshot.lastSeen, false,
-                            Map.copyOf(snapshot.totals), false, null);
+                            Map.copyOf(snapshot.totals), false, null, snapshot.days);
                 }
                 names.merge(key(entry.name), id, (first, second) ->
                         entries.get(first).lastSeen.isAfter(entries.get(second).lastSeen) ? first : second);
             });
+            pruneDays(clock.instant());
         } catch (RuntimeException malformed) {
             throw new IOException("Unable to read player activity at " + file, malformed);
         }
@@ -189,8 +246,9 @@ public final class PlayerActivity {
         if (entry == null || entry.session == null || entry.hidden == hidden) {
             return;
         }
+        View current = find(id);
         entry.lastVisible = hidden ? new View(id, entry.name, entry.server, clock.instant(), false,
-                find(id).serverMillis(), false, null) : null;
+                current.serverMillis(), false, null, current.days()) : null;
         entry.hidden = hidden;
         dirty = true;
     }
@@ -211,17 +269,40 @@ public final class PlayerActivity {
         return find(names.get(key(name)));
     }
 
-    public synchronized View find(UUID id) {
-        Entry entry = entries.get(id);
-        if (entry == null) {
-            return null;
+    /** Prune inactive and frozen records too, at most once a UTC day. */
+    private void pruneDays(Instant now) {
+        if (now.isBefore(nextPrune)) return;
+        nextPrune = now.truncatedTo(java.time.temporal.ChronoUnit.DAYS).plus(Duration.ofDays(1));
+        String cutoff = PlaytimePeriod.oldestDay(now);
+        for (Entry entry : entries.values()) {
+            dirty |= entry.days.keySet().removeIf(day -> day.compareTo(cutoff) < 0);
+            View visible = entry.lastVisible;
+            if (visible == null || visible.days().isEmpty()) continue;
+            var days = new HashMap<>(visible.days());
+            if (days.keySet().removeIf(day -> day.compareTo(cutoff) < 0)) {
+                entry.lastVisible = new View(visible.id(), visible.name(), visible.server(), visible.lastSeen(),
+                        false, visible.serverMillis(), false, null, days);
+                dirty = true;
+            }
         }
+    }
+
+    public synchronized View find(UUID id) {
+        Instant now = clock.instant();
+        pruneDays(now);
+        Entry entry = entries.get(id);
+        return entry == null ? null : view(id, entry, now);
+    }
+
+    private static View view(UUID id, Entry entry, Instant now) {
         Map<String, Long> totals = new HashMap<>(entry.totals);
+        Map<String, Long> days = new HashMap<>(entry.days);
         boolean online = entry.started != null;
         if (online) {
-            totals.merge(entry.server, elapsed(entry, clock.instant()), Long::sum);
+            PlaytimePeriod.add(days, entry.started, now);
+            totals.merge(entry.server, PlaytimePeriod.elapsed(entry.started, now), Long::sum);
         }
-        return new View(id, entry.name, entry.server, entry.lastSeen, online, Map.copyOf(totals), entry.hidden, entry.lastVisible);
+        return new View(id, entry.name, entry.server, entry.lastSeen, online, Map.copyOf(totals), entry.hidden, entry.lastVisible, days);
     }
 
     /** Returns every recorded player, for importing this file into another store. */
@@ -230,8 +311,25 @@ public final class PlayerActivity {
     }
 
     /** Returns a page of the playtime leaderboard, including time from current sessions. */
-    public synchronized Ranking ranking(String server, int offset, int limit, UUID self) {
-        return rank(all(), server, offset, limit, self);
+    public Ranking ranking(String server, int offset, int limit, UUID self) {
+        Board board;
+        // Copy only the public name and requested total. Sorting needs no lock or per-player history.
+        synchronized (this) {
+            Instant now = clock.instant();
+            pruneDays(now);
+            PlaytimePeriod period = PlaytimePeriod.of(server);
+            board = new Board(server, period == null ? null : period.window(now));
+            entries.forEach((id, entry) -> {
+                if (entry.hidden) {
+                    if (entry.lastVisible != null) board.add(entry.lastVisible);
+                } else if (entry.started != null) {
+                    board.add(view(id, entry, now));
+                } else {
+                    board.add(id, entry.name, entry.totals, entry.days);
+                }
+            });
+        }
+        return board.page(offset, limit, self);
     }
 
     public void flush() throws IOException {
@@ -260,6 +358,7 @@ public final class PlayerActivity {
     }
 
     private synchronized Properties snapshot() {
+        pruneDays(clock.instant());
         if (!dirty && entries.values().stream().noneMatch(entry -> entry.started != null)) {
             return null;
         }
@@ -274,6 +373,7 @@ public final class PlayerActivity {
                     data.setProperty(id + ".visible.name", visible.name());
                     data.setProperty(id + ".visible.server", visible.server());
                     data.setProperty(id + ".visible.seen", Long.toString(visible.lastSeen().toEpochMilli()));
+                    visible.days().forEach((day, millis) -> data.setProperty(id + ".visible.day." + day, millis.toString()));
                     visible.serverMillis().forEach((server, millis) ->
                             data.setProperty(id + ".visible.time." + server, millis.toString()));
                 }
@@ -281,10 +381,15 @@ public final class PlayerActivity {
             data.setProperty(id + ".name", entry.name);
             data.setProperty(id + ".server", entry.server);
             data.setProperty(id + ".seen", Long.toString((online ? now : entry.lastSeen).toEpochMilli()));
+            Map<String, Long> days = new HashMap<>(entry.days);
+            if (online) {
+                PlaytimePeriod.add(days, entry.started, now);
+            }
+            days.forEach((day, millis) -> data.setProperty(id + ".day." + day, millis.toString()));
             entry.totals.forEach((server, millis) -> data.setProperty(id + ".time." + server, millis.toString()));
             if (online) {
                 data.setProperty(id + ".time." + entry.server,
-                        Long.toString(entry.totals.getOrDefault(entry.server, 0L) + elapsed(entry, now)));
+                        Long.toString(entry.totals.getOrDefault(entry.server, 0L) + PlaytimePeriod.elapsed(entry.started, now)));
             }
         });
         dirty = false;
@@ -315,12 +420,9 @@ public final class PlayerActivity {
 
     private static void settle(Entry entry, Instant now) {
         if (entry.started != null) {
-            entry.totals.merge(entry.server, elapsed(entry, now), Long::sum);
+            entry.totals.merge(entry.server, PlaytimePeriod.elapsed(entry.started, now), Long::sum);
+            PlaytimePeriod.add(entry.days, entry.started, now);
         }
-    }
-
-    private static long elapsed(Entry entry, Instant now) {
-        return Math.max(0, Duration.between(entry.started, now).toMillis());
     }
 
     private static String key(String name) {

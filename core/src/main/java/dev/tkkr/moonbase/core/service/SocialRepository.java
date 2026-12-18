@@ -1,8 +1,11 @@
 package dev.tkkr.moonbase.core.service;
 
 import dev.tkkr.moonbase.core.model.Group;
-import dev.tkkr.moonbase.core.model.GroupLeaveResult;
+import dev.tkkr.moonbase.core.model.GroupAction;
+import dev.tkkr.moonbase.core.model.GroupChange;
+import dev.tkkr.moonbase.core.model.GroupInvitation;
 import dev.tkkr.moonbase.core.model.GroupMembership;
+import dev.tkkr.moonbase.core.model.GroupRole;
 import dev.tkkr.moonbase.core.model.GroupVisibility;
 import dev.tkkr.moonbase.core.model.PlayerSettings;
 import dev.tkkr.moonbase.core.model.PlayerSocialState;
@@ -13,8 +16,8 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.CompletionStage;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
 
 public interface SocialRepository extends AutoCloseable {
     void setDefaultChannel(String defaultChannel);
@@ -26,19 +29,19 @@ public interface SocialRepository extends AutoCloseable {
             String defaultChannel
     ) {
         CompletionStage<PlayerSettings> settingsStage = settings(playerId, defaultChannel);
-        CompletionStage<Optional<GroupMembership>> membershipStage = groupForMember(playerId);
+        CompletionStage<List<GroupMembership>> membershipStage = memberships(playerId);
         CompletionStage<Set<UUID>> ignoredStage = ignoredPlayers(playerId);
-        CompletionStage<Set<UUID>> membersStage = membershipStage.thenCompose(membership ->
-                membership.isEmpty()
-                        ? CompletableFuture.completedFuture(Set.of())
-                        : groupMembers(membership.get().group().id()));
+        CompletionStage<Set<UUID>> membersStage = membershipStage.thenCompose(all -> all.stream()
+                .filter(m -> !m.inactive()).findFirst()
+                .map(m -> groupMembers(m.group().id()))
+                .orElseGet(() -> CompletableFuture.completedFuture(Set.of())));
         return settingsStage.thenCombine(membershipStage, StateParts::new)
                 .thenCombine(ignoredStage,
                         (parts, ignored) -> new StateParts(
-                                parts.settings(), parts.membership(), ignored))
+                                parts.settings(), parts.memberships(), ignored))
                 .thenCombine(membersStage,
                         (parts, members) -> new PlayerSocialState(
-                                parts.settings(), parts.membership(), parts.ignored(), members));
+                                parts.settings(), parts.memberships(), parts.ignored(), members));
     }
 
     default CompletionStage<PlayerSocialState> loadPlayerState(
@@ -57,14 +60,10 @@ public interface SocialRepository extends AutoCloseable {
     CompletionStage<Void> setActiveChannel(UUID playerId, String channelId);
 
     default CompletionStage<Void> setActiveGroupChannel(UUID playerId, UUID groupId) {
-        return groupForMember(playerId).thenCompose(membership -> {
-            if (membership.isEmpty() || !membership.get().group().id().equals(groupId)) {
-                return CompletableFuture.failedFuture(
-                        new IllegalArgumentException("Player is not in that group"));
-            }
-            return setActiveChannel(playerId, GroupChannels.id(groupId));
-        });
+        return selectGroup(playerId, groupId, true);
     }
+
+    CompletionStage<Void> selectGroup(UUID playerId, UUID groupId, boolean changeChannel);
 
     CompletionStage<Boolean> compareAndSetActiveChannel(
             UUID playerId,
@@ -85,11 +84,39 @@ public interface SocialRepository extends AutoCloseable {
 
     CompletionStage<List<Group>> listGroups(boolean includePrivate);
 
-    CompletionStage<Optional<GroupMembership>> groupForMember(UUID playerId);
+    CompletionStage<List<GroupMembership>> memberships(UUID playerId);
+
+    default CompletionStage<Optional<GroupMembership>> groupForMember(UUID playerId) {
+        return memberships(playerId).thenApply(all -> all.stream().filter(m -> !m.inactive()).findFirst());
+    }
+
+    CompletionStage<Map<UUID, GroupRole>> groupRoles(UUID groupId);
 
     CompletionStage<Set<UUID>> groupMembers(UUID groupId);
 
     CompletionStage<Set<UUID>> groupInvitees(UUID groupId, Instant now);
+
+    CompletionStage<Optional<UUID>> knownPlayer(String username);
+
+    default CompletionStage<GroupChange> changePrivacy(UUID actor, UUID groupId, GroupPrivacy privacy) {
+        return updateGroup(actor, groupId, privacy);
+    }
+
+    CompletionStage<GroupChange> updateGroup(UUID actor, UUID groupId, GroupUpdate change);
+
+    CompletionStage<List<GroupInvitation>> invitations(UUID player, Instant now);
+
+    CompletionStage<Void> declineInvite(UUID player, String groupName, Instant now);
+
+    CompletionStage<Boolean> invitesEnabled(UUID player);
+
+    CompletionStage<Map<String, Boolean>> preferences(UUID player);
+
+    CompletionStage<Void> setPreference(UUID player, String key, boolean enabled);
+
+    CompletionStage<Void> setInvitesEnabled(UUID player, boolean enabled);
+
+    CompletionStage<Set<UUID>> bannedPlayers(UUID groupId);
 
     CompletionStage<Void> invite(UUID groupId, UUID inviterId, UUID invitedId, Instant expiresAt);
 
@@ -103,7 +130,7 @@ public interface SocialRepository extends AutoCloseable {
             Instant now
     );
 
-    CompletionStage<GroupLeaveResult> leaveGroup(UUID playerId);
+    CompletionStage<GroupChange> manage(UUID actor, UUID groupId, GroupAction action, UUID target, String name);
 
     CompletionStage<Boolean> isIgnoring(UUID ownerId, UUID ignoredId);
 
@@ -117,11 +144,11 @@ public interface SocialRepository extends AutoCloseable {
 
     record StateParts(
             PlayerSettings settings,
-            Optional<GroupMembership> membership,
+            List<GroupMembership> memberships,
             Set<UUID> ignored
     ) {
-        StateParts(PlayerSettings settings, Optional<GroupMembership> membership) {
-            this(settings, membership, Set.of());
+        StateParts(PlayerSettings settings, List<GroupMembership> memberships) {
+            this(settings, memberships, Set.of());
         }
     }
 }

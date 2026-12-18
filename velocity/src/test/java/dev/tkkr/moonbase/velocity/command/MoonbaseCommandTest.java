@@ -77,6 +77,24 @@ class MoonbaseCommandTest {
     }
 
     @Test
+    void discordIsDiscoverableInHelpButCannotRunAsAMoonbaseSubcommand() throws Exception {
+        var messages = new ArrayList<Component>();
+        var source = capturingSource(messages, "moonbase.command.discord");
+        var root = new MoonbaseCommand(List.of(), "1.0", responses(),
+                dev.tkkr.moonbase.utility.CommandRestrictions.NONE, true);
+
+        assertEquals(List.of(), root.suggest(invocation(source, "moonbase", "disc")));
+        assertEquals(List.of("discord"), root.suggest(invocation(source, "moonbase", "help", "disc")));
+        assertEquals(List.of(), root.suggest(invocation(sourceWith(), "moonbase", "help", "disc")));
+        root.execute(invocation(source, "moonbase", "discord", "link"));
+        assertEquals("Moonbase » Invalid command.", plain(messages).getFirst());
+        messages.clear();
+        root.execute(invocation(source, "moonbase", "help", "discord"));
+        assertEquals("Moonbase » /discord", plain(messages).getFirst());
+        assertEquals("Moonbase » Usage: /discord [link|unlink]", plain(messages).get(2));
+    }
+
+    @Test
     void rootShowsOnlyVersionAndHelpPrompt() throws Exception {
         ArrayList<Component> messages = new ArrayList<>();
         MoonbaseCommand root = new MoonbaseCommand(List.of(

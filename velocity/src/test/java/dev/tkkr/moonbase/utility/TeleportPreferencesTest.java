@@ -13,6 +13,25 @@ class TeleportPreferencesTest {
     @TempDir Path directory;
 
     @Test
+    void trustedVisitorsCanOnlyComeToYouAndRespectAvailability() throws Exception {
+        var file = directory.resolve("preferences.properties");
+        UUID owner = UUID.randomUUID(), visitor = UUID.randomUUID();
+        var settings = new TeleportPreferences(file);
+        settings.trust(owner, visitor, true);
+        settings = new TeleportPreferences(file);
+        assertTrue(settings.get(owner).accepts(visitor, false));
+        assertFalse(settings.get(owner).accepts(visitor, true));
+        assertFalse(settings.get(visitor).accepts(owner, false));
+        assertFalse(settings.get(owner).accepts(UUID.randomUUID(), false));
+        settings.update(owner, false, false);
+        assertFalse(settings.get(owner).accepts(visitor, false));
+        settings.update(owner, false, true);
+        assertTrue(settings.get(owner).accepts(visitor, false));
+        settings.trust(owner, visitor, false);
+        assertTrue(new TeleportPreferences(file).all().isEmpty());
+    }
+
+    @Test
     void persistsIndependentTeleportAndAutoAcceptToggles() throws Exception {
         var file = directory.resolve("preferences.properties");
         UUID player = UUID.randomUUID();

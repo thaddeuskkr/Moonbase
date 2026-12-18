@@ -1,11 +1,11 @@
-package dev.tkkr.moonbase.velocity.delivery;
+package dev.tkkr.moonbase.utility;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-final class MentionMatcher {
+public final class MentionMatcher {
     private static final String NAME_START = "(?i)(?<![A-Za-z0-9_])";
     private static final String NAME_END = "(?![A-Za-z0-9_])";
 
@@ -13,14 +13,14 @@ final class MentionMatcher {
     private final boolean prefixHasAsciiLetters;
     private final Pattern prefixPattern;
 
-    MentionMatcher(String prefix) {
+    public MentionMatcher(String prefix) {
         this.prefix = prefix;
         this.prefixHasAsciiLetters = prefix.chars().anyMatch(value -> isAsciiLetter((char) value));
         // A lookahead preserves overlapping prefix positions, such as "@@" in "@@@Alex".
         this.prefixPattern = Pattern.compile(NAME_START + "(?=" + Pattern.quote(prefix) + ")");
     }
 
-    List<Integer> findNameStarts(String content) {
+    public List<Integer> findNameStarts(String content) {
         if (!prefixHasAsciiLetters && !content.contains(prefix)) {
             return List.of();
         }
@@ -35,7 +35,7 @@ final class MentionMatcher {
         return starts;
     }
 
-    static boolean matchesName(String content, List<Integer> starts, String username) {
+    public static boolean matchesName(String content, List<Integer> starts, String username) {
         for (int start : starts) {
             int end = start + username.length();
             if (end <= content.length()
@@ -47,7 +47,7 @@ final class MentionMatcher {
         return false;
     }
 
-    Pattern highlightPattern(String username) {
+    public Pattern highlightPattern(String username) {
         return Pattern.compile(NAME_START + Pattern.quote(prefix + username) + NAME_END);
     }
 

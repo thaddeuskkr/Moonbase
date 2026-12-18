@@ -30,7 +30,6 @@ public final class MoonbaseFabricMod implements DedicatedServerModInitializer {
             MinecraftUtilities.joined(handler.getPlayer());
         });
         ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> {
-            MinecraftVanish.disconnected(handler.getPlayer());
             MinecraftUtilities.disconnect(handler.getPlayer());
         });
         if (BackendLink.configured()) {

@@ -1,16 +1,16 @@
 {
-  "velocity": {"label": "Velocity", "jar": "Moonbase-Velocity", "loaders": ["velocity"], "gameVersions": ["26.1", "26.1.1", "26.1.2", "26.2", "26.3", "26.4"], "required": ["luckperms", "libertybans"], "optional": ["miniplaceholders", "packetevents", "tab-was-taken"]},
-  "paper-platform": {"label": "Paper and Purpur 26.1.1+", "jar": "Moonbase-Paper", "loaders": ["paper", "purpur"], "gameVersions": ["26.1.1", "26.1.2", "26.2", "26.3", "26.4"], "optional": ["luckperms"]},
+  "velocity": {"label": "Velocity", "jar": "Moonbase-Velocity", "loaders": ["velocity"], "gameVersions": ["26.1", "26.1.1", "26.1.2", "26.2", "26.3", "26.4", "26.4.1"], "required": ["luckperms", "libertybans"], "optional": ["miniplaceholders", "packetevents", "tab-was-taken"]},
+  "paper-platform": {"label": "Paper and Purpur 26.1.1+", "jar": "Moonbase-Paper", "loaders": ["paper", "purpur"], "gameVersions": ["26.1.1", "26.1.2", "26.2", "26.3", "26.4", "26.4.1"], "optional": ["luckperms"]},
   "fabric-26.1": {"label": "Fabric 26.1.x", "jar": "Moonbase-Fabric-26.1", "loaders": ["fabric"], "gameVersions": ["26.1", "26.1.1", "26.1.2"], "required": ["fabric-api"], "optional": ["luckperms"]},
   "fabric-26.2": {"label": "Fabric 26.2.x", "jar": "Moonbase-Fabric-26.2", "loaders": ["fabric"], "gameVersions": ["26.2"], "required": ["fabric-api"], "optional": ["luckperms"]},
   "fabric-26.3": {"label": "Fabric 26.3.x", "jar": "Moonbase-Fabric-26.3", "loaders": ["fabric"], "gameVersions": ["26.3"], "required": ["fabric-api"], "optional": ["luckperms"]},
-  "fabric-26.4": {"label": "Fabric 26.4.x", "jar": "Moonbase-Fabric-26.4", "loaders": ["fabric"], "gameVersions": ["26.4"], "required": ["fabric-api"], "optional": ["luckperms"]},
+  "fabric-26.4": {"label": "Fabric 26.4.x", "jar": "Moonbase-Fabric-26.4", "loaders": ["fabric"], "gameVersions": ["26.4", "26.4.1"], "required": ["fabric-api"], "optional": ["luckperms"]},
   "forge-26.1": {"label": "Forge 26.1.x", "jar": "Moonbase-Forge-26.1", "loaders": ["forge"], "gameVersions": ["26.1", "26.1.1", "26.1.2"], "optional": ["luckperms", "proxy-compatible-forge"]},
   "forge-26.2": {"label": "Forge 26.2.x", "jar": "Moonbase-Forge-26.2", "loaders": ["forge"], "gameVersions": ["26.2"], "optional": ["luckperms", "proxy-compatible-forge"]},
   "forge-26.3": {"label": "Forge 26.3.x", "jar": "Moonbase-Forge-26.3", "loaders": ["forge"], "gameVersions": ["26.3"], "optional": ["luckperms", "proxy-compatible-forge"]},
-  "forge-26.4": {"label": "Forge 26.4.x", "jar": "Moonbase-Forge-26.4", "loaders": ["forge"], "gameVersions": ["26.4"], "optional": ["luckperms", "proxy-compatible-forge"]},
+  "forge-26.4": {"label": "Forge 26.4.x", "jar": "Moonbase-Forge-26.4", "loaders": ["forge"], "gameVersions": ["26.4", "26.4.1"], "optional": ["luckperms", "proxy-compatible-forge"]},
   "neoforge-26.1": {"label": "NeoForge 26.1.x", "jar": "Moonbase-NeoForge-26.1", "loaders": ["neoforge"], "gameVersions": ["26.1", "26.1.1", "26.1.2"], "optional": ["luckperms"]},
   "neoforge-26.2": {"label": "NeoForge 26.2.x", "jar": "Moonbase-NeoForge-26.2", "loaders": ["neoforge"], "gameVersions": ["26.2"], "optional": ["luckperms"]},
   "neoforge-26.3": {"label": "NeoForge 26.3.x", "jar": "Moonbase-NeoForge-26.3", "loaders": ["neoforge"], "gameVersions": ["26.3"], "optional": ["luckperms"]},
-  "neoforge-26.4": {"label": "NeoForge 26.4.x", "jar": "Moonbase-NeoForge-26.4", "loaders": ["neoforge"], "gameVersions": ["26.4"], "optional": ["luckperms"]}
+  "neoforge-26.4": {"label": "NeoForge 26.4.x", "jar": "Moonbase-NeoForge-26.4", "loaders": ["neoforge"], "gameVersions": ["26.4", "26.4.1"], "optional": ["luckperms"]}
 }

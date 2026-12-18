@@ -5,6 +5,7 @@ import dev.tkkr.moonbase.link.MoonbaseLog;
 import dev.tkkr.moonbase.link.BackendLink;
 import dev.tkkr.moonbase.link.BackendActions;
 import dev.tkkr.moonbase.utility.UtilityCommands;
+import dev.tkkr.moonbase.utility.PlayerStats;
 import dev.tkkr.moonbase.utility.CommandSyntax;
 import dev.tkkr.moonbase.utility.CommandTree;
 import dev.tkkr.moonbase.utility.StandaloneChat;
@@ -19,8 +20,13 @@ import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.component.DataComponents;
+import net.minecraft.network.protocol.game.ClientboundRemoveMobEffectPacket;
+import net.minecraft.network.protocol.game.ClientboundUpdateMobEffectPacket;
 import net.minecraft.stats.Stats;
+import net.minecraft.world.effect.MobEffectInstance;
+import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.LightningBolt;
 import net.minecraft.world.inventory.CartographyTableMenu;
 import net.minecraft.world.inventory.LoomMenu;
 import net.minecraft.world.inventory.SmithingMenu;
@@ -68,6 +74,7 @@ import java.util.UUID;
 
 public final class MinecraftUtilities implements UtilityCommands.Platform<ServerPlayer>, AutoCloseable {
     private static MinecraftUtilities runtime;
+    private Runnable unregisterTab = () -> { };
     /** Whether parse contexts carry the command source, as Moonbase's command mixins arrange on Forge and NeoForge. */
     private static volatile boolean sourceContexts;
     private java.util.function.Function<Class<?>, java.util.Collection<String>> modsOf;
@@ -84,10 +91,15 @@ public final class MinecraftUtilities implements UtilityCommands.Platform<Server
         this.link = link;
         commands = new UtilityCommands<>(this, link::settings, directory, link.networked(), Clock.systemUTC(), logger);
         chat = link.networked() ? null
-                : new StandaloneChat<>(this, link, directory, Clock.systemUTC(), logger, commands::known);
-        checkpoints = link.networked() ? null : java.util.concurrent.Executors.newSingleThreadScheduledExecutor(task ->
+                : new StandaloneChat<>(this, link, directory, Clock.systemUTC(), logger, commands::known, commands);
+        checkpoints = java.util.concurrent.Executors.newSingleThreadScheduledExecutor(task ->
                 Thread.ofPlatform().name("Moonbase activity checkpoint").daemon().unstarted(task));
-        if (checkpoints != null) {
+        checkpoints.scheduleWithFixedDelay(() -> server.execute(() -> {
+            if (runtime == this) {
+                commands.samplePlayers((player, sample) -> sendAction.accept(player, SignedInput.presence(player, sample)));
+            }
+        }), 1, 3, java.util.concurrent.TimeUnit.SECONDS);
+        if (!link.networked()) {
             checkpoints.scheduleWithFixedDelay(() -> {
                 commands.checkpointActivity();
                 chat.checkpoint();
@@ -123,6 +135,15 @@ public final class MinecraftUtilities implements UtilityCommands.Platform<Server
             runtime.modsOf = modsOf;
             runtime.sendAction = sendAction;
             PlasmoVoiceVanish.start(logger);
+            if (!link.networked() && modVersion.apply("tab") != null) {
+                // TAB also initializes in the server-starting event. Its listener may follow Moonbase's.
+                MinecraftUtilities game = runtime;
+                game.schedule(1000, () -> {
+                    if (runtime == game) {
+                        game.unregisterTab = dev.tkkr.moonbase.utility.TabAfk.register(game.commands::away, logger::warn);
+                    }
+                });
+            }
         } catch (IOException | RuntimeException error) {
             if (link != null) {
                 link.close();
@@ -146,7 +167,7 @@ public final class MinecraftUtilities implements UtilityCommands.Platform<Server
 
     /** Reports whether arriving players stay hidden until the proxy says whether they are vanished. */
     static boolean holdsArrivals() {
-        return runtime != null && runtime.link.networked() && runtime.link.settings().utilitiesEnabled();
+        return runtime != null && runtime.link.holdsArrivals();
     }
 
     /** Runs {@code task} on the server thread after {@code millis} milliseconds, while Moonbase is running. */
@@ -154,6 +175,21 @@ public final class MinecraftUtilities implements UtilityCommands.Platform<Server
         if (runtime != null) {
             runtime.schedule(millis, task);
         }
+    }
+
+    @Override
+    public void mentionSound(ServerPlayer player) {
+        player.connection.send(new net.minecraft.network.protocol.game.ClientboundSoundPacket(
+                net.minecraft.sounds.SoundEvents.NOTE_BLOCK_PLING, net.minecraft.sounds.SoundSource.PLAYERS,
+                player.getX(), player.getY(), player.getZ(), 1f, 1f, System.nanoTime()));
+    }
+
+    public static boolean receives(ServerPlayer player, String key) {
+        var game = runtime;
+        if (game == null) {
+            return true;
+        }
+        return game.chat == null ? game.commands.receives(player.getUUID(), key) : game.chat.receives(player.getUUID(), key);
     }
 
     public static void joined(ServerPlayer player) {
@@ -178,6 +214,13 @@ public final class MinecraftUtilities implements UtilityCommands.Platform<Server
         }
     }
 
+    static void publicAdvancement(ServerPlayer player, Component message) {
+        if (runtime != null && player != null && runtime.link.settings().relayAdvancements()
+                && !MinecraftVanish.concealed(player.getUUID())) {
+            runtime.sendAction.accept(player, SignedInput.advancement(player, message.getString()));
+        }
+    }
+
     public static void publicDeath(ServerPlayer victim, Component message) {
         if (runtime != null && runtime.link.settings().relayDeaths()
                 && !MinecraftVanish.concealed(victim.getUUID()) && MinecraftVanish.hiddenNamed(message).isEmpty()) {
@@ -192,12 +235,16 @@ public final class MinecraftUtilities implements UtilityCommands.Platform<Server
     }
 
     public static void disconnect(ServerPlayer player) {
-        SignedInput.disconnect(player.getUUID());
-        if (runtime != null) {
-            runtime.commands.disconnected(player);
-            if (runtime.chat != null) {
-                runtime.chat.disconnected(player);
+        try {
+            SignedInput.disconnect(player.getUUID());
+            if (runtime != null) {
+                runtime.commands.disconnected(player);
+                if (runtime.chat != null) {
+                    runtime.chat.disconnected(player);
+                }
             }
+        } finally {
+            MinecraftVanish.disconnected(player);
         }
     }
 
@@ -246,7 +293,7 @@ public final class MinecraftUtilities implements UtilityCommands.Platform<Server
         }
     }
 
-    /** The standalone aliases, read from {@code config.properties} when commands register before Moonbase starts. */
+    /** The standalone aliases, read from {@code config.yml} when commands register before Moonbase starts. */
     private static dev.tkkr.moonbase.utility.CommandAliases standaloneAliases() {
         MinecraftUtilities game = runtime;
         if (game != null) {
@@ -332,8 +379,15 @@ public final class MinecraftUtilities implements UtilityCommands.Platform<Server
                         && runtime.link.settings().available(name) && runtime.allowed(player, ChatCommandNames.COMMANDS.contains(name) ? StandaloneChat.permission(name)
                         : "moonbase.command." + UtilityCommands.canonical(name))))
                 .executes(context -> execute(context.getSource(), name, new String[0]));
-        CommandTree.attach(literal, name, arguments, null, values(name),
-                (context, args) -> execute(context.getSource(), name, args));
+        if (name.equals("moonbase")) {
+            CommandTree.attachSubcommands(literal, CommandSyntax.subcommands(name), arguments,
+                    child -> StandaloneChat.restrictedChild(child) ? wrap.apply(source -> source.getEntity() instanceof ServerPlayer player
+                            && runtime != null && runtime.chat != null && runtime.chat.childAvailable(player, child)) : null,
+                    values(name), (context, args) -> execute(context.getSource(), name, args));
+        } else {
+            CommandTree.attach(literal, name, arguments, null, values(name),
+                    (context, args) -> execute(context.getSource(), name, args));
+        }
         dispatcher.register(literal);
     }
 
@@ -359,9 +413,12 @@ public final class MinecraftUtilities implements UtilityCommands.Platform<Server
             case ENCHANTMENT -> game.server.registryAccess().lookupOrThrow(Registries.ENCHANTMENT).keySet().stream()
                     .map(Identifier::toString).sorted().forEach(values::add);
             case WORLD -> game.server.getAllLevels().forEach(level -> values.add(level.dimension().identifier().toString()));
-            case GROUP -> {
+            case GROUP_PLAYER -> {
+                if (game.chat != null) values.addAll(game.chat.groupTargets(player, typed.getLast()));
+            }
+            case GROUP, CHANNEL -> {
                 if (game.chat != null) {
-                    values.addAll(game.chat.groupNames(player));
+                    values.addAll(game.chat.groupSuggestions(player, slot.name()));
                 }
             }
             default -> {
@@ -450,8 +507,10 @@ public final class MinecraftUtilities implements UtilityCommands.Platform<Server
             return null;
         }
         return switch (type) {
+            case POWERTOOL_RUN -> game.runPowerTool(player, value) ? "" : null;
             case COMMAND -> !checkPermission(player, "moonbase.sudo.exempt", false) && game.command(player, value) ? "" : null;
             case VANISH -> {
+                if (Boolean.parseBoolean(value)) game.commands.beforeVanish(player);
                 MinecraftVanish.setVanished(player, Boolean.parseBoolean(value));
                 yield "";
             }
@@ -461,6 +520,20 @@ public final class MinecraftUtilities implements UtilityCommands.Platform<Server
 
     @Override public UUID id(ServerPlayer player) { return player.getUUID(); }
     @Override public String name(ServerPlayer player) { return player.getGameProfile().name(); }
+    @Override
+    public long idleMillis(ServerPlayer player) {
+        return net.minecraft.util.Util.getMillis() - player.getLastActionTime();
+    }
+
+    @Override
+    public PlayerStats stats(ServerPlayer player) {
+        var stats = player.getStats();
+        long centimetres = (long) stats.getValue(Stats.CUSTOM, Stats.WALK_ONE_CM)
+                + stats.getValue(Stats.CUSTOM, Stats.SPRINT_ONE_CM) + stats.getValue(Stats.CUSTOM, Stats.CROUCH_ONE_CM);
+        return new PlayerStats(stats.getValue(Stats.CUSTOM, Stats.DEATHS), stats.getValue(Stats.CUSTOM, Stats.PLAYER_KILLS),
+                stats.getValue(Stats.CUSTOM, Stats.MOB_KILLS), centimetres / 100, stats.getValue(Stats.CUSTOM, Stats.JUMP));
+    }
+
     @Override public int ping(ServerPlayer player) { return player.connection.latency(); }
     @Override public int seaLevel(ServerPlayer player) { return player.level().getSeaLevel(); }
     @Override public int experienceLevel(ServerPlayer player) { return player.experienceLevel; }
@@ -471,6 +544,9 @@ public final class MinecraftUtilities implements UtilityCommands.Platform<Server
 
     @Override
     public boolean allowed(ServerPlayer player, String permission) {
+        if (UtilityCommands.VANISH_SEE.equals(permission) || UtilityCommands.VANISH_JOIN.equals(permission)) {
+            return checkPermission(player, permission, false);
+        }
         return checkPermission(player, permission,
                 UtilityDefaults.isPublic(permission) || StandaloneChat.publiclyAvailable(permission)
                 || (!permission.equals("moonbase.socialspy.default") && server.getPlayerList().isOp(new NameAndId(player.getGameProfile()))));
@@ -833,13 +909,14 @@ public final class MinecraftUtilities implements UtilityCommands.Platform<Server
         }
     }
 
-    private static boolean strike(net.minecraft.server.level.ServerLevel level, net.minecraft.world.phys.Vec3 at) {
-        // Looked up by ID because 26.4 moved the LIGHTNING_BOLT constant from EntityType to EntityTypes.
+    private static boolean strike(net.minecraft.server.level.ServerLevel level, net.minecraft.world.phys.Vec3 at, boolean visualOnly) {
+        // Looked up by ID because 26.2 moved the LIGHTNING_BOLT constant from EntityType to EntityTypes.
         var bolt = BuiltInRegistries.ENTITY_TYPE.getValue(Identifier.withDefaultNamespace("lightning_bolt"))
                 .create(level, net.minecraft.world.entity.EntitySpawnReason.COMMAND);
-        if (bolt == null) {
+        if (!(bolt instanceof LightningBolt lightning)) {
             return false;
         }
+        lightning.setVisualOnly(visualOnly);
         bolt.snapTo(at);
         return level.addFreshEntity(bolt);
     }
@@ -878,13 +955,19 @@ public final class MinecraftUtilities implements UtilityCommands.Platform<Server
             }
             case "extinguish" -> player.clearFire();
             case "lightning" -> {
-                return strike(player.level(), player.position());
+                if (!strike(player.level(), player.position(), true)) {
+                    return false;
+                }
+                player.hurtServer(player.level(), player.damageSources().lightningBolt(), UtilityCommands.LIGHTNING_DAMAGE);
+            }
+            case "kittycannon" -> {
+                return CannonKitten.launch(player);
             }
             case "lightning-sight" -> {
                 var eye = player.getEyePosition();
                 var hit = player.level().clip(new ClipContext(eye, eye.add(player.getLookAngle().scale(128)),
                         ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player));
-                return hit.getType() == HitResult.Type.BLOCK && strike(player.level(), hit.getLocation());
+                return hit.getType() == HitResult.Type.BLOCK && strike(player.level(), hit.getLocation(), false);
             }
             case "hover" -> {
                 var abilities = player.getAbilities();
@@ -946,6 +1029,18 @@ public final class MinecraftUtilities implements UtilityCommands.Platform<Server
     }
 
     @Override
+    public void fullbright(ServerPlayer player, boolean enabled) {
+        MobEffectInstance effect = enabled
+                ? new MobEffectInstance(MobEffects.NIGHT_VISION, MobEffectInstance.INFINITE_DURATION, 0, false, false, false)
+                : player.getEffect(MobEffects.NIGHT_VISION);
+        if (effect == null) {
+            player.connection.send(new ClientboundRemoveMobEffectPacket(player.getId(), MobEffects.NIGHT_VISION));
+        } else {
+            player.connection.send(new ClientboundUpdateMobEffectPacket(player.getId(), effect, true));
+        }
+    }
+
+    @Override
     public boolean ability(ServerPlayer player, String ability) {
         return ability.equals("fly") ? player.getAbilities().mayfly : PlayerState.invulnerable(player);
     }
@@ -983,6 +1078,18 @@ public final class MinecraftUtilities implements UtilityCommands.Platform<Server
         return item instanceof BlockItem ? BuiltInRegistries.ITEM.getKey(item).toString() : null;
     }
 
+    public static boolean usePowerTool(ServerPlayer player) {
+        MinecraftUtilities game = runtime;
+        return game != null && !player.isSpectator() && player.isAlive() && game.commands.usePowerTool(player,
+                command -> game.runPowerTool(player, command),
+                item -> game.sendAction.accept(player, SignedInput.powerTool(player, item)));
+    }
+
+    private boolean runPowerTool(ServerPlayer player, String command) {
+        // Vanilla strips one slash. Preserve roots such as /wand from a binding of //wand.
+        return !refuseCommand(player, command) && command(player, "/" + command);
+    }
+
     public static boolean isUnlimited(ServerPlayer player, ItemStack stack) {
         MinecraftUtilities game = runtime;
         return game != null && stack.getItem() instanceof BlockItem && stack.getComponentsPatch().isEmpty()
@@ -1006,7 +1113,13 @@ public final class MinecraftUtilities implements UtilityCommands.Platform<Server
 
     @Override
     public boolean vanish(ServerPlayer player) {
+        if (chat != null && !vanished(player)) chat.vanished(player);
         return MinecraftVanish.toggle(player);
+    }
+
+    @Override
+    public boolean concealed(ServerPlayer player) {
+        return MinecraftVanish.concealed(player.getUUID());
     }
 
     @Override
@@ -1037,12 +1150,11 @@ public final class MinecraftUtilities implements UtilityCommands.Platform<Server
 
     @Override
     public void close() {
-        if (checkpoints != null) {
-            checkpoints.shutdown();
-        }
+        unregisterTab.run();
+        checkpoints.shutdown();
         players().forEach(commands::disconnected);
         if (chat != null) {
-            chat.checkpoint();
+            chat.close();
         }
         commands.close();
         link.close();

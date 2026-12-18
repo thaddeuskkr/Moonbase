@@ -1,9 +1,11 @@
 package dev.tkkr.moonbase.core.service;
 
 import dev.tkkr.moonbase.core.model.Group;
+import dev.tkkr.moonbase.core.model.GroupAction;
+import dev.tkkr.moonbase.core.model.GroupChange;
 import dev.tkkr.moonbase.core.model.GroupException;
 import dev.tkkr.moonbase.core.model.GroupFailure;
-import dev.tkkr.moonbase.core.model.GroupLeaveResult;
+import dev.tkkr.moonbase.core.model.GroupInvitation;
 import dev.tkkr.moonbase.core.model.GroupMembership;
 import dev.tkkr.moonbase.core.model.GroupRole;
 import dev.tkkr.moonbase.core.model.GroupVisibility;
@@ -11,6 +13,8 @@ import dev.tkkr.moonbase.core.model.PlayerSettings;
 
 import java.time.Instant;
 import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -31,7 +35,10 @@ public class InMemorySocialRepository implements SocialRepository {
     private final Map<UUID, String> knownPlayerNames = new ConcurrentHashMap<>();
     private final Map<UUID, StoredGroup> groups = new ConcurrentHashMap<>();
     private final Map<String, UUID> groupNames = new ConcurrentHashMap<>();
-    private final Map<UUID, GroupMembership> memberships = new ConcurrentHashMap<>();
+    private final Map<UUID, Map<UUID, GroupMembership>> memberships = new HashMap<>();
+    private final Map<UUID, Map<String, Boolean>> preferences = new HashMap<>();
+    private final Set<UUID> invitesDisabled = new HashSet<>();
+    private final Map<UUID, Set<UUID>> bans = new HashMap<>();
     private final Map<String, Invite> invites = new ConcurrentHashMap<>();
     private final Map<UUID, Set<UUID>> ignores = new ConcurrentHashMap<>();
     private final GroupPasswords.Attempts passwords = new GroupPasswords.Attempts();
@@ -39,18 +46,25 @@ public class InMemorySocialRepository implements SocialRepository {
     private long revision;
 
     protected record Snapshot(long revision, Map<UUID, PlayerSettings> settings, Map<UUID, String> names,
-                              Map<UUID, StoredGroup> groups, Map<UUID, GroupMembership> memberships,
-                              Map<String, Invite> invites, Map<UUID, Set<UUID>> ignores) {
+                              Map<UUID, StoredGroup> groups, Map<String, GroupMembership> memberships,
+                              Map<String, Invite> invites, Map<UUID, Set<UUID>> ignores,
+                              Set<UUID> invitesDisabled, Map<UUID, Set<UUID>> bans,
+                              Map<UUID, Map<String, Boolean>> preferences) {
     }
 
     protected synchronized Snapshot snapshotAfter(long saved) {
         if (saved == revision) {
             return null;
         }
-        Map<UUID, Set<UUID>> ignoredPlayers = new java.util.HashMap<>();
+        Map<UUID, Set<UUID>> ignoredPlayers = new HashMap<>();
         ignores.forEach((owner, players) -> ignoredPlayers.put(owner, Set.copyOf(players)));
+        Map<String, GroupMembership> savedMembers = new HashMap<>();
+        memberships.forEach((player, all) -> all.forEach((group, m) -> savedMembers.put(player + ":" + group, m)));
+        Map<UUID, Set<UUID>> savedBans = new HashMap<>();
+        bans.forEach((group, players) -> savedBans.put(group, Set.copyOf(players)));
         return new Snapshot(revision, Map.copyOf(settings), Map.copyOf(knownPlayerNames), Map.copyOf(groups),
-                Map.copyOf(memberships), Map.copyOf(invites), Map.copyOf(ignoredPlayers));
+                Map.copyOf(savedMembers), Map.copyOf(invites), Map.copyOf(ignoredPlayers),
+                Set.copyOf(invitesDisabled), Map.copyOf(savedBans), Map.copyOf(preferences));
     }
 
     protected synchronized void restore(Snapshot snapshot) {
@@ -58,9 +72,18 @@ public class InMemorySocialRepository implements SocialRepository {
         knownPlayerNames.putAll(snapshot.names());
         groups.putAll(snapshot.groups());
         groups.forEach((id, stored) -> groupNames.put(stored.group().normalizedName(), id));
-        memberships.putAll(snapshot.memberships());
+        snapshot.memberships().values().forEach(this::putMember);
         invites.putAll(snapshot.invites());
         ignores.putAll(snapshot.ignores());
+        if (snapshot.preferences() != null) {
+            snapshot.preferences().forEach((id, values) -> preferences.put(id, Map.copyOf(values)));
+        }
+        if (snapshot.invitesDisabled() != null) {
+            invitesDisabled.addAll(snapshot.invitesDisabled());
+        }
+        if (snapshot.bans() != null) {
+            snapshot.bans().forEach((group, players) -> bans.put(group, new HashSet<>(players)));
+        }
         revision = snapshot.revision();
     }
 
@@ -95,7 +118,7 @@ public class InMemorySocialRepository implements SocialRepository {
 
     @Override
     public CompletionStage<Map<UUID, String>> playerNames(Set<UUID> playerIds) {
-        Map<UUID, String> result = new java.util.HashMap<>();
+        Map<UUID, String> result = new HashMap<>();
         playerIds.forEach(playerId -> {
             String username = knownPlayerNames.get(playerId);
             if (username != null) {
@@ -114,15 +137,16 @@ public class InMemorySocialRepository implements SocialRepository {
     }
 
     @Override
-    public synchronized CompletionStage<Void> setActiveGroupChannel(UUID playerId, UUID groupId) {
-        GroupMembership membership = memberships.get(playerId);
-        if (membership == null || !membership.group().id().equals(groupId)) {
-            return CompletableFuture.failedFuture(
-                    new IllegalArgumentException("Player is not in that group"));
+    public synchronized CompletionStage<Void> selectGroup(UUID playerId, UUID groupId, boolean changeChannel) {
+        Map<UUID, GroupMembership> all = memberships.get(playerId);
+        if (all == null || !all.containsKey(groupId)) {
+            return failed(GroupFailure.NOT_MEMBER, "You are not in that group.");
         }
-        settings.compute(playerId, (id, previous) -> new PlayerSettings(
-                id, GroupChannels.id(groupId),
-                previous == null || previous.directMessagesEnabled()));
+        all.replaceAll((id, m) -> new GroupMembership(m.group(), playerId, m.role(), !id.equals(groupId)));
+        PlayerSettings previous = settings.get(playerId);
+        if (changeChannel || previous != null && GroupChannels.groupId(previous.activeChannel()).isPresent()) {
+            setActiveChannel(playerId, GroupChannels.id(groupId));
+        }
         revision++;
         return completed(null);
     }
@@ -160,19 +184,21 @@ public class InMemorySocialRepository implements SocialRepository {
             GroupVisibility visibility,
             String password
     ) {
-        if (memberships.containsKey(ownerId)) {
-            return failed(GroupFailure.ALREADY_MEMBER, "Player is already in a group");
+        try {
+            GroupAction.checkCapacity(all(ownerId), true, true);
+        } catch (GroupException error) {
+            return CompletableFuture.failedFuture(error);
         }
         String normalizedName = GroupNames.normalize(name);
         if (groupNames.containsKey(normalizedName)) {
             return failed(GroupFailure.NAME_TAKEN, "A group with that name already exists");
         }
-        String passwordHash = visibility == GroupVisibility.PRIVATE ? GroupPasswords.hash(password) : null;
+        String passwordHash = visibility.requiresPassword() ? GroupPasswords.hash(password) : null;
         Group group = new Group(UUID.randomUUID(), name, normalizedName, ownerId, visibility,
                 passwordHash != null);
         groups.put(group.id(), new StoredGroup(group, passwordHash));
         groupNames.put(normalizedName, group.id());
-        memberships.put(ownerId, new GroupMembership(group, ownerId, GroupRole.OWNER));
+        putMember(new GroupMembership(group, ownerId, GroupRole.OWNER, hasSelection(ownerId)));
         revision++;
         return completed(group);
     }
@@ -187,22 +213,133 @@ public class InMemorySocialRepository implements SocialRepository {
     public CompletionStage<List<Group>> listGroups(boolean includePrivate) {
         return completed(groups.values().stream()
                 .map(StoredGroup::group)
-                .filter(group -> includePrivate || group.visibility() == GroupVisibility.PUBLIC)
+                .filter(group -> includePrivate || group.visibility().listed())
                 .sorted(Comparator.comparing(Group::normalizedName))
                 .toList());
     }
 
-    @Override
-    public CompletionStage<Optional<GroupMembership>> groupForMember(UUID playerId) {
-        return completed(Optional.ofNullable(memberships.get(playerId)));
+    private void putMember(GroupMembership member) {
+        memberships.computeIfAbsent(member.memberId(), ignored -> new HashMap<>())
+                .put(member.group().id(), member);
+    }
+
+    private List<GroupMembership> all(UUID player) {
+        return List.copyOf(memberships.getOrDefault(player, Map.of()).values());
+    }
+
+    private boolean hasSelection(UUID player) {
+        return all(player).stream().anyMatch(m -> !m.inactive());
     }
 
     @Override
-    public CompletionStage<Set<UUID>> groupMembers(UUID groupId) {
-        return completed(memberships.values().stream()
-                .filter(membership -> membership.group().id().equals(groupId))
-                .map(GroupMembership::memberId)
-                .collect(java.util.stream.Collectors.toUnmodifiableSet()));
+    public synchronized CompletionStage<List<GroupMembership>> memberships(UUID player) {
+        return completed(all(player));
+    }
+
+    private Map<UUID, GroupRole> roles(UUID groupId) {
+        Map<UUID, GroupRole> result = new HashMap<>();
+        memberships.forEach((player, all) -> {
+            GroupMembership member = all.get(groupId);
+            if (member != null) {
+                result.put(player, member.role());
+            }
+        });
+        return Map.copyOf(result);
+    }
+
+    @Override
+    public synchronized CompletionStage<Map<UUID, GroupRole>> groupRoles(UUID groupId) {
+        return completed(roles(groupId));
+    }
+
+    @Override
+    public synchronized CompletionStage<Set<UUID>> groupMembers(UUID groupId) {
+        return completed(roles(groupId).keySet());
+    }
+
+    @Override
+    public CompletionStage<Optional<UUID>> knownPlayer(String username) {
+        var ids = knownPlayerNames.entrySet().stream().filter(e -> username.equalsIgnoreCase(e.getValue()))
+                .map(Map.Entry::getKey).limit(2).toList();
+        return completed(ids.size() == 1 ? Optional.of(ids.getFirst()) : Optional.empty());
+    }
+
+    @Override
+    public synchronized CompletionStage<GroupChange> updateGroup(UUID actor, UUID groupId, GroupUpdate change) {
+        StoredGroup stored = groups.get(groupId);
+        if (stored == null) {
+            return failed(GroupFailure.NOT_FOUND, "That group does not exist.");
+        }
+        try {
+            Group group = change.apply(stored.group(), actor);
+            groups.put(groupId, new StoredGroup(group, change.passwordHash(stored.passwordHash())));
+            Set<UUID> members = roles(groupId).keySet();
+            for (UUID player : members) {
+                GroupMembership old = memberships.get(player).get(groupId);
+                putMember(new GroupMembership(group, player, old.role(), old.inactive()));
+            }
+            revision++;
+            return completed(new GroupChange(group, members, false));
+        } catch (GroupException | IllegalArgumentException failure) {
+            return CompletableFuture.failedFuture(failure);
+        }
+    }
+
+    @Override
+    public synchronized CompletionStage<List<GroupInvitation>> invitations(UUID player, Instant now) {
+        if (invites.values().removeIf(invite -> !invite.expiresAt().isAfter(now))) {
+            revision++;
+        }
+        return completed(invites.values().stream().filter(invite -> invite.invitedId().equals(player))
+                .map(invite -> new GroupInvitation(groups.get(invite.groupId()).group(),
+                        invite.inviterId(), invite.expiresAt()))
+                .sorted(Comparator.comparing(GroupInvitation::expiresAt)).toList());
+    }
+
+    @Override
+    public synchronized CompletionStage<Void> declineInvite(UUID player, String groupName, Instant now) {
+        StoredGroup stored = storedByName(groupName);
+        if (stored == null || validInvite(player, stored.group().id(), now) == null) {
+            return failed(GroupFailure.INVITE_MISSING_OR_EXPIRED, "No pending invitation.");
+        }
+        invites.remove(inviteId(player, stored.group().id()));
+        revision++;
+        return completed(null);
+    }
+
+    @Override
+    public synchronized CompletionStage<Boolean> invitesEnabled(UUID player) {
+        return completed(!invitesDisabled.contains(player));
+    }
+
+    @Override
+    public synchronized CompletionStage<Map<String, Boolean>> preferences(UUID player) {
+        return completed(preferences.getOrDefault(player, Map.of()));
+    }
+
+    @Override
+    public synchronized CompletionStage<Void> setPreference(UUID player, String key, boolean enabled) {
+        var updated = new HashMap<>(preferences.getOrDefault(player, Map.of()));
+        updated.put(key, enabled);
+        preferences.put(player, Map.copyOf(updated));
+        revision++;
+        return completed(null);
+    }
+
+    @Override
+    public synchronized CompletionStage<Void> setInvitesEnabled(UUID player, boolean enabled) {
+        if (enabled) {
+            invitesDisabled.remove(player);
+        } else {
+            invitesDisabled.add(player);
+        }
+        revision++;
+        return completed(null);
+    }
+
+    @Override
+    public synchronized CompletionStage<Set<UUID>> bannedPlayers(UUID groupId) {
+        return completed(Set.copyOf(bans.getOrDefault(groupId, Set.of())));
     }
 
     @Override
@@ -220,14 +357,20 @@ public class InMemorySocialRepository implements SocialRepository {
             UUID groupId,
             UUID inviterId,
             UUID invitedId,
-        Instant expiresAt
+            Instant expiresAt
     ) {
-        GroupMembership inviter = memberships.get(inviterId);
+        GroupMembership inviter = memberships.getOrDefault(inviterId, Map.of()).get(groupId);
         if (inviter == null || !inviter.group().id().equals(groupId)) {
             return failed(GroupFailure.NOT_MEMBER, "Inviter is not a member of that group");
         }
-        if (memberships.containsKey(invitedId)) {
-            return failed(GroupFailure.ALREADY_MEMBER, "That player is already in a group");
+        if (invitesDisabled.contains(invitedId) || ignores.getOrDefault(invitedId, Set.of()).contains(inviterId)) {
+            return failed(GroupFailure.INVITES_DISABLED, "That player is not accepting invitations.");
+        }
+        if (bans.getOrDefault(groupId, Set.of()).contains(invitedId)) {
+            return failed(GroupFailure.BANNED, "That player is banned from this group.");
+        }
+        if (memberships.getOrDefault(invitedId, Map.of()).containsKey(groupId)) {
+            return failed(GroupFailure.ALREADY_MEMBER, "That player is already in this group");
         }
         invites.put(inviteId(invitedId, groupId), new Invite(groupId, inviterId, invitedId, expiresAt));
         revision++;
@@ -261,8 +404,8 @@ public class InMemorySocialRepository implements SocialRepository {
             if (stored == null) {
                 return failed(GroupFailure.NOT_FOUND, "That group does not exist");
             }
-            if (memberships.containsKey(playerId)) {
-                return failed(GroupFailure.ALREADY_MEMBER, "Player is already in a group");
+            if (memberships.getOrDefault(playerId, Map.of()).containsKey(stored.group().id())) {
+                return failed(GroupFailure.ALREADY_MEMBER, "Player is already in this group");
             }
             Invite invite = validInvite(playerId, stored.group().id(), now);
             if (stored.group().visibility() == GroupVisibility.PUBLIC || bypass || invite != null) {
@@ -288,11 +431,19 @@ public class InMemorySocialRepository implements SocialRepository {
     }
 
     private CompletionStage<Group> addMember(UUID playerId, StoredGroup stored, Invite invite) {
-        if (memberships.containsKey(playerId)) {
-            return failed(GroupFailure.ALREADY_MEMBER, "Player is already in a group");
+        if (bans.getOrDefault(stored.group().id(), Set.of()).contains(playerId)) {
+            return failed(GroupFailure.BANNED, "You are banned from this group.");
+        }
+        if (memberships.getOrDefault(playerId, Map.of()).containsKey(stored.group().id())) {
+            return failed(GroupFailure.ALREADY_MEMBER, "Player is already in this group");
         }
         Group group = stored.group();
-        memberships.put(playerId, new GroupMembership(group, playerId, GroupRole.MEMBER));
+        try {
+            GroupAction.checkCapacity(all(playerId), true, false);
+        } catch (GroupException error) {
+            return CompletableFuture.failedFuture(error);
+        }
+        putMember(new GroupMembership(group, playerId, GroupRole.MEMBER, hasSelection(playerId)));
         if (invite != null) {
             invites.remove(inviteId(playerId, group.id()));
         }
@@ -301,30 +452,86 @@ public class InMemorySocialRepository implements SocialRepository {
     }
 
     @Override
-    public synchronized CompletionStage<GroupLeaveResult> leaveGroup(UUID playerId) {
-        GroupMembership membership = memberships.get(playerId);
-        if (membership == null) {
-            return failed(GroupFailure.NOT_MEMBER, "Player is not in a group");
+    public synchronized CompletionStage<GroupChange> manage(
+            UUID actor, UUID groupId, GroupAction action, UUID target, String name) {
+        StoredGroup stored = groups.get(groupId);
+        if (stored == null) {
+            return failed(GroupFailure.NOT_FOUND, "That group does not exist.");
         }
-        Group group = membership.group();
-        Set<UUID> affected;
-        boolean deleted = membership.role() == GroupRole.OWNER;
+        Map<UUID, GroupRole> roles = roles(groupId);
+        try {
+            action.validate(stored.group(), roles, actor, target, name);
+            if (action == GroupAction.TRANSFER) {
+                GroupAction.checkCapacity(all(target), false, true);
+            }
+        } catch (GroupException error) {
+            return CompletableFuture.failedFuture(error);
+        }
+        Group group = stored.group();
+        boolean deleted = action == GroupAction.DISBAND;
+        Set<UUID> affected = roles.keySet();
+        if (action == GroupAction.REVOKE) {
+            if (validInvite(target, groupId, Instant.now()) == null) {
+                return failed(GroupFailure.INVITE_MISSING_OR_EXPIRED, "No pending invitation.");
+            }
+            invites.remove(inviteId(target, groupId));
+            revision++;
+            return completed(new GroupChange(group, Set.of(), false));
+        }
+        if (action == GroupAction.UNBAN) {
+            if (!bans.containsKey(groupId) || !bans.get(groupId).remove(target)) {
+                return failed(GroupFailure.INVALID_TARGET, "That player is not banned.");
+            }
+            revision++;
+            return completed(new GroupChange(group, Set.of(), false));
+        }
         if (deleted) {
-            affected = memberships.values().stream()
-                    .filter(value -> value.group().id().equals(group.id()))
-                    .map(GroupMembership::memberId)
-                    .collect(java.util.stream.Collectors.toUnmodifiableSet());
-            affected.forEach(memberships::remove);
-            groups.remove(group.id());
+            bans.remove(groupId);
+            groups.remove(groupId);
             groupNames.remove(group.normalizedName());
-            invites.entrySet().removeIf(entry -> entry.getValue().groupId().equals(group.id()));
+            invites.values().removeIf(invite -> invite.groupId().equals(groupId));
+        } else if (action == GroupAction.BAN) {
+            bans.computeIfAbsent(groupId, ignored -> new HashSet<>()).add(target);
+            invites.remove(inviteId(target, groupId));
+            affected = roles.containsKey(target) ? Set.of(target) : Set.of();
+        } else if (action == GroupAction.LEAVE || action == GroupAction.KICK) {
+            affected = Set.of(action == GroupAction.LEAVE ? actor : target);
         } else {
-            affected = Set.of(playerId);
-            memberships.remove(playerId);
+            if (action == GroupAction.RENAME) {
+                String normalized = GroupNames.normalize(name);
+                if (groupNames.containsKey(normalized) && !normalized.equals(group.normalizedName())) {
+                    return failed(GroupFailure.NAME_TAKEN, "A group with that name already exists.");
+                }
+                groupNames.remove(group.normalizedName());
+                groupNames.put(normalized, groupId);
+                group = new Group(groupId, name, normalized, group.ownerId(), group.visibility(), group.passwordProtected(), group.tag(), group.colour());
+            } else if (action == GroupAction.TRANSFER) {
+                group = new Group(groupId, group.name(), group.normalizedName(), target,
+                        group.visibility(), group.passwordProtected(), group.tag(), group.colour());
+            }
+            if (group != stored.group()) {
+                groups.put(groupId, new StoredGroup(group, stored.passwordHash()));
+            } else {
+                affected = Set.of(target);
+            }
+            for (UUID player : affected) {
+                GroupMembership old = memberships.get(player).get(groupId);
+                GroupRole role = action.roleAfter(player, actor, target, old.role());
+                putMember(new GroupMembership(group, player, role, old.inactive()));
+            }
+            revision++;
+            return completed(new GroupChange(group, affected, false));
         }
-        resetGroupChannel(affected, group.id());
+        for (UUID player : affected) {
+            Map<UUID, GroupMembership> all = memberships.get(player);
+            all.remove(groupId);
+            if (all.isEmpty()) {
+                memberships.remove(player);
+            }
+        }
+        resetGroupChannel(affected, groupId);
         revision++;
-        return completed(new GroupLeaveResult(group, affected, deleted));
+        return completed(new GroupChange(group, affected, deleted));
     }
 
     private void resetGroupChannel(Set<UUID> players, UUID groupId) {

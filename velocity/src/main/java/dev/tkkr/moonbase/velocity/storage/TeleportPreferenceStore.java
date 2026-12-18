@@ -5,9 +5,17 @@ import java.util.concurrent.CompletionStage;
 
 /** Teleport availability and auto-accept settings, read for players connected to this proxy. */
 public interface TeleportPreferenceStore extends AutoCloseable {
-    boolean autoAccept(UUID player);
+    dev.tkkr.moonbase.utility.TeleportPreferences.Preference get(UUID player);
 
-    boolean allowsTeleport(UUID player);
+    CompletionStage<Void> trust(UUID player, UUID target, boolean allow);
+
+    default boolean autoAccept(UUID player) {
+        return get(player).autoAccept();
+    }
+
+    default boolean allowsTeleport(UUID player) {
+        return get(player).enabled();
+    }
 
     /**
      * Toggles auto-accept when {@code automatic} is true and teleport availability otherwise. A null

@@ -2,7 +2,6 @@
   "required": true,
   "minVersion": "0.8",
   "package": "dev.tkkr.moonbase.neoforge.mixin",
-  "mixins": ["ForwardingAnswerMixin", "ForwardingLoginMixin", "ForwardingConnectionAccessor",
-    "ProxyPayloadCodecMixin", "ProxyPayloadHandlerMixin", "PlayerListMixin"],
+  "mixins": ["ProxyPayloadCodecMixin", "ProxyPayloadHandlerMixin", "PlayerListMixin"],
   "injectors": { "defaultRequire": 1 }
 }

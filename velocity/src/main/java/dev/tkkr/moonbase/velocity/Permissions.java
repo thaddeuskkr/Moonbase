@@ -4,6 +4,7 @@ import java.util.Locale;
 
 public final class Permissions {
     public static final String BYPASS_CHAT_CLEAR = "moonbase.bypass.chat_clear";
+    public static final String CHANNEL_ALL = "moonbase.command.channel.all";
     public static final String CHANNEL_OTHERS = "moonbase.command.channel.others";
     public static final String SOCIAL_SPY_DEFAULT = "moonbase.socialspy.default";
     public static final String BYPASS_RATE_LIMIT = "moonbase.bypass.ratelimit";

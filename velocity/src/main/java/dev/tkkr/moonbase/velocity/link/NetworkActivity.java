@@ -12,6 +12,9 @@ import dev.tkkr.moonbase.utility.ActivityCommands;
 import dev.tkkr.moonbase.utility.UtilityDefaults;
 import dev.tkkr.moonbase.velocity.config.AppConfig;
 import dev.tkkr.moonbase.utility.CommandSyntax;
+import dev.tkkr.moonbase.utility.CommandRestrictions;
+import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.event.ClickEvent;
 import dev.tkkr.moonbase.utility.UtilityCommands;
 import dev.tkkr.moonbase.velocity.command.SyntaxCommands;
 import dev.tkkr.moonbase.velocity.integration.VelocityAccessController;
@@ -22,6 +25,7 @@ import org.slf4j.Logger;
 
 import java.time.Duration;
 import java.util.List;
+import java.util.UUID;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.BiPredicate;
@@ -30,6 +34,7 @@ import java.util.function.Predicate;
 public final class NetworkActivity implements AutoCloseable {
     private static final Set<String> COMMANDS = UtilityCommands.NETWORK_ACTIVITY_COMMANDS;
     private final ProxyServer proxy;
+    private final NetworkUtilities network;
     private final ActivityStore activity;
     private final VelocityAccessController access;
     private final ResponseService responses;
@@ -39,11 +44,15 @@ public final class NetworkActivity implements AutoCloseable {
     private final ScheduledTask checkpoint;
     private volatile boolean enabled;
     private volatile AppConfig.Utilities utilities;
+    private volatile CommandRestrictions restrictions;
 
     public NetworkActivity(ProxyServer proxy, Object plugin, ActivityStore activity,
                            VelocityAccessController access, ResponseService responses,
                            BiPredicate<Player, Player> canSee, Predicate<Player> hidden,
-                           Logger logger, AppConfig.Utilities utilities) {
+                           Logger logger, AppConfig config, NetworkUtilities network) {
+        this.network = network;
+        AppConfig.Utilities utilities = config.utilities;
+        restrictions = config.commandRestrictions.settings();
         this.utilities = utilities;
         boolean enabled = utilities.enabled;
         this.proxy = proxy;
@@ -109,6 +118,9 @@ public final class NetworkActivity implements AutoCloseable {
                     .sorted(String.CASE_INSENSITIVE_ORDER);
         } else if (slot.name().startsWith("server")) {
             values = proxy.getAllServers().stream().map(server -> server.getServerInfo().getName()).sorted();
+            if (UtilityCommands.canonical(command).equals("playtimetop")) {
+                values = java.util.stream.Stream.concat(slot.choices().stream(), values);
+            }
         } else {
             values = slot.choices().stream();
         }
@@ -127,8 +139,9 @@ public final class NetworkActivity implements AutoCloseable {
         }
     }
 
-    public void reconfigure(AppConfig.Utilities utilities) {
-        this.utilities = utilities;
+    public void reconfigure(AppConfig config) {
+        this.utilities = config.utilities;
+        restrictions = config.commandRestrictions.settings();
         this.enabled = utilities.enabled;
     }
 
@@ -185,12 +198,19 @@ public final class NetworkActivity implements AutoCloseable {
                                     + "again or contact an administrator.</red>", Map.of());
                             return;
                         }
-                        ActivityCommands.respond(lookup == null ? null : lookup.view(), player.getUniqueId(), command,
-                                args, id -> proxy.getPlayer(id).map(target -> canSee.test(player, target))
-                                        // Connected to another proxy, which reports whether the player is vanished.
-                                        .orElseGet(() -> !lookup.hidden()
-                                                || access.hasPermission(player, UtilityCommands.VANISH_SEE)),
-                                access.hasPermission(player, "moonbase.command.playtime.others"), messages, java.time.Instant.now());
+                        Predicate<UUID> visible = id -> proxy.getPlayer(id).map(target -> canSee.test(player, target))
+                                .orElseGet(() -> !lookup.hidden() || access.hasPermission(player, UtilityCommands.VANISH_SEE));
+                        var view = lookup == null ? null : lookup.view();
+                        if (command.equals("profile")) {
+                            ActivityCommands.profile(view, player.getUniqueId(), visible, name -> offers(player, name),
+                                    utilities.settings().timezone(), messages, java.time.Instant.now(),
+                                    id -> network != null && proxy.getPlayer(id).map(network::away).orElse(false),
+                                    id -> network == null ? null : proxy.getPlayer(id).map(network::stats).orElse(null));
+                        } else {
+                            ActivityCommands.respond(view, player.getUniqueId(), command, args, visible,
+                                    access.hasPermission(player, "moonbase.command.playtime.others"),
+                                    utilities.settings().timezone(), messages, java.time.Instant.now());
+                        }
                     });
         }
     }
@@ -259,9 +279,39 @@ public final class NetworkActivity implements AutoCloseable {
                 && other.getUsername().toLowerCase(java.util.Locale.ROOT).startsWith(prefix)).limit(2).toList();
     }
 
+    private boolean offers(Player player, String name) {
+        if (name.equals("afk") && network == null) {
+            return false;
+        }
+        String command = name.equals("message") ? "msg" : name;
+        String permission = "moonbase.command." + name;
+        return !utilities.settings().disabled(name) && !restrictions.hides(command, List.of("moonbase"), player::hasPermission)
+                && access.hasPermission(player, permission, UtilityDefaults.isPublic(permission)
+                        || List.of("mail", "message", "ignore").contains(name));
+    }
+
     private ActivityCommands.Messages messages(Player player) {
-        return (key, fallback, values) -> player.sendMessage(responses.backend(key, fallback, values.entrySet().stream()
-                .map(entry -> ResponseService.text(entry.getKey(), entry.getValue())).toArray(TagResolver[]::new)));
+        return (key, fallback, values) -> {
+            if (key.equals("playtime-boards") && !offers(player, "playtimetop")) {
+                return;
+            }
+            player.sendMessage(responses.backend(key, fallback, values.entrySet().stream().map(entry -> {
+                if (key.equals("player-list-server") && entry.getKey().equals("players")) {
+                    boolean profiles = offers(player, "profile");
+                    var names = Component.text();
+                    String separator = "";
+                    for (String name : entry.getValue().split(", ")) {
+                        boolean away = network != null && proxy.getPlayer(name).map(network::away).orElse(false);
+                        var label = Component.text(away ? name + " [AFK]" : name);
+                        names.append(Component.text(separator)).append(profiles
+                                ? label.clickEvent(ClickEvent.runCommand("/profile " + name)) : label);
+                        separator = ", ";
+                    }
+                    return ResponseService.component("players", names.build());
+                }
+                return ResponseService.text(entry.getKey(), entry.getValue());
+            }).toArray(TagResolver[]::new)));
+        };
     }
 
     private void flush() {

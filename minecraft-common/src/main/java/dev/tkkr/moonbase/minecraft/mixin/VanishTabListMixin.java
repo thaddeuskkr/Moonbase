@@ -22,6 +22,16 @@ import java.util.Collection;
 abstract class VanishTabListMixin {
     @Shadow @Final private MinecraftServer server;
 
+    @Redirect(method = {"broadcastSystemToTeam", "broadcastSystemToAllExceptTeam"}, at = @At(value = "INVOKE",
+            target = "Lnet/minecraft/server/level/ServerPlayer;sendSystemMessage(Lnet/minecraft/network/chat/Component;)V"))
+    private void moonbase$teamNotice(ServerPlayer viewer, net.minecraft.network.chat.Component message) {
+        if (!(message.getContents() instanceof net.minecraft.network.chat.contents.TranslatableContents text)
+                || !text.getKey().startsWith("death.")
+                || dev.tkkr.moonbase.minecraft.MinecraftUtilities.receives(viewer, "deaths")) {
+            viewer.sendSystemMessage(message);
+        }
+    }
+
     /** Vanishes a player who joins vanished before vanilla announces them or sends their tab-list entry. */
     @Inject(method = "placeNewPlayer", at = @At("HEAD"))
     private void moonbase$joinVanished(Connection connection, ServerPlayer player, CommonListenerCookie cookie,

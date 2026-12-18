@@ -1,5 +1,7 @@
 package dev.tkkr.moonbase.velocity.delivery;
 
+import dev.tkkr.moonbase.utility.MentionMatcher;
+
 import com.velocitypowered.api.event.Subscribe;
 import com.velocitypowered.api.event.connection.DisconnectEvent;
 import com.velocitypowered.api.event.player.ServerPostConnectEvent;
@@ -228,6 +230,11 @@ public final class VelocityDeliveryService {
         }
         Set<UUID> delivered = new HashSet<>();
         for (UUID recipientId : message.recipients()) {
+            if (groupId != null && !recipientId.equals(message.senderId())
+                    && !states.enabled(recipientId, "group-" + groupId)) {
+                delivered.add(recipientId); // A muted membership must not come back through social spy.
+                continue;
+            }
             if (groupId != null && !states.isGroupMember(recipientId, groupId)) {
                 continue;
             }
@@ -255,6 +262,10 @@ public final class VelocityDeliveryService {
     }
 
     private boolean shouldReceive(Player player, ApprovedMessage message) {
+        if ((message.hasJoinMarker() || message.hasGlobalJoinMarker()) && !states.enabled(player.getUniqueId(), "joins")
+                || (message.hasLeaveMarker() || message.hasGlobalLeaveMarker()) && !states.enabled(player.getUniqueId(), "leaves")) {
+            return false;
+        }
         // A player never sees their own presence notices, including the leave announced when they vanish.
         if ((message.hasJoinMarker() || message.hasGlobalJoinMarker()
                 || message.hasLeaveMarker() || message.hasGlobalLeaveMarker()
@@ -469,14 +480,26 @@ public final class VelocityDeliveryService {
             PreparedMessage prepared,
             String targetServer
     ) {
+        Component sender = Component.text(message.senderName());
+        if ((message.routeKind() == RouteKind.CHANNEL || message.routeKind() == RouteKind.GROUP
+                || message.routeKind() == RouteKind.DIRECT) && message.senderName().matches("[a-zA-Z0-9_.-]+")) {
+            sender = sender.clickEvent(ClickEvent.runCommand("/profile " + message.senderName()));
+        }
+        Component target = Component.text(message.routeDisplayName());
+        if (message.routeKind() == RouteKind.GROUP) {
+            target = target.color(message.groupColour().map(NamedTextColor.NAMES::value).orElse(null));
+        } else if (message.routeKind() == RouteKind.CHANNEL && !message.groupTag().isEmpty()) {
+            sender = Component.empty().append(Component.text("[" + message.groupTag() + "] ",
+                    message.groupColour().map(NamedTextColor.NAMES::value).orElse(NamedTextColor.GRAY))).append(sender);
+        }
         TagResolver.Builder placeholders = TagResolver.builder()
                 .resolver(Placeholder.component("moonbase_prefix", moonbasePrefix))
                 .resolver(Placeholder.component("prefix", prepared.prefix()))
-                .resolver(Placeholder.unparsed("name", message.senderName()))
-                .resolver(Placeholder.unparsed("user", message.senderName()))
+                .resolver(Placeholder.component("name", sender))
+                .resolver(Placeholder.component("user", sender))
                 .resolver(Placeholder.component("suffix", prepared.suffix()))
-                .resolver(Placeholder.unparsed("target", message.routeDisplayName()))
-                .resolver(Placeholder.unparsed("channel", message.routeDisplayName()))
+                .resolver(Placeholder.component("target", target))
+                .resolver(Placeholder.component("channel", target))
                 .resolver(Placeholder.unparsed("server", message.senderServerId()))
                 .resolver(Placeholder.unparsed("old_server", message.routeId()))
                 .resolver(Placeholder.unparsed("new_server", message.routeDisplayName()))
@@ -556,7 +579,7 @@ public final class VelocityDeliveryService {
             return prepared.content();
         }
         AppConfig.Mentions mentions = prepared.mentions().config();
-        if (mentions.playSound) {
+        if (mentions.playSound && states.enabled(viewer.getUniqueId(), "sounds")) {
             try {
                 viewer.playSound(Sound.sound(
                         Key.key(mentions.sound), Sound.Source.PLAYER,
@@ -564,6 +587,9 @@ public final class VelocityDeliveryService {
             } catch (RuntimeException ignored) {
                 // Invalid sound identifiers are handled as a silent mention.
             }
+        }
+        if (!states.enabled(viewer.getUniqueId(), "highlights")) {
+            return prepared.content();
         }
         return prepared.content().replaceText(TextReplacementConfig.builder()
                 .match(prepared.mentions().matcher().highlightPattern(username))

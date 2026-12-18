@@ -31,9 +31,8 @@ import java.util.TreeMap;
 import java.util.function.Predicate;
 
 final class DiscordBot extends ListenerAdapter implements AutoCloseable {
-    private final ProxyServer proxy;
+    private final DiscordCommand.Context context;
     private final VelocityDeliveryService delivery;
-    private final Predicate<Player> hidden;
     private final Logger logger;
     private volatile DiscordSettings settings;
     private volatile boolean closed;
@@ -41,13 +40,30 @@ final class DiscordBot extends ListenerAdapter implements AutoCloseable {
     private JDA client;
     private volatile JDA ready;
 
-    DiscordBot(ProxyServer proxy, VelocityDeliveryService delivery, Predicate<Player> hidden, Logger logger, DiscordSettings settings) {
-        this.proxy = proxy;
+    DiscordBot(VelocityDeliveryService delivery, Logger logger, DiscordSettings settings, DiscordCommand.Context context) {
+        this.context = context;
         this.delivery = delivery;
-        this.hidden = hidden;
         this.logger = logger;
         this.settings = settings;
         Thread.ofVirtual().name("moonbase-discord-login").start(this::login);
+    }
+
+    JDA session() {
+        var session = ready;
+        return session != null && session.getStatus() == JDA.Status.CONNECTED ? session : null;
+    }
+
+    DiscordIntegration.Health health() {
+        var session = session();
+        if (session != null) {
+            return new DiscordIntegration.Health("Connected · " + session.getGuilds().size() + " guilds", true);
+        }
+        var current = ready;
+        if (failed) {
+            return new DiscordIntegration.Health("Login failed", false);
+        }
+        return current == null ? new DiscordIntegration.Health("Connecting", true)
+                : new DiscordIntegration.Health(current.getStatus().name(), false);
     }
 
     private void login() {
@@ -169,11 +185,25 @@ final class DiscordBot extends ListenerAdapter implements AutoCloseable {
         if (command == null) {
             return;
         }
-        event.replyEmbeds(command.reply(event, config, proxy, hidden)).setEphemeral(true)
-                .setAllowedMentions(Set.of()).queue(null, error -> logger.warn("Discord /{} reply failed", command.key));
+        event.deferReply(true).queue(hook -> Thread.ofVirtual().name("moonbase-discord-command").start(() -> {
+            MessageEmbed reply;
+            try {
+                reply = closed || config != settings ? DiscordCommand.unavailable() : command.reply(event, config, context);
+            } catch (Exception error) {
+                logger.warn("Discord /{} failed ({})", command.key, error.getClass().getSimpleName());
+                reply = DiscordCommand.unavailable();
+            }
+            hook.editOriginalEmbeds(reply).setAllowedMentions(Set.of())
+                    .queue(null, error -> logger.warn("Discord /{} reply failed ({})", command.key, error.getClass().getSimpleName()));
+        }), error -> logger.warn("Discord /{} acknowledgement failed", command.key));
     }
 
     static MessageEmbed roster(ProxyServer proxy, Set<String> servers, Predicate<Player> hidden, String filter) {
+        return roster(proxy, servers, hidden, filter, ignored -> false);
+    }
+
+    static MessageEmbed roster(ProxyServer proxy, Set<String> servers, Predicate<Player> hidden, String filter,
+                               Predicate<Player> away) {
         Map<String, List<String>> roster = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
         for (var server : proxy.getAllServers()) {
             String name = server.getServerInfo().getName();
@@ -186,7 +216,7 @@ final class DiscordBot extends ListenerAdapter implements AutoCloseable {
                 player.getCurrentServer().ifPresent(connection -> {
                     var names = roster.get(connection.getServerInfo().getName());
                     if (names != null) {
-                        names.add(player.getUsername());
+                        names.add(player.getUsername() + (away.test(player) ? " [AFK]" : ""));
                     }
                 });
             }

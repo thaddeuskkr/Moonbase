@@ -1,6 +1,6 @@
-package dev.tkkr.moonbase.neoforge.mixin;
+package dev.tkkr.moonbase.minecraft.forwarding.mixin;
 
-import dev.tkkr.moonbase.neoforge.NeoForgeForwarding;
+import dev.tkkr.moonbase.minecraft.forwarding.ModernForwarding;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.protocol.login.ServerboundCustomQueryAnswerPacket;
 import net.minecraft.network.protocol.login.custom.CustomQueryAnswerPayload;
@@ -14,11 +14,11 @@ abstract class ForwardingAnswerMixin {
     @Inject(method = "readPayload", at = @At("HEAD"), cancellable = true)
     private static void moonbase$answer(int id, FriendlyByteBuf input,
                                        CallbackInfoReturnable<CustomQueryAnswerPayload> callback) {
-        if (!NeoForgeForwarding.ENABLED || !NeoForgeForwarding.isQuery(id)) {
+        if (!ModernForwarding.enabled() || !ModernForwarding.isQuery(id)) {
             return;
         }
         int length = input.readableBytes();
-        if (length > NeoForgeForwarding.MAX_PACKET_BYTES) {
+        if (length > ModernForwarding.MAX_PACKET_BYTES) {
             throw new IllegalArgumentException("Forwarding response is too large");
         }
         if (length < 1 || !input.readBoolean()) {
@@ -30,6 +30,6 @@ abstract class ForwardingAnswerMixin {
         }
         byte[] bytes = new byte[input.readableBytes()];
         input.readBytes(bytes);
-        callback.setReturnValue(new NeoForgeForwarding.Answer(bytes));
+        callback.setReturnValue(new ModernForwarding.Answer(bytes));
     }
 }

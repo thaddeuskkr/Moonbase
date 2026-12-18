@@ -206,6 +206,11 @@ public final class AppConfig {
         public List<String> rules = new ArrayList<>(DEFAULTS.rules());
         public boolean motdOnJoin = DEFAULTS.motdOnJoin();
         public Mail mail = new Mail();
+        public List<String> preferencesOff = new ArrayList<>();
+        public int afkSeconds = DEFAULTS.afkSeconds();
+        public String timezone = DEFAULTS.timezone().getId();
+        public int groupHomeLimit = DEFAULTS.groupHomeLimit();
+        public int groupInviteMinutes = DEFAULTS.groupInviteMinutes();
         public int playtimeTopPageSize = DEFAULTS.playtimeTopPageSize();
         @JsonIgnore
         private UtilitySettings settings = DEFAULTS;
@@ -280,7 +285,7 @@ public final class AppConfig {
                         throw new IllegalArgumentException("utilities.vanilla-overrides cannot include " + name
                                 + "; use " + String.join(", ", UtilityCommands.VANILLA_OVERRIDES));
                     });
-            if (disabledCommands == null || teleport == null || homes == null || homes.limits == null || warps == null
+            if (preferencesOff == null || disabledCommands == null || teleport == null || homes == null || homes.limits == null || warps == null
                     || itemBlacklist == null || motd == null || rules == null || mail == null) {
                 throw new IllegalArgumentException("utilities settings cannot be empty; remove a key to use its default");
             }
@@ -294,7 +299,8 @@ public final class AppConfig {
                         new java.util.HashSet<>(itemBlacklist), repairEnchanted, motd, rules, motdOnJoin,
                         new UtilitySettings.Mail(mail.maxMessages, mail.maxPerSender, mail.expiryDays,
                                 mail.sendCooldownSeconds),
-                        playtimeTopPageSize);
+                        playtimeTopPageSize, groupInviteMinutes, groupHomeLimit, new java.util.HashSet<>(preferencesOff),
+                        UtilitySettings.parseTimezone(timezone), afkSeconds);
             } catch (IllegalArgumentException | NullPointerException invalid) {
                 throw new IllegalArgumentException("utilities." + invalid.getMessage(), invalid);
             }
@@ -348,6 +354,10 @@ public final class AppConfig {
             channelNames.add(channel.id());
             channelNames.addAll(channel.aliases());
         });
+        // Leave /discord available for a configured invite alias when the bot is disabled.
+        if (discord.botEnabled && !channelNames.add("discord")) {
+            throw new IllegalArgumentException("Configured channel conflicts with /discord");
+        }
         aliases = aliases(commandAliases, channelNames);
         if (mariadb.enabled && (mariadb.jdbcUrl == null
                 || !mariadb.jdbcUrl.startsWith("jdbc:mariadb://"))) {

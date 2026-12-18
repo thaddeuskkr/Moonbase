@@ -1,7 +1,8 @@
 package dev.tkkr.moonbase.utility;
 
+import java.time.DateTimeException;
+import java.time.ZoneId;
 import java.util.Arrays;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -15,19 +16,20 @@ import java.util.stream.Collectors;
 
 /**
  * Operator settings for the utility commands. Velocity distributes them to linked backends, and standalone backends
- * read them from {@code config.properties}. Both use the property names in {@link #write} and {@link #read}.
+ * read them from {@code config.yml}. Both use the property names in {@link #write} and {@link #read}.
  */
 public record UtilitySettings(Set<String> disabledCommands, Teleport teleport, Homes homes, boolean perWarpPermissions,
                               int nearRadius, int maxWalkSpeed, int maxFlySpeed, int maxItemAmount,
                               Set<String> itemBlacklist, boolean repairEnchanted, List<String> motd, List<String> rules,
-                              boolean motdOnJoin, Mail mail, int playtimeTopPageSize) {
+                              boolean motdOnJoin, Mail mail, int playtimeTopPageSize, int groupInviteMinutes,
+                              int groupHomeLimit, Set<String> preferencesOff, ZoneId timezone, int afkSeconds) {
     private static final Pattern TIER = Pattern.compile("[a-z0-9_-]{1,32}");
     private static final Pattern ITEM = Pattern.compile("[a-z0-9_.-]+:[a-z0-9_./-]+");
 
     public static final UtilitySettings DEFAULTS = new UtilitySettings(Set.of(),
             new Teleport(60, 5, 0, true, 0, true, true, 3), new Homes(3, Map.of(), true), false,
             200, 10, 10, 64, Set.of(), true, List.of("<gray>Welcome, <name>!</gray>"), List.of(), false,
-            new Mail(50, 10, 30, 5), 10);
+            new Mail(50, 10, 30, 5), 10, 1440, 2, Set.of(), ZoneId.of("UTC"), 300);
 
     /**
      * {@code delaySeconds} is the warmup before a player's own travel command moves them, and {@code cooldownSeconds}
@@ -109,6 +111,14 @@ public record UtilitySettings(Set<String> disabledCommands, Teleport teleport, H
         motd = lines("motd", motd);
         rules = lines("rules", rules);
         java.util.Objects.requireNonNull(mail, "mail");
+        java.util.Objects.requireNonNull(timezone, "timezone");
+        preferencesOff = Set.copyOf(preferencesOff);
+        if (!SettingsPanel.NOTICES.containsAll(preferencesOff)) {
+            throw new IllegalArgumentException("Unknown notice in preferences-off");
+        }
+        range("afk-seconds", afkSeconds, 0, 86400);
+        range("group-home-limit", groupHomeLimit, 0, 100);
+        range("group-invite-minutes", groupInviteMinutes, 1, 525600);
         range("playtime-top-page-size", playtimeTopPageSize, 1, 50);
     }
 
@@ -154,6 +164,11 @@ public record UtilitySettings(Set<String> disabledCommands, Teleport teleport, H
         values.setProperty("mail.max-per-sender", Integer.toString(mail.maxPerSender()));
         values.setProperty("mail.expiry-days", Integer.toString(mail.expiryDays()));
         values.setProperty("mail.send-cooldown-seconds", Integer.toString(mail.sendCooldownSeconds()));
+        values.setProperty("afk-seconds", Integer.toString(afkSeconds));
+        values.setProperty("timezone", timezone.getId());
+        values.setProperty("preferences-off", String.join(",", new TreeSet<>(preferencesOff)));
+        values.setProperty("group-home-limit", Integer.toString(groupHomeLimit));
+        values.setProperty("group-invite-minutes", Integer.toString(groupInviteMinutes));
         values.setProperty("playtime-top-page-size", Integer.toString(playtimeTopPageSize));
     }
 
@@ -190,24 +205,12 @@ public record UtilitySettings(Set<String> disabledCommands, Teleport teleport, H
                         number(values, "mail.max-per-sender", defaults.mail.maxPerSender()),
                         number(values, "mail.expiry-days", defaults.mail.expiryDays()),
                         number(values, "mail.send-cooldown-seconds", defaults.mail.sendCooldownSeconds())),
-                number(values, "playtime-top-page-size", defaults.playtimeTopPageSize));
-    }
-
-    /** The default properties for a new standalone {@code config.properties}, in their documented order. */
-    public static Map<String, String> defaultProperties() {
-        Properties values = new Properties();
-        DEFAULTS.write(values);
-        var ordered = new LinkedHashMap<String, String>();
-        for (String key : List.of("disabled-commands", "teleport.request-timeout-seconds", "teleport.request-cooldown-seconds",
-                "teleport.delay-seconds",
-                "teleport.cancel-on-move", "teleport.cooldown-seconds", "teleport.back-on-death", "teleport.safe-landing",
-                "teleport.safe-landing-radius", "homes.default-limit", "homes.bed-or-spawn-fallback",
-                "warps.per-warp-permissions", "near-radius", "max-walk-speed", "max-fly-speed", "max-item-amount",
-                "item-blacklist", "repair-enchanted", "motd", "rules", "motd-on-join", "mail.max-messages",
-                "mail.max-per-sender", "mail.expiry-days", "mail.send-cooldown-seconds", "playtime-top-page-size")) {
-            ordered.put(key, values.getProperty(key));
-        }
-        return ordered;
+                number(values, "playtime-top-page-size", defaults.playtimeTopPageSize),
+                number(values, "group-invite-minutes", defaults.groupInviteMinutes),
+                number(values, "group-home-limit", defaults.groupHomeLimit),
+                list(values.getProperty("preferences-off", "")),
+                parseTimezone(values.getProperty("timezone", defaults.timezone.getId())),
+                number(values, "afk-seconds", defaults.afkSeconds));
     }
 
     private static String itemId(String item) {
@@ -224,6 +227,14 @@ public record UtilitySettings(Set<String> disabledCommands, Teleport teleport, H
             throw new IllegalArgumentException(name + " lines cannot be empty values; use '' for a blank line");
         }
         return List.copyOf(lines);
+    }
+
+    public static ZoneId parseTimezone(String value) {
+        try {
+            return ZoneId.of(value == null ? "" : value.strip());
+        } catch (DateTimeException invalid) {
+            throw new IllegalArgumentException("timezone must be a valid zone ID, such as UTC or Asia/Singapore", invalid);
+        }
     }
 
     private static void range(String name, int value, int minimum, int maximum) {

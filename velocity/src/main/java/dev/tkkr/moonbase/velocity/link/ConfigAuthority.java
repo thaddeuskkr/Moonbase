@@ -21,6 +21,8 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public final class ConfigAuthority implements AutoCloseable {
+    private static final long STALE_SECONDS = 15;
+    private final java.util.function.LongSupplier clock;
     private final HttpServer server;
     private final ExecutorService executor;
     private final ProxyServer proxy;
@@ -37,6 +39,7 @@ public final class ConfigAuthority implements AutoCloseable {
     private static final class Peer {
         private final Map<UUID, Long> accepted = new java.util.HashMap<>();
         private String report;
+        private volatile Contact contact;
 
         /**
          * Accepts each request ID once while its timestamp is inside the clock window. Remembering the IDs until
@@ -60,6 +63,12 @@ public final class ConfigAuthority implements AutoCloseable {
     }
 
     ConfigAuthority(ProxyServer proxy, AppConfig configuration, MoonbaseLog log, byte[] secret) throws IOException {
+        this(proxy, configuration, log, secret, System::currentTimeMillis);
+    }
+
+    ConfigAuthority(ProxyServer proxy, AppConfig configuration, MoonbaseLog log, byte[] secret,
+                    java.util.function.LongSupplier clock) throws IOException {
+        this.clock = clock;
         this.proxy = proxy;
         this.log = log;
         this.secret = secret;
@@ -96,7 +105,8 @@ public final class ConfigAuthority implements AutoCloseable {
         return new BackendSettings(config.formats.responsePrefix, config.utilities.enabled, backendMessages,
                 config.utilities.vanillaOverrides(server), config.utilities.settings(),
                 dev.tkkr.moonbase.utility.Announcements.DISABLED, config.commandRestrictions.settings(),
-                dev.tkkr.moonbase.utility.CommandAliases.NONE, config.discord.relayDeaths(server)).encode();
+                dev.tkkr.moonbase.utility.CommandAliases.NONE, config.discord.relayDeaths(server),
+                config.discord.relayAdvancements(server)).encode();
     }
 
     public synchronized void update(AppConfig replacement) {
@@ -105,12 +115,40 @@ public final class ConfigAuthority implements AutoCloseable {
     }
 
     private synchronized Encoded settings(String backend) throws IOException {
-        Encoded current = cache.get(backend);
+        String key = backend.toLowerCase(java.util.Locale.ROOT);
+        Encoded current = cache.get(key);
         if (current == null) {
             current = new Encoded(encode(config, backend));
-            cache.put(backend, current);
+            cache.put(key, current);
         }
         return current;
+    }
+
+    private record Contact(long time, String revision) {
+        long secondsAgo(long now) {
+            return Math.max(0, now - time) / 1000;
+        }
+    }
+
+    /** Only authenticated polls are evidence of a live link. A response is not a settings acknowledgement. */
+    public record Health(BackendCompatibility report, long secondsAgo, boolean current) {
+        public boolean stale() {
+            return secondsAgo > STALE_SECONDS;
+        }
+    }
+
+    public Health health(String server) {
+        Peer peer = peers.get(server.toLowerCase(java.util.Locale.ROOT));
+        Contact contact = peer == null ? null : peer.contact;
+        if (contact == null) {
+            return null;
+        }
+        Encoded expected;
+        synchronized (this) {
+            expected = cache.get(server.toLowerCase(java.util.Locale.ROOT));
+        }
+        return new Health(compatibility.get(server.toLowerCase(java.util.Locale.ROOT)), contact.secondsAgo(clock.getAsLong()),
+                expected != null && expected.revision().equals(contact.revision()));
     }
 
     int port() {
@@ -160,7 +198,7 @@ public final class ConfigAuthority implements AutoCloseable {
             Peer peer = peers.computeIfAbsent(key, ignored -> new Peer());
             Encoded current;
             synchronized (peer) {
-                long now = System.currentTimeMillis();
+                long now = clock.getAsLong();
                 if (!peer.accept(request, now)) {
                     log.warnLimited("config-replay-" + key, "Moonbase rejected a repeated or stale configuration "
                             + "request from " + backend + ", sent " + (request.timestamp() - now) + " ms from this "
@@ -182,6 +220,7 @@ public final class ConfigAuthority implements AutoCloseable {
                     peer.report = request.report();
                 }
                 current = settings(backend);
+                peer.contact = new Contact(now, request.settings());
             }
             if (poll && current.revision().equals(request.settings())) {
                 reply(exchange, backend, nonce, 304, "unchanged", new byte[0]);
@@ -223,12 +262,17 @@ public final class ConfigAuthority implements AutoCloseable {
         }
     }
 
-    /**
-     * Returns the latest compatibility report from {@code server}, or null when it has not sent one, such as when it
-     * is not linked, still starting, or runs an older Moonbase.
-     */
+    /** Current connections still need visibility and preference updates if HTTP polling is delayed. */
+    boolean reported(String server) {
+        return compatibility.containsKey(server.toLowerCase(java.util.Locale.ROOT));
+    }
+
+    /** Cross-server transfers require a fresh authenticated report. */
     public BackendCompatibility compatibility(String server) {
-        return compatibility.get(server.toLowerCase(java.util.Locale.ROOT));
+        String key = server.toLowerCase(java.util.Locale.ROOT);
+        Peer peer = peers.get(key);
+        Contact contact = peer == null ? null : peer.contact;
+        return contact == null || contact.secondsAgo(clock.getAsLong()) > STALE_SECONDS ? null : compatibility.get(key);
     }
 
     @Override

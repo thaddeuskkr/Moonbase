@@ -39,6 +39,8 @@ public final class CommandSyntax {
         SERVERS,
         /** A chat group the sender can see. Group names fit a plain word. */
         GROUP,
+        /** A player named by a group record, including offline members, invitees and banned players. */
+        GROUP_PLAYER,
         /**
          * A chat channel. Standalone servers offer the slot's choices, their fixed channels; Velocity offers the
          * channels it has configured that the sender may use.
@@ -107,6 +109,11 @@ public final class CommandSyntax {
             Map.entry("give", List.of(Slot.of("player", Kind.PLAYER), Slot.of("item", Kind.ITEM),
                     Slot.of("amount", Kind.VALUE))),
             Map.entry("item", List.of(Slot.of("item", Kind.ITEM), Slot.of("amount", Kind.VALUE))),
+            Map.entry("settings", List.of(Slot.choice("setting", "notifications", "dmtoggle", "invites", "highlights", "sounds",
+                    "joins", "leaves", "deaths", "advancements", "groups", "ignored", "tptoggle", "tpauto", "trusted", "fullbright"),
+                    Slot.of("value", Kind.VALUE), Slot.of("selection", Kind.VALUE))),
+            Map.entry("discord", List.of(Slot.choice("action", "link", "unlink"))),
+            Map.entry("staff", List.of(Slot.choice("control", "vanish", "socialspy"), Slot.choice("state", "on", "off"))),
             Map.entry("itemdb", List.of(Slot.of("item", Kind.ITEM))),
             Map.entry("unlimited", List.of(Slot.of("item|list|clear", Kind.ITEM))),
             Map.entry("exp", List.of(Slot.choice("show|reset|set|give", "show", "reset", "set", "give"),
@@ -114,15 +121,19 @@ public final class CommandSyntax {
             Map.entry("enchant", List.of(Slot.of("enchantment", Kind.ENCHANTMENT), Slot.of("level", Kind.VALUE))),
             Map.entry("itemname", List.of(Slot.of("name", Kind.TEXT))),
             Map.entry("home", List.of(Slot.of("home", Kind.HOME))),
+            Map.entry("sharehome", List.of(Slot.of("home", Kind.HOME), PLAYER)),
+            Map.entry("unsharehome", List.of(Slot.of("home", Kind.HOME), Slot.of("player", Kind.VALUE))),
+            Map.entry("sharedhome", List.of(Slot.of("owner", Kind.VALUE), Slot.of("home", Kind.VALUE))),
+            Map.entry("sharedhomes", List.of(Slot.of("page", Kind.VALUE))),
             Map.entry("delhome", List.of(Slot.of("home", Kind.HOME))),
             Map.entry("sethome", List.of(Slot.of("name", Kind.VALUE))),
             Map.entry("renamehome", List.of(Slot.of("home", Kind.HOME), Slot.of("name", Kind.VALUE))),
-            Map.entry("homes", List.of(Slot.of("player:", Kind.VALUE))),
+            Map.entry("homes", List.of(Slot.of("player:|page", Kind.VALUE), Slot.of("page", Kind.VALUE))),
             Map.entry("warp", List.of(Slot.of("warp", Kind.WARP), Slot.of("player", Kind.TARGET))),
             Map.entry("delwarp", List.of(Slot.of("warp", Kind.WARP))),
             Map.entry("warpinfo", List.of(Slot.of("warp", Kind.WARP))),
             Map.entry("setwarp", List.of(Slot.of("name", Kind.VALUE))),
-            Map.entry("warps", List.of()),
+            Map.entry("warps", List.of(Slot.of("page", Kind.VALUE))),
             Map.entry("spawn", List.of(TARGET)),
             Map.entry("setspawn", List.of()),
             Map.entry("world", List.of(Slot.of("world", Kind.WORLD))),
@@ -145,12 +156,16 @@ public final class CommandSyntax {
                     Slot.of("yaw|world", Kind.WORLD), Slot.of("pitch", Kind.VALUE), Slot.of("world", Kind.WORLD))),
             Map.entry("tpoffline", List.of(Slot.of("player", Kind.VALUE))),
             Map.entry("playtime", List.of(Slot.of("player", Kind.PLAYER), Slot.of("server", Kind.VALUE))),
-            Map.entry("playtimetop", List.of(Slot.of("server|page", Kind.VALUE), Slot.of("page", Kind.VALUE))),
+            Map.entry("playtimetop", List.of(new Slot("server|page", Kind.VALUE, List.of("-today", "-week", "-month")), Slot.of("page", Kind.VALUE))),
             Map.entry("seen", List.of(Slot.of("player", Kind.PLAYER))),
+            Map.entry("debug", List.of(PLAYER)),
+            Map.entry("network", List.of(Slot.of("page", Kind.VALUE))),
+            Map.entry("profile", List.of(Slot.of("player", Kind.PLAYER))),
             Map.entry("whois", List.of(Slot.of("player", Kind.PLAYER))),
             Map.entry("getpos", List.of(TARGET)),
             Map.entry("ping", List.of(TARGET)),
             Map.entry("invsee", List.of(PLAYER)),
+            Map.entry("powertool", List.of(Slot.of("command", Kind.TEXT))),
             Map.entry("sudo", List.of(PLAYER, Slot.of("command", Kind.TEXT))),
             Map.entry("message", List.of(PLAYER, Slot.of("message", Kind.TEXT))),
             Map.entry("reply", List.of(Slot.of("message", Kind.TEXT))),
@@ -162,6 +177,8 @@ public final class CommandSyntax {
             Map.entry("groupchat", List.of(Slot.of("message", Kind.TEXT))),
             Map.entry("ignore", List.of(PLAYER)),
             Map.entry("socialspy", List.of(new Slot("on|off", Kind.CHOICE, TOGGLE))),
+            Map.entry("fullbright", List.of(new Slot("on|off", Kind.CHOICE, TOGGLE))),
+            Map.entry("afk", List.of(new Slot("on|off", Kind.CHOICE, TOGGLE))),
             Map.entry("vanish", List.of(new Slot("on|off", Kind.CHOICE, TOGGLE))),
             Map.entry("channel", List.of(new Slot("channel", Kind.CHANNEL, List.of("local", "global", "group")), TARGET)),
             Map.entry("clearchat", List.of(new Slot("channel", Kind.CHANNEL, List.of("local", "global")))),
@@ -183,10 +200,40 @@ public final class CommandSyntax {
                     Map.entry("clear", List.of())),
             "group", ordered(
             Map.entry("create", List.of(Slot.of("name", Kind.VALUE), Slot.of("password", Kind.VALUE))),
-            Map.entry("list", List.of()),
+            Map.entry("list", List.of(Slot.of("page", Kind.VALUE))),
+            Map.entry("members", List.of(Slot.of("page", Kind.VALUE))),
+            Map.entry("settings", List.of()),
+            Map.entry("voice", List.of(Slot.choice("action", "leave", "list"))),
+            Map.entry("homes", List.of(Slot.of("page", Kind.VALUE))),
+            Map.entry("home", List.of(Slot.of("name", Kind.VALUE))),
+            Map.entry("sethome", List.of(Slot.of("name", Kind.VALUE))),
+            Map.entry("delhome", List.of(Slot.of("name", Kind.VALUE))),
+            Map.entry("tag", List.of(Slot.of("tag|off", Kind.VALUE))),
+            Map.entry("colour", List.of(Slot.choice("colour", "red", "gold", "yellow", "green", "aqua", "blue",
+                    "light_purple", "white", "gray", "dark_green", "dark_aqua", "dark_purple", "off"))),
+            Map.entry("color", List.of(Slot.of("colour|off", Kind.VALUE))),
             Map.entry("join", List.of(Slot.of("group", Kind.GROUP), Slot.of("password", Kind.VALUE))),
             Map.entry("invite", List.of(PLAYER)),
-            Map.entry("accept", List.of(Slot.of("group", Kind.GROUP))),
+            Map.entry("accept", List.of(Slot.of("invitation", Kind.GROUP))),
+            Map.entry("decline", List.of(Slot.of("invitation", Kind.GROUP))),
+            Map.entry("invites", List.of(Slot.choice("setting", "on", "off"))),
+            Map.entry("revoke", List.of(Slot.of("player", Kind.GROUP_PLAYER))),
+            Map.entry("privacy", List.of(Slot.choice("mode", "public", "password", "invite-only"),
+                    Slot.of("password", Kind.VALUE))),
+            Map.entry("listing", List.of(Slot.choice("setting", "on", "off"))),
+            Map.entry("password", List.of(Slot.of("password", Kind.VALUE))),
+            Map.entry("ban", List.of(PLAYER)),
+            Map.entry("unban", List.of(Slot.of("player", Kind.GROUP_PLAYER))),
+            Map.entry("bans", List.of(Slot.of("page", Kind.VALUE))),
+            Map.entry("mine", List.of()),
+            Map.entry("switch", List.of(Slot.of("membership", Kind.GROUP))),
+            Map.entry("send", List.of(Slot.of("membership", Kind.GROUP), Slot.of("message", Kind.TEXT))),
+            Map.entry("rename", List.of(Slot.of("name", Kind.VALUE))),
+            Map.entry("disband", List.of(Slot.of("confirmation", Kind.VALUE))),
+            Map.entry("kick", List.of(Slot.of("player", Kind.GROUP_PLAYER))),
+            Map.entry("promote", List.of(Slot.of("player", Kind.GROUP_PLAYER))),
+            Map.entry("demote", List.of(Slot.of("player", Kind.GROUP_PLAYER))),
+            Map.entry("transfer", List.of(Slot.of("player", Kind.GROUP_PLAYER))),
             Map.entry("leave", List.of()),
             Map.entry("chat", List.of(Slot.of("message", Kind.TEXT)))));
 
@@ -195,6 +242,8 @@ public final class CommandSyntax {
      * its {@code /moonbase} subcommands from the commands it registers instead.
      */
     private static final Map<String, Map<String, String>> SUBCOMMANDS = Map.of("moonbase", ordered(
+            Map.entry("settings", "settings"), Map.entry("staff", "staff"),
+            Map.entry("doctor", "doctor"), Map.entry("debug", "debug"), Map.entry("network", "network"),
             Map.entry("help", "help"), Map.entry("reload", "reload"), Map.entry("channel", "channel"),
             Map.entry("message", "message"), Map.entry("reply", "reply"), Map.entry("me", "me"),
             Map.entry("group", "group"), Map.entry("groupchat", "groupchat"), Map.entry("ignore", "ignore"),
@@ -203,10 +252,10 @@ public final class CommandSyntax {
             Map.entry("mail", "mail")));
 
     /** Commands that take no arguments at all. Anything not listed here or in {@link #SLOTS} keeps a free-form tail. */
-    private static final Set<String> NO_ARGUMENTS = Set.of("reload", "back", "bed", "top", "bottom", "jump", "list",
+    private static final Set<String> NO_ARGUMENTS = Set.of("doctor", "reload", "back", "bed", "top", "bottom", "jump", "list",
             "near", "motd", "rules", "help", "repair", "more", "hat", "serverinfo", "compass", "depth", "dmtoggle",
             "enderchest", "workbench", "anvil", "grindstone", "stonecutter", "cartographytable", "smithingtable", "loom",
-            "wastebin", "suicide");
+            "wastebin", "suicide", "kittycannon", "powertooltoggle");
 
     private CommandSyntax() {
     }

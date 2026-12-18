@@ -11,7 +11,6 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -249,6 +248,8 @@ class BackendLinkTest {
         values.setProperty("mail.max-per-sender", "4");
         values.setProperty("mail.expiry-days", "0");
         values.setProperty("mail.send-cooldown-seconds", "60");
+        values.setProperty("afk-seconds", "17");
+        values.setProperty("timezone", "Asia/Singapore");
         values.setProperty("playtime-top-page-size", "15");
         var utilities = dev.tkkr.moonbase.utility.UtilitySettings.read(values);
         var settings = new BackendSettings("", true, Map.of(), java.util.Set.of("tp"), utilities);
@@ -264,6 +265,8 @@ class BackendLinkTest {
         assertTrue(!decoded.utilities().teleport().safeLanding());
         assertEquals(7, decoded.utilities().teleport().safeLandingRadius());
         assertEquals(new dev.tkkr.moonbase.utility.UtilitySettings.Mail(20, 4, 0, 60), decoded.utilities().mail());
+        assertEquals("Asia/Singapore", decoded.utilities().timezone().getId());
+        assertEquals(17, decoded.utilities().afkSeconds());
         assertEquals(15, decoded.utilities().playtimeTopPageSize());
     }
 
@@ -292,36 +295,5 @@ class BackendLinkTest {
             values.store(bytes, null);
             BackendSettings.decode(bytes.toByteArray());
         });
-    }
-
-    @Test
-    void writesEveryUtilitySettingToANewStandaloneFile(@org.junit.jupiter.api.io.TempDir java.nio.file.Path directory)
-            throws Exception {
-        var settings = dev.tkkr.moonbase.utility.UtilityDefaults.standalone(directory);
-        String written = java.nio.file.Files.readString(directory.resolve("config.properties"));
-
-        assertEquals(dev.tkkr.moonbase.utility.UtilitySettings.DEFAULTS, settings.utilities());
-        assertTrue(written.contains("teleport.delay-seconds=0") && written.contains("motd=<gray>Welcome, <name>!</gray>")
-                && written.contains("# Add homes.limit.<tier>=<count>") && written.contains("teleport.safe-landing=true")
-                && written.contains("mail.expiry-days=30") && written.contains("announcements.enabled=false")
-                && written.contains("# Scheduled announcements."), written);
-        assertEquals(dev.tkkr.moonbase.utility.Announcements.DISABLED, settings.announcements());
-        java.nio.file.Files.writeString(directory.resolve("config.properties"),
-                written.replace("teleport.delay-seconds=0", "teleport.delay-seconds=4"));
-        assertEquals(4, dev.tkkr.moonbase.utility.UtilityDefaults.standalone(directory).utilities().teleport().delaySeconds());
-    }
-
-    @Test
-    void standaloneVanillaOverridesGainHelpOnlyWhenUnchanged(@org.junit.jupiter.api.io.TempDir java.nio.file.Path directory)
-            throws Exception {
-        var path = directory.resolve("config.properties");
-        java.nio.file.Files.writeString(path, "vanilla-overrides=gamemode,give,time,weather,clear,xp,enchant,tp,list\n");
-        assertTrue(dev.tkkr.moonbase.utility.UtilityDefaults.standalone(directory).overrides("help"));
-        assertTrue(java.nio.file.Files.readString(path).contains("vanilla-overrides=gamemode,give,time,weather,clear,xp,"
-                + "enchant,tp,list,help\n"));
-
-        java.nio.file.Files.writeString(path, "vanilla-overrides=gamemode,tp\n");
-        assertFalse(dev.tkkr.moonbase.utility.UtilityDefaults.standalone(directory).overrides("help"));
-        assertTrue(java.nio.file.Files.readString(path).startsWith("vanilla-overrides=gamemode,tp\n"));
     }
 }

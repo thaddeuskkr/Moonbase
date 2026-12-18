@@ -32,7 +32,8 @@ class PaperBridgeStartupTest {
 
         plugin.onEnable();
 
-        org.junit.jupiter.api.Assertions.assertTrue(java.nio.file.Files.isRegularFile(dataPath.resolve("config.properties")));
+        org.junit.jupiter.api.Assertions.assertTrue(java.nio.file.Files.isRegularFile(dataPath.resolve("config.yml")));
+        org.junit.jupiter.api.Assertions.assertTrue(java.nio.file.Files.isRegularFile(dataPath.resolve("messages.yml")));
         verify(plugin, never()).saveDefaultConfig();
         verify(pluginManager).registerEvents(plugin, plugin);
         verify(messenger).registerIncomingPluginChannel(plugin, "moonbase:item", plugin);

@@ -24,7 +24,7 @@ import java.util.stream.Stream;
 /**
  * Operator-defined commands that run another command as the player who uses them, such as {@code /devmail <message...>}
  * running {@code /mail send tkkr <message>}. Velocity owns them on a linked network; a standalone backend reads them
- * from its {@code config.properties}.
+ * from its {@code config.yml}.
  *
  * <p>An alias's {@code usage} declares its arguments: {@code <name>} is a required word, {@code [name]} an optional word,
  * {@code [name=value]} an optional word with a default, and a trailing {@code ...}, as in {@code <message...>}, reads

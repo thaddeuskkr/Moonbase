@@ -26,6 +26,9 @@ public final class DiscordSettings {
     public String leaveMessageFormat = "🔴 **<name>** left <server>";
     public String deathUsernameFormat = "Moonbase";
     public String deathMessageFormat = "💀 <message>";
+    public String advancementMessageFormat = "🏆 <message>";
+    public String onlineMessageFormat = "🟢 **<server>** is online";
+    public String offlineMessageFormat = "🔴 **<server>** is unreachable";
     public String broadcastUsernameFormat = "Broadcast";
     public String broadcastMessageFormat = "<message>";
     public String serverBroadcastUsernameFormat = "Broadcast";
@@ -42,6 +45,9 @@ public final class DiscordSettings {
         public boolean joins;
         public boolean leaves;
         public boolean deaths = true;
+        public boolean advancements;
+        public boolean lifecycle;
+        public String statusChannel;
         public boolean broadcasts;
         public boolean serverBroadcasts;
         public String webhookUrl;
@@ -58,7 +64,8 @@ public final class DiscordSettings {
     }
 
     public record Outbound(Set<String> servers, Set<String> channels, URI endpoint,
-                           boolean broadcasts, boolean serverBroadcasts, boolean joins, boolean leaves, boolean deaths) {
+                           boolean broadcasts, boolean serverBroadcasts, boolean joins, boolean leaves, boolean deaths,
+                           boolean advancements, boolean lifecycle) {
         public boolean forwards(String server, String channel) {
             return servers.contains(server.toLowerCase(Locale.ROOT)) && channels.contains(channel);
         }
@@ -91,12 +98,22 @@ public final class DiscordSettings {
     }
 
     private Map<String, Set<String>> commandBackends = Map.of();
+    private Map<String, Set<String>> statusChannels = Map.of();
     private Map<String, Outbound> webhooks = Map.of();
     private Map<String, Talkback> inbound = Map.of();
     private String token;
 
     public Map<String, Set<String>> commandBackends() {
         return commandBackends;
+    }
+
+    public Map<String, Set<String>> statusChannels() {
+        return statusChannels;
+    }
+
+    public boolean relayAdvancements(String server) {
+        String key = server.toLowerCase(Locale.ROOT);
+        return webhooks.values().stream().anyMatch(route -> route.advancements() && route.servers().contains(key));
     }
 
     public boolean relayDeaths(String server) {
@@ -118,6 +135,7 @@ public final class DiscordSettings {
 
     public void validate(ChannelRegistry registry, Function<String, String> environment) {
         token = null;
+        statusChannels = Map.of();
         commandBackends = Map.of();
         webhooks = Map.of();
         inbound = Map.of();
@@ -169,6 +187,12 @@ public final class DiscordSettings {
                 throw new IllegalArgumentException("Set discord.bot-token or MOONBASE_DISCORD_BOT_TOKEN");
             }
         }
+        if (webhookEnabled && (advancementMessageFormat == null || advancementMessageFormat.isBlank()
+                || onlineMessageFormat == null || onlineMessageFormat.isBlank()
+                || offlineMessageFormat == null || offlineMessageFormat.isBlank())) {
+            throw new IllegalArgumentException("Discord advancement and lifecycle formats cannot be blank");
+        }
+        var boards = new HashMap<String, Set<String>>();
         var commands = new HashMap<String, Set<String>>();
         var outgoing = new LinkedHashMap<String, Outbound>();
         var incoming = new HashMap<String, Talkback>();
@@ -187,6 +211,12 @@ public final class DiscordSettings {
                 outgoing.put(key, outbound(route, group, where, registry, environment, webhookIds));
             }
             if (botEnabled) {
+                if (route.statusChannel != null) {
+                    checkId(route.statusChannel, where + ".status-channel");
+                    if (boards.putIfAbsent(route.statusChannel, group) != null) {
+                        throw new IllegalArgumentException("Duplicate Discord status channel " + route.statusChannel);
+                    }
+                }
                 if (route.commandChannels == null) {
                     throw new IllegalArgumentException(where + ".command-channels must list Discord channel IDs");
                 }
@@ -211,6 +241,7 @@ public final class DiscordSettings {
             throw new IllegalArgumentException("Set webhook-url or webhook-env on at least one Discord route or disable webhooks");
         }
         commands.replaceAll((id, servers) -> Set.copyOf(servers));
+        statusChannels = Map.copyOf(boards);
         commandBackends = Map.copyOf(commands);
         webhooks = Map.copyOf(outgoing);
         inbound = Map.copyOf(incoming);
@@ -219,8 +250,8 @@ public final class DiscordSettings {
     private static Outbound outbound(Route route, Set<String> group, String where, ChannelRegistry registry,
                                      Function<String, String> environment, Set<String> webhookIds) {
         if (route.channels == null || (route.channels.isEmpty() && !route.broadcasts && !route.serverBroadcasts
-                && !route.joins && !route.leaves && !route.deaths)) {
-            throw new IllegalArgumentException(where + " needs chat channels, broadcasts, presence or death notifications");
+                && !route.joins && !route.leaves && !route.deaths && !route.lifecycle && !route.advancements)) {
+            throw new IllegalArgumentException(where + " needs chat channels, broadcasts, presence, lifecycle, advancement or death notifications");
         }
         var ids = route.channels.stream().map(name -> channelId(registry, name, where + ".channels"))
                 .collect(Collectors.toUnmodifiableSet());
@@ -243,7 +274,7 @@ public final class DiscordSettings {
             throw new IllegalArgumentException(where + " repeats a Discord webhook. Combine its servers in one route.");
         }
         return new Outbound(group, ids, URI.create(url + "?wait=true"), route.broadcasts, route.serverBroadcasts,
-                route.joins, route.leaves, route.deaths);
+                route.joins, route.leaves, route.deaths, route.advancements, route.lifecycle);
     }
 
     private static String channelId(ChannelRegistry registry, String name, String where) {

@@ -7,6 +7,7 @@ import com.velocitypowered.api.proxy.Player;
 import com.velocitypowered.api.proxy.ProxyServer;
 import dev.tkkr.moonbase.core.model.ChannelDefinition;
 import dev.tkkr.moonbase.core.model.ChannelScope;
+import dev.tkkr.moonbase.core.model.GroupVisibility;
 import dev.tkkr.moonbase.core.service.ChannelRegistry;
 import dev.tkkr.moonbase.core.service.InMemorySocialRepository;
 import dev.tkkr.moonbase.velocity.Permissions;
@@ -29,6 +30,8 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
@@ -64,6 +67,84 @@ class ChannelCommandTest {
     }
 
     @Test
+    void wildcardRequiresBothPermissionsAndOnlySuggestsVisiblePlayers() throws Exception {
+        for (String permission : List.of(Permissions.CHANNEL_OTHERS, Permissions.CHANNEL_ALL)) {
+            var fixture = fixture(Set.of(permission));
+            var command = invocation(fixture.actor().player(), "ch", "l", "*");
+            assertEquals(List.of(), fixture.command().suggest(command));
+            fixture.command().execute(command);
+            assertEquals("global", fixture.states().activeChannel(fixture.actor().id()));
+            assertEquals("global", fixture.states().activeChannel(fixture.target().id()));
+            assertEquals(List.of("Moonbase » You do not have permission to use this command."),
+                    plain(fixture.actor().messages()));
+        }
+
+        var fixture = fixture(Set.of(Permissions.CHANNEL_OTHERS, Permissions.CHANNEL_ALL), false);
+        var actor = fixture.actor().player();
+        assertEquals(List.of("Actor", "*"), fixture.command().suggest(invocation(actor, "channel", "local", "")));
+        fixture.command().execute(invocation(actor, "channel", "local", "*"));
+        assertEquals("local", fixture.states().activeChannel(fixture.actor().id()));
+        assertEquals("global", fixture.states().activeChannel(fixture.target().id()));
+        assertEquals(List.of("Moonbase » Channel Local · Updated 1 · Skipped 0"), plain(fixture.actor().messages()));
+        assertEquals(List.of(), fixture.target().messages());
+    }
+
+    @Test
+    void wildcardUsesTheChannelAliasAndSendsOneSummaryEvenWithUnloadedPlayers() throws Exception {
+        var fixture = fixture(Set.of(Permissions.CHANNEL_OTHERS, Permissions.CHANNEL_ALL));
+        var actor = fixture.actor().player();
+        assertEquals(List.of("*"), fixture.command().suggest(invocation(actor, "ch", "l", "*")));
+        fixture.command().execute(invocation(actor, "ch", "l", "*"));
+        assertEquals("local", fixture.states().activeChannel(fixture.actor().id()));
+        assertEquals("local", fixture.states().activeChannel(fixture.target().id()));
+        assertEquals(List.of("Moonbase » Channel Local · Updated 2 · Skipped 0"), plain(fixture.actor().messages()));
+        assertEquals(List.of("Moonbase » Your active channel was set to Local."), plain(fixture.target().messages()));
+
+        fixture.states().remove(fixture.target().id());
+        fixture.command().execute(invocation(actor, "channel", "global", "**"));
+        assertEquals("local", fixture.states().activeChannel(fixture.actor().id()));
+        assertEquals("Moonbase » That player is not online.", plain(fixture.actor().messages()).getLast());
+        fixture.command().execute(invocation(actor, "channel", "global", "*"));
+        assertEquals("global", fixture.states().activeChannel(fixture.actor().id()));
+        assertEquals("Moonbase » Channel Global · Updated 1 · Skipped 1", plain(fixture.actor().messages()).getLast());
+        assertEquals(1, fixture.target().messages().size());
+    }
+
+    @Test
+    void wildcardWaitsForDelayedWritesAndCountsFailuresWithoutNotifyingFailedTargets() throws Exception {
+        var delayed = new CompletableFuture<Void>();
+        var repository = new InMemorySocialRepository("global") {
+            UUID fail;
+            @Override
+            public CompletionStage<Void> setActiveChannel(UUID id, String channel) {
+                return id.equals(fail) ? delayed : super.setActiveChannel(id, channel);
+            }
+        };
+        var fixture = fixture(Set.of(Permissions.CHANNEL_OTHERS, Permissions.CHANNEL_ALL), true, repository);
+        repository.fail = fixture.target().id();
+        fixture.command().execute(invocation(fixture.actor().player(), "channel", "local", "*"));
+        assertEquals(List.of(), fixture.actor().messages());
+        delayed.completeExceptionally(new IllegalStateException("storage unavailable"));
+        assertEquals("local", fixture.states().activeChannel(fixture.actor().id()));
+        assertEquals("global", fixture.states().activeChannel(fixture.target().id()));
+        assertEquals(List.of(), fixture.target().messages());
+        assertEquals(List.of("Moonbase » Channel Local · Updated 1 · Skipped 1"), plain(fixture.actor().messages()));
+    }
+
+    @Test
+    void wildcardResolvesEachPlayersOwnGroupWithoutListingPrivateNames() throws Exception {
+        var fixture = fixture(Set.of(Permissions.CHANNEL_OTHERS, Permissions.CHANNEL_ALL));
+        var target = fixture.target().id();
+        fixture.repository().createGroup(target, "Builders", GroupVisibility.PRIVATE, "test-password").toCompletableFuture().join();
+        fixture.states().load(target).toCompletableFuture().join();
+        fixture.command().execute(invocation(fixture.actor().player(), "channel", "group", "*"));
+        assertEquals("global", fixture.states().activeChannel(fixture.actor().id()));
+        assertEquals("Builders", fixture.states().activeDisplayName(target));
+        assertEquals(List.of("Moonbase » Channel group · Updated 1 · Skipped 1"), plain(fixture.actor().messages()));
+        assertEquals(List.of("Moonbase » Your active channel was set to Builders."), plain(fixture.target().messages()));
+    }
+
+    @Test
     void targetSuggestionsArePermissionAware() throws Exception {
         Fixture denied = fixture(Set.of());
         Fixture permitted = fixture(Set.of(Permissions.CHANNEL_OTHERS));
@@ -76,12 +157,35 @@ class ChannelCommandTest {
                 permitted.actor().player(), "channel", "l")));
     }
 
+    @Test
+    void hiddenOnlineOnlyTargetsBehaveLikeAbsentPlayers() throws Exception {
+        Fixture fixture = fixture(Set.of(Permissions.CHANNEL_OTHERS), false);
+        Player actor = fixture.actor().player();
+        for (String name : List.of("Target", "Absent")) {
+            fixture.command().execute(invocation(actor, "channel", "local", name));
+            fixture.ignore().execute(invocation(actor, "ignore", name));
+        }
+        var replies = plain(fixture.actor().messages());
+        assertEquals(4, replies.size());
+        assertEquals(replies.subList(0, 2), replies.subList(2, 4));
+        assertEquals("global", fixture.states().activeChannel(fixture.target().id()));
+        assertEquals(false, fixture.states().isIgnoring(fixture.actor().id(), fixture.target().id()));
+        assertEquals(List.of(), fixture.target().messages());
+    }
+
     private Fixture fixture(Set<String> actorPermissions) throws Exception {
+        return fixture(actorPermissions, true);
+    }
+
+    private Fixture fixture(Set<String> actorPermissions, boolean visible) throws Exception {
+        return fixture(actorPermissions, visible, new InMemorySocialRepository("global"));
+    }
+
+    private Fixture fixture(Set<String> actorPermissions, boolean visible, InMemorySocialRepository repository) throws Exception {
         ChannelRegistry channels = new ChannelRegistry(List.of(
                 channel("global", "Global", "g"),
                 channel("local", "Local", "l")));
-        PlayerStateService states = new PlayerStateService(
-                new InMemorySocialRepository("global"), channels, "global");
+        PlayerStateService states = new PlayerStateService(repository, channels, "global");
         TestPlayer actor = player("Actor", actorPermissions);
         TestPlayer target = player("Target", Set.of());
         for (TestPlayer player : List.of(actor, target)) {
@@ -93,8 +197,9 @@ class ChannelCommandTest {
         ResponseService responses = new ResponseService(
                 config.formats.responsePrefix, config.messages);
         ChannelCommand command = new ChannelCommand(
-                proxy, channels, states, (player, permission) -> false, responses);
-        return new Fixture(command, states, actor, target);
+                proxy, channels, states, (player, permission) -> false, responses, (viewer, other) -> viewer == other || visible);
+        var ignore = new IgnoreCommand(proxy, states, responses, (viewer, other) -> visible);
+        return new Fixture(command, states, actor, target, ignore, repository);
     }
 
     private static ChannelDefinition channel(String id, String displayName, String alias) {
@@ -200,7 +305,9 @@ class ChannelCommandTest {
             ChannelCommand command,
             PlayerStateService states,
             TestPlayer actor,
-            TestPlayer target
+            TestPlayer target,
+            IgnoreCommand ignore,
+            InMemorySocialRepository repository
     ) {
     }
 }

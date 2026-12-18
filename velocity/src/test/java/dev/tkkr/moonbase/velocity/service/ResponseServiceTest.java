@@ -1,5 +1,6 @@
 package dev.tkkr.moonbase.velocity.service;
 
+import dev.tkkr.moonbase.utility.Dashboard;
 import dev.tkkr.moonbase.velocity.config.AppConfig;
 import dev.tkkr.moonbase.velocity.config.ConfigLoader;
 import dev.tkkr.moonbase.velocity.config.ResponseKey;
@@ -50,7 +51,7 @@ class ResponseServiceTest {
                 responses.message(ResponseKey.DIRECT_USAGE)));
         assertEquals("Usage: /channel <channel> [player]", plain(
                 responses.message(ResponseKey.CHANNEL_USAGE)));
-        assertEquals("Usage: /group <create|list|join|invite|accept|leave|chat>", plain(
+        assertEquals("Usage: /group <create|list|mine|members|settings|voice|homes|home|sethome|delhome|tag|colour|switch|join|invite|invites|accept|decline|revoke|leave|chat|send|kick|ban|unban|bans|promote|demote|transfer|rename|privacy|password|listing|disband>", plain(
                 responses.message(ResponseKey.GROUP_ROOT_USAGE)));
     }
 
@@ -110,6 +111,54 @@ class ResponseServiceTest {
                 ResponseService.text("suggestion", "/moonbase channel "));
         assertEquals("/moonbase channel <channel>", plain(entry));
         assertEquals(List.of(ClickEvent.suggestCommand("/moonbase channel ")), clicks(entry));
+    }
+
+    @Test
+    void panelsMatchStandaloneDefaultsAndOnlySuggestDestructiveActions() throws Exception {
+        AppConfig config = new ConfigLoader().load(directory);
+        ResponseService responses = new ResponseService("", config.messages);
+        for (Dashboard row : Dashboard.values()) {
+            assertEquals(row.fallback(), config.messages.templates().get("backend." + row.key()), row.key());
+        }
+        Component letter = responses.backend("mail-entry", "", ResponseService.text("sender", "Alex"),
+                ResponseService.text("number", "3"), ResponseService.text("reference", "original-id"), ResponseService.text("age", "2m"),
+                ResponseService.text("message", "<click:run_command:/op>"));
+        assertEquals(List.of(ClickEvent.suggestCommand("/mail send Alex "), ClickEvent.suggestCommand("/mail clear original-id")),
+                clicks(letter));
+        List<Component> messages = new ArrayList<>();
+        Dashboard.Output out = responses.dashboard(messages::add);
+        Dashboard.PROMOTE.send(out, java.util.Map.of("player", "Alex", "role", "member"));
+        assertEquals(List.of(ClickEvent.runCommand("/profile Alex"), ClickEvent.suggestCommand("/group promote Alex"), ClickEvent.suggestCommand("/group kick Alex"),
+                ClickEvent.suggestCommand("/group ban Alex")), clicks(messages.getFirst()));
+        Dashboard.MANAGE.send(out, java.util.Map.of("destination", "base", "target", "base", "travel", "/home base"));
+        assertEquals(List.of(ClickEvent.runCommand("/home base"), ClickEvent.suggestCommand("/renamehome base "),
+                ClickEvent.suggestCommand("/delhome base")), clicks(messages.getLast()));
+    }
+
+    @Test
+    void mainMenuKeepsThreeCompactSectionsAndFiltersActions() throws Exception {
+        AppConfig config = new ConfigLoader().load(directory);
+        ResponseService responses = new ResponseService(config.formats.responsePrefix, config.messages);
+        List<Component> lines = new ArrayList<>();
+        Dashboard.Output out = responses.dashboard(lines::add);
+        var summary = new Dashboard.Summary("Builders", "Local", "base", 2, 3);
+        Dashboard.menu(out, "tkkr", command -> !command.equals("staff"), summary);
+        assertEquals(List.of(
+                "━━━━━━━━━━ Moonbase ━━━━━━━━━━\n  Welcome back, tkkr!",
+                "  CHAT & SOCIAL\n  [Groups 2]  [Channels]  [Mail 3]  [Discord]",
+                "  TRAVEL\n  [Homes]  [Warps]  [Spawn]",
+                "  PLAYER\n  [Profile]  [Playtime]  [Settings]  [Help]",
+                "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"), lines.stream().map(ResponseServiceTest::plain).toList());
+        assertEquals(List.of("/group", "/channel", "/mail", "/discord", "/homes", "/warps", "/spawn", "/profile", "/playtime",
+                "/moonbase settings", "/moonbase help").stream().map(ClickEvent::runCommand).toList(),
+                lines.stream().flatMap(line -> clicks(line).stream()).toList());
+
+        lines.clear();
+        Dashboard.menu(out, "Alex", command -> command.equals("warps") || command.equals("staff"), summary);
+        assertEquals(4, lines.size());
+        assertEquals("  TRAVEL\n  [Warps]", plain(lines.get(1)));
+        assertEquals(List.of(ClickEvent.runCommand("/moonbase settings"), ClickEvent.runCommand("/moonbase help"),
+                ClickEvent.runCommand("/moonbase staff")), clicks(lines.get(2)));
     }
 
     private static List<ClickEvent> clicks(Component component) {

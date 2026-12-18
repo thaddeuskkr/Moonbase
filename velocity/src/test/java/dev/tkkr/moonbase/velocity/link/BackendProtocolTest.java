@@ -1,6 +1,7 @@
 package dev.tkkr.moonbase.velocity.link;
 
 import dev.tkkr.moonbase.link.BackendActions;
+import dev.tkkr.moonbase.utility.PlayerStats;
 import dev.tkkr.moonbase.link.BackendActions.Action;
 import dev.tkkr.moonbase.link.BackendActions.Type;
 import dev.tkkr.moonbase.link.LinkAuthentication;
@@ -13,6 +14,45 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class BackendProtocolTest {
     private final byte[] secret = LinkAuthentication.secret("test-key-for-protocol-verification-only");
+
+    @Test
+    void powerToolClicksAreAuthenticatedOneWayAndConsumedOnce() {
+        BackendActions bridge = new BackendActions(secret);
+        UUID id = UUID.randomUUID();
+        byte[] frame = bridge.encode(id, new Action(Type.POWERTOOL_USE, "minecraft:stick"));
+        assertNull(bridge.decode(id, frame, false));
+        assertNull(bridge.decode(UUID.randomUUID(), frame, true));
+        assertEquals("minecraft:stick", bridge.decode(id, frame, true).value());
+        assertNull(bridge.decode(id, frame, true));
+        byte[] command = bridge.encode(id, new Action(Type.POWERTOOL_RUN, "ping"));
+        assertNull(bridge.decode(id, command, true));
+        assertEquals("ping", bridge.decode(id, command, false).value());
+    }
+
+    @Test
+    void presenceReportsAreBoundToOnePlayerAndAcceptedOnlyOnce() {
+        var sample = new PlayerStats.Sample(300_000, new PlayerStats(12, 3, 4, 36_000, 64));
+        BackendActions bridge = new BackendActions(secret);
+        UUID id = UUID.randomUUID();
+        byte[] frame = bridge.encode(id, new Action(Type.PRESENCE, sample.encode()));
+        assertNull(bridge.decode(id, frame, false));
+        assertNull(bridge.decode(UUID.randomUUID(), frame, true));
+        assertEquals(sample, PlayerStats.Sample.decode(bridge.decode(id, frame, true).value()));
+        assertNull(bridge.decode(id, frame, true));
+        assertThrows(IllegalArgumentException.class, () -> PlayerStats.Sample.decode("-1 1 2 3 4 5"));
+        assertThrows(IllegalArgumentException.class, () -> PlayerStats.Sample.decode("broken"));
+    }
+
+    @Test
+    void advancementsAreBoundToTheCarrierAndConsumedOnce() {
+        BackendActions bridge = new BackendActions(secret);
+        UUID player = UUID.randomUUID();
+        byte[] frame = bridge.advancement(player, "Alex has made the advancement [Stone Age]");
+        assertNull(bridge.decode(UUID.randomUUID(), frame, true));
+        assertNull(bridge.decode(player, frame, false));
+        assertEquals(Type.ADVANCEMENT, bridge.decode(player, frame, true).type());
+        assertNull(bridge.decode(player, frame, true));
+    }
 
     @Test
     void deathNoticesAreBoundToTheVictimAuthenticatedBoundedAndConsumedOnce() {

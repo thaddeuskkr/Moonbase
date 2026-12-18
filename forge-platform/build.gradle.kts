@@ -10,12 +10,13 @@ val (forgeVersion, forgeVersionRange) = when (minecraftVersion) {
     "26.1" -> "26.1-62.0.9" to "[62,65)"
     "26.2" -> "26.2-65.1.7" to "[65,66)"
     "26.3" -> "26.3-66.0.0" to "[66,67)"
-    "26.4" -> "26.4-67.0.0" to "[67,68)"
+    "26.4" -> "26.4-67.0.0" to "[67,69)"
     else -> error("Unsupported Forge target: $minecraftVersion")
 }
 val minecraftVersionRange = minecraftVersion.split('.').let { (major, minor) -> "[$major.$minor,$major.${minor.toInt() + 1})" }
 
-val versionedSources: (File, String) -> Pair<List<File>, Set<File>> by rootProject.extra
+@Suppress("UNCHECKED_CAST")
+val versionedSources = rootProject.extra["versionedSources"] as (File, String) -> Pair<List<File>, Set<File>>
 val (commonLayers, replacedSources) = versionedSources(rootProject.file("minecraft-common/src"), minecraftVersion)
 // Since 26.4 a mixin config adapts Moonbase's command requirements; earlier targets have none.
 val commandMixins = commonLayers.any { it.resolve("resources/moonbase-commands.mixins.json").isFile }
@@ -31,11 +32,13 @@ sourceSets {
             rootProject.file("backend-common/src/main/java"),
             rootProject.file("core/src/main/java"),
             rootProject.file("placeholder-bridge/src/main/java"),
+            rootProject.file("minecraft-common/src/forge/java"),
             rootProject.file("minecraft-common/src/main/java")
         ) + commonLayers.map { it.resolve("java") })
         java.exclude { it.file in replacedSources }
         resources.setSrcDirs(listOf(
             platformDir.dir("src/main/resources"),
+            rootProject.file("minecraft-common/src/forge/resources"),
             rootProject.file("minecraft-common/src/main/resources")
         ) + commonLayers.map { it.resolve("resources") })
         resources.exclude { it.file in replacedSources }
@@ -60,10 +63,17 @@ minecraft {
 }
 
 repositories {
+    maven("https://api.modrinth.com/maven") { content { includeModule("maven.modrinth", "tab-was-taken") } }
     minecraft.mavenizer(this)
     maven(fg.forgeMaven)
     maven(fg.minecraftLibsMaven)
-    maven("https://repo.plasmoverse.com/releases") { content { includeGroup("su.plo.slib") } }
+    maven("https://repo.plasmoverse.com/releases") {
+        content {
+            includeGroup("su.plo.slib")
+            includeGroup("su.plo.voice")
+            includeGroup("su.plo.voice.api")
+        }
+    }
     mavenCentral()
 }
 
@@ -71,7 +81,6 @@ dependencies {
     implementation(minecraft.dependency("net.minecraftforge:forge:$forgeVersion"))
     compileOnly("net.luckperms:api:5.5")
     // Plasmo Voice's mc-slib, for its vanish visibility events.
-    compileOnly("su.plo.slib:api-common:2.2.1") { isTransitive = false }
     compileOnly("su.plo.slib:api-server:2.2.1") { isTransitive = false }
     testImplementation(platform("org.junit:junit-bom:6.0.2"))
     testImplementation("org.junit.jupiter:junit-jupiter")
@@ -88,7 +97,7 @@ tasks.processResources {
 tasks.jar {
     archiveFileName.set("Moonbase-Forge-$minecraftVersion-${project.version}.jar")
     manifest {
-        attributes["MixinConfigs"] = "moonbase-forge.mixins.json,moonbase-signed.mixins.json" +
+        attributes["MixinConfigs"] = "moonbase-forge.mixins.json,moonbase-signed.mixins.json,moonbase-forwarding.mixins.json" +
             if (commandMixins) ",moonbase-commands.mixins.json" else ""
     }
 }

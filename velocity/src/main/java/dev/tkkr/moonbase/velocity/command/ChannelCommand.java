@@ -7,14 +7,22 @@ import com.velocitypowered.api.proxy.ProxyServer;
 import dev.tkkr.moonbase.core.model.ChannelDefinition;
 import dev.tkkr.moonbase.core.model.Group;
 import dev.tkkr.moonbase.core.service.ChannelRegistry;
+import dev.tkkr.moonbase.utility.Dashboard;
+import dev.tkkr.moonbase.utility.UtilityCommands;
 import dev.tkkr.moonbase.velocity.Permissions;
 import dev.tkkr.moonbase.velocity.config.ResponseKey;
 import dev.tkkr.moonbase.velocity.integration.VelocityAccessController;
 import dev.tkkr.moonbase.velocity.service.ResponseService;
 import dev.tkkr.moonbase.velocity.state.PlayerStateService;
 
+import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.event.ClickEvent;
+import net.kyori.adventure.text.event.HoverEvent;
+
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
 import java.util.function.BiPredicate;
 import java.util.stream.Stream;
 
@@ -48,7 +56,7 @@ public final class ChannelCommand implements SimpleCommand {
         this(proxy, channels, states, hasPermission, responses, (viewer, target) -> true);
     }
 
-    private ChannelCommand(
+    ChannelCommand(
             ProxyServer proxy,
             ChannelRegistry channels,
             PlayerStateService states,
@@ -81,7 +89,7 @@ public final class ChannelCommand implements SimpleCommand {
                     ResponseService.text("channel", states.activeDisplayName(player.getUniqueId()))));
             player.sendMessage(responses.message(
                     ResponseKey.CHANNEL_STATUS_AVAILABLE,
-                    ResponseService.text("channels", String.join(", ", visibleChannelLabels(player)))));
+                    ResponseService.component("channels", channelButtons(player))));
             return;
         }
         if (arguments.length > 2) {
@@ -89,14 +97,21 @@ public final class ChannelCommand implements SimpleCommand {
             return;
         }
 
+        String requested = arguments[0].toLowerCase(Locale.ROOT);
         boolean forced = arguments.length == 2;
         Player target;
         if (forced) {
-            if (!invocation.source().hasPermission(Permissions.CHANNEL_OTHERS)) {
+            boolean all = UtilityCommands.allPlayers(arguments[1]);
+            if (!invocation.source().hasPermission(Permissions.CHANNEL_OTHERS)
+                    || all && !invocation.source().hasPermission(Permissions.CHANNEL_ALL)) {
                 invocation.source().sendMessage(responses.message(ResponseKey.GENERAL_NO_PERMISSION));
                 return;
             }
-            target = proxy.getPlayer(arguments[1]).orElse(null);
+            if (all) {
+                selectAll(invocation.source(), requested);
+                return;
+            }
+            target = PlayerLookup.visible(proxy, invocation.source(), arguments[1], visible).orElse(null);
             if (target == null) {
                 invocation.source().sendMessage(responses.message(ResponseKey.CHANNEL_TARGET_OFFLINE));
                 return;
@@ -108,38 +123,44 @@ public final class ChannelCommand implements SimpleCommand {
             return;
         }
 
-        if (!states.isLoaded(target.getUniqueId())) {
-            invocation.source().sendMessage(forced
-                    ? responses.message(ResponseKey.CHANNEL_TARGET_NOT_READY)
-                    : responses.denial(dev.tkkr.moonbase.core.model.DenialReason.NOT_READY));
-            return;
-        }
+        select(invocation.source(), target, requested, channels.find(requested).orElse(null), forced);
+    }
 
-        String requested = arguments[0].toLowerCase(Locale.ROOT);
+    private Stream<Player> visiblePlayers(CommandSource source) {
+        return proxy.getAllPlayers().stream()
+                .filter(target -> !(source instanceof Player viewer) || visible.test(viewer, target));
+    }
+
+    private void selectAll(CommandSource source, String requested) {
         ChannelDefinition channel = channels.find(requested).orElse(null);
+        var changes = visiblePlayers(source).map(target -> changeChannel(target, requested, channel)
+                .handle((name, error) -> {
+                    if (error != null || name == null) return false;
+                    if (source != target) notifyTarget(target, name);
+                    return true;
+                }).toCompletableFuture()).toList();
+        if (changes.isEmpty()) {
+            source.sendMessage(responses.message(ResponseKey.CHANNEL_TARGET_OFFLINE));
+            return;
+        }
+        CompletableFuture.allOf(changes.toArray(CompletableFuture[]::new)).thenRun(() -> {
+            int updated = (int) changes.stream().filter(CompletableFuture::join).count();
+            Dashboard.channelSummary(responses.dashboard(source::sendMessage),
+                    channel == null ? requested : channel.displayName(), updated, changes.size());
+        });
+    }
+
+    /** Resolve group names against the target's memberships. A null result means the selection was unavailable. */
+    private CompletionStage<String> changeChannel(Player target, String requested, ChannelDefinition channel) {
+        var id = target.getUniqueId();
+        if (!states.isLoaded(id)) return CompletableFuture.completedFuture(null);
         if (channel != null) {
-            select(invocation.source(), target, channel, forced);
-            return;
+            return states.setActiveChannel(id, channel.id()).thenApply(ignored -> channel.displayName());
         }
-
-        Group group = states.group(target.getUniqueId()).orElse(null);
-        if (group != null && (requested.equals("group") || requested.equals(group.normalizedName()))) {
-            states.setActiveGroup(target.getUniqueId(), group).whenComplete((ignored, error) -> {
-                if (error == null) {
-                    sendSuccess(invocation.source(), target, group.name(), forced);
-                } else {
-                    invocation.source().sendMessage(responses.message(
-                            ResponseKey.CHANNEL_GROUP_SAVE_FAILED));
-                }
-            });
-            return;
-        }
-
-        invocation.source().sendMessage(responses.message(
-                ResponseKey.CHANNEL_UNKNOWN,
-                ResponseService.text("channels", String.join(", ", forced
-                        ? allChannelLabels(target)
-                        : visibleChannelLabels(target)))));
+        Group group = requested.equals("group") ? states.group(id).orElse(null)
+                : states.groups(id).stream().filter(g -> requested.equals(g.normalizedName())).findFirst().orElse(null);
+        return group == null ? CompletableFuture.completedFuture(null)
+                : states.setActiveGroup(id, group).thenApply(ignored -> group.name());
     }
 
     @Override
@@ -159,23 +180,24 @@ public final class ChannelCommand implements SimpleCommand {
         if (arguments.length == 2
                 && invocation.source().hasPermission(Permissions.CHANNEL_OTHERS)) {
             String prefix = arguments[1].toLowerCase(Locale.ROOT);
-            return proxy.getAllPlayers().stream()
-                    .filter(target -> !(invocation.source() instanceof Player viewer) || visible.test(viewer, target))
-                    .map(Player::getUsername)
-                    .filter(name -> name.toLowerCase(Locale.ROOT).startsWith(prefix))
-                    .sorted(String.CASE_INSENSITIVE_ORDER)
-                    .toList();
+            Stream<String> names = visiblePlayers(invocation.source()).map(Player::getUsername)
+                    .sorted(String.CASE_INSENSITIVE_ORDER);
+            if (invocation.source().hasPermission(Permissions.CHANNEL_ALL)) {
+                names = Stream.concat(names, Stream.of("*"));
+            }
+            return names.filter(name -> name.toLowerCase(Locale.ROOT).startsWith(prefix)).toList();
         }
         return List.of();
     }
 
     void select(Player player, ChannelDefinition channel) {
-        select(player, player, channel, false);
+        select(player, player, channel.id(), channel, false);
     }
 
     private void select(
             CommandSource source,
             Player target,
+            String requested,
             ChannelDefinition channel,
             boolean forced
     ) {
@@ -185,15 +207,20 @@ public final class ChannelCommand implements SimpleCommand {
                     : responses.denial(dev.tkkr.moonbase.core.model.DenialReason.NOT_READY));
             return;
         }
-        if (!forced && !canUse(target, channel)) {
+        if (!forced && channel != null && !canUse(target, channel)) {
             target.sendMessage(responses.message(ResponseKey.CHANNEL_NO_ACCESS));
             return;
         }
-        states.setActiveChannel(target.getUniqueId(), channel.id()).whenComplete((ignored, error) -> {
-            if (error == null) {
-                sendSuccess(source, target, channel.displayName(), forced);
+        changeChannel(target, requested, channel).whenComplete((name, error) -> {
+            if (error != null) {
+                source.sendMessage(responses.message(channel == null
+                        ? ResponseKey.CHANNEL_GROUP_SAVE_FAILED : ResponseKey.CHANNEL_SAVE_FAILED));
+            } else if (name == null) {
+                source.sendMessage(responses.message(ResponseKey.CHANNEL_UNKNOWN,
+                        ResponseService.text("channels", String.join(", ", forced
+                                ? allChannelLabels(target) : visibleChannelLabels(target)))));
             } else {
-                source.sendMessage(responses.message(ResponseKey.CHANNEL_SAVE_FAILED));
+                sendSuccess(source, target, name, forced);
             }
         });
     }
@@ -214,18 +241,19 @@ public final class ChannelCommand implements SimpleCommand {
                 ResponseKey.CHANNEL_ACTIVE_SET_OTHER,
                 ResponseService.text("player", target.getUsername()),
                 ResponseService.text("channel", channel)));
-        if (source != target) {
-            target.sendMessage(responses.message(
-                    ResponseKey.CHANNEL_ACTIVE_SET_FORCED,
-                    ResponseService.text("channel", channel)));
-        }
+        if (source != target) notifyTarget(target, channel);
+    }
+
+    private void notifyTarget(Player target, String channel) {
+        target.sendMessage(responses.message(ResponseKey.CHANNEL_ACTIVE_SET_FORCED,
+                ResponseService.text("channel", channel)));
     }
 
     private List<String> selectableNames(Player player) {
         Stream<String> configured = channels.all().stream()
                 .filter(channel -> canUse(player, channel))
                 .flatMap(channel -> Stream.concat(Stream.of(channel.id()), channel.aliases().stream()));
-        Stream<String> group = states.group(player.getUniqueId()).stream().map(Group::normalizedName);
+        Stream<String> group = states.groups(player.getUniqueId()).stream().map(Group::normalizedName);
         return Stream.concat(configured, group).toList();
     }
 
@@ -235,8 +263,21 @@ public final class ChannelCommand implements SimpleCommand {
     }
 
     private Stream<String> allSelectableNames(Player player) {
-        Stream<String> group = states.group(player.getUniqueId()).stream().map(Group::normalizedName);
+        Stream<String> group = states.groups(player.getUniqueId()).stream().map(Group::normalizedName);
         return Stream.concat(configuredNames(), group).distinct();
+    }
+
+    private Component channelButtons(Player player) {
+        Component result = Component.empty();
+        for (String label : visibleChannelLabels(player)) {
+            String command = "/channel " + label.split(" ", 2)[0];
+            if (!result.children().isEmpty()) {
+                result = result.append(Component.text(", "));
+            }
+            result = result.append(Component.text(label).clickEvent(ClickEvent.runCommand(command))
+                    .hoverEvent(HoverEvent.showText(Component.text(command))));
+        }
+        return result;
     }
 
     private List<String> visibleChannelLabels(Player player) {
@@ -245,7 +286,7 @@ public final class ChannelCommand implements SimpleCommand {
                 .map(channel -> channel.aliases().isEmpty()
                         ? channel.id()
                         : channel.id() + " (" + String.join(", ", channel.aliases()) + ")");
-        Stream<String> group = states.group(player.getUniqueId()).stream().map(Group::normalizedName);
+        Stream<String> group = states.groups(player.getUniqueId()).stream().map(Group::normalizedName);
         return Stream.concat(configured, group).toList();
     }
 
@@ -254,7 +295,7 @@ public final class ChannelCommand implements SimpleCommand {
                 .map(channel -> channel.aliases().isEmpty()
                         ? channel.id()
                         : channel.id() + " (" + String.join(", ", channel.aliases()) + ")");
-        Stream<String> group = states.group(player.getUniqueId()).stream().map(Group::normalizedName);
+        Stream<String> group = states.groups(player.getUniqueId()).stream().map(Group::normalizedName);
         return Stream.concat(configured, group).toList();
     }
 

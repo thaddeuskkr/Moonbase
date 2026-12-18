@@ -2,7 +2,7 @@ package dev.tkkr.moonbase.forge;
 
 import dev.tkkr.moonbase.link.BackendLink;
 import dev.tkkr.moonbase.minecraft.MinecraftUtilities;
-import dev.tkkr.moonbase.minecraft.MinecraftVanish;
+import dev.tkkr.moonbase.minecraft.forwarding.ModernForwarding;
 import net.minecraftforge.event.RegisterCommandsEvent;
 import net.minecraftforge.event.server.ServerStartingEvent;
 import net.minecraftforge.api.distmarker.Dist;
@@ -26,10 +26,15 @@ public final class MoonbaseForgeMod {
         if (FMLEnvironment.dist != Dist.DEDICATED_SERVER) {
             return;
         }
-        ServerStartingEvent.BUS.addListener(event -> MinecraftUtilities.start(event.getServer(), LOGGER, "forge",
-                id -> net.minecraftforge.fml.ModList.getModContainerById(id)
-                        .map(mod -> mod.getModInfo().getVersion().toString()).orElse(null),
-                MoonbaseForgeMod::modsOf, ForgePlaceholderBridge::sendAction));
+        ServerStartingEvent.BUS.addListener(event -> {
+            if (net.minecraftforge.fml.ModList.getModContainerById("pcf").isEmpty()) {
+                ModernForwarding.enable();
+            }
+            MinecraftUtilities.start(event.getServer(), LOGGER, "forge",
+                    id -> net.minecraftforge.fml.ModList.getModContainerById(id)
+                            .map(mod -> mod.getModInfo().getVersion().toString()).orElse(null),
+                    MoonbaseForgeMod::modsOf, ForgePlaceholderBridge::sendAction);
+        });
         ServerStoppingEvent.BUS.addListener(event -> MinecraftUtilities.stop());
         RegisterCommandsEvent.BUS.addListener(event -> MinecraftUtilities.register(event.getDispatcher()));
         PlayerEvent.PlayerLoggedInEvent.BUS.addListener(event -> {
@@ -39,7 +44,6 @@ public final class MoonbaseForgeMod {
         });
         PlayerEvent.PlayerLoggedOutEvent.BUS.addListener(event -> {
             if (event.getEntity() instanceof ServerPlayer player) {
-                MinecraftVanish.disconnected(player);
                 MinecraftUtilities.disconnect(player);
             }
         });

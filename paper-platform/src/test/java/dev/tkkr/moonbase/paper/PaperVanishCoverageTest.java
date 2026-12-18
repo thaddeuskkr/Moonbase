@@ -144,6 +144,26 @@ class PaperVanishCoverageTest {
     }
 
     @Test
+    void customDeathDeliveryPreservesVanillaTeamVisibility() {
+        Player victim = player();
+        Player teammate = player();
+        Player outsider = player();
+        when(teammate.getName()).thenReturn("Team");
+        when(outsider.getName()).thenReturn("Other");
+        var team = mock(org.bukkit.scoreboard.Team.class);
+        when(team.hasEntry("Team")).thenReturn(true);
+        var option = org.bukkit.scoreboard.Team.Option.DEATH_MESSAGE_VISIBILITY;
+        when(team.getOption(option)).thenReturn(org.bukkit.scoreboard.Team.OptionStatus.FOR_OTHER_TEAMS);
+        assertTrue(PaperVanishCoverage.deathVisible(team, victim, teammate));
+        assertFalse(PaperVanishCoverage.deathVisible(team, victim, outsider));
+        when(team.getOption(option)).thenReturn(org.bukkit.scoreboard.Team.OptionStatus.FOR_OWN_TEAM);
+        assertFalse(PaperVanishCoverage.deathVisible(team, victim, teammate));
+        assertTrue(PaperVanishCoverage.deathVisible(team, victim, outsider));
+        when(team.getOption(option)).thenReturn(org.bukkit.scoreboard.Team.OptionStatus.NEVER);
+        assertFalse(PaperVanishCoverage.deathVisible(team, victim, outsider));
+    }
+
+    @Test
     void serverListLeavesVanishedAndPendingPlayersOut() {
         UUID hidden = UUID.randomUUID();
         UUID shown = UUID.randomUUID();

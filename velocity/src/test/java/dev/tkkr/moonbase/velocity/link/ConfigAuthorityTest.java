@@ -38,17 +38,20 @@ class ConfigAuthorityTest {
         var config = new ConfigLoader().load(directory);
         config.backendLink.port = 0;
         var logs = new CopyOnWriteArrayList<String>();
-        var report = new BackendCompatibility("Fabric", "26.4", Map.of("create", "1"));
+        var report = new BackendCompatibility("Fabric", "26.4", Map.of("create", "1"), "1.2.3");
         byte[] body = report.encode();
         String revision = ConfigRequest.revision(body);
         var bytes = HttpResponse.BodyHandlers.ofByteArray();
-        try (var authority = new ConfigAuthority(velocity, config, new MoonbaseLog(logs::add, warning -> {}), secret);
+        var now = new java.util.concurrent.atomic.AtomicLong(System.currentTimeMillis());
+        try (var authority = new ConfigAuthority(velocity, config, new MoonbaseLog(logs::add, warning -> {}), secret, now::get);
              var client = HttpClient.newHttpClient()) {
             endpoint = URI.create("http://127.0.0.1:" + authority.port() + LinkAuthentication.CONFIG_PATH);
+            assertEquals(null, authority.health("lobby"));
             var first = request(new ConfigRequest(System.currentTimeMillis(), UUID.randomUUID(), "", revision), body, secret);
             var initial = client.send(first, bytes);
             assertEquals(200, initial.statusCode());
             assertEquals(report, authority.compatibility("lobby"));
+            assertEquals(false, authority.health("lobby").current());
             var replay = client.send(first, bytes);
             assertEquals(ConfigRequest.STALE, replay.statusCode());
             assertTrue(LinkAuthentication.verify(secret, "stale", "lobby", first.headers()
@@ -67,13 +70,22 @@ class ConfigAuthorityTest {
             assertEquals(403, client.send(request(poll, null, new byte[32]), bytes).statusCode());
             var unchanged = client.send(request(poll, null, secret), bytes);
             assertEquals(304, unchanged.statusCode());
+            assertTrue(authority.health("lobby").current());
+            assertEquals("1.2.3", authority.health("lobby").report().moonbaseVersion());
             assertEquals(0, unchanged.body().length);
             assertTrue(LinkAuthentication.verify(secret, "unchanged", "lobby", poll.nonce(), unchanged.body(),
                     unchanged.headers().firstValue(LinkAuthentication.SIGNATURE).orElseThrow()));
             assertEquals(1, logs.stream().filter(line -> line.contains("linked from")).count());
             assertEquals(report, authority.compatibility("lobby"));
+            now.addAndGet(16_000);
+            assertTrue(authority.health("LOBBY").stale());
+            assertTrue(authority.reported("LOBBY"));
+            assertEquals(report, authority.health("lobby").report());
+            assertEquals(null, authority.compatibility("lobby"));
+            now.set(System.currentTimeMillis());
             config.formats.responsePrefix = "changed";
             authority.update(config);
+            assertEquals(false, authority.health("lobby").current());
             var refresh = new ConfigRequest(System.currentTimeMillis(), UUID.randomUUID(), settings, revision);
             var changed = client.send(request(refresh, null, secret), bytes);
             assertEquals(200, changed.statusCode());

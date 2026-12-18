@@ -122,6 +122,7 @@ class CommandAliasesTest {
         BackendSettings settings = BackendSettings.decode(bytes.toByteArray());
         var messages = new java.util.ArrayList<String>();
         var dispatched = new java.util.ArrayList<String>();
+        @SuppressWarnings("unchecked")
         UtilityCommands.Platform<String> platform = (UtilityCommands.Platform<String>) java.lang.reflect.Proxy
                 .newProxyInstance(getClass().getClassLoader(), new Class<?>[]{UtilityCommands.Platform.class},
                         (proxy, method, arguments) -> {

@@ -1,7 +1,6 @@
-package dev.tkkr.moonbase.neoforge;
+package dev.tkkr.moonbase.minecraft.forwarding;
 
 import dev.tkkr.moonbase.link.BackendLink;
-import dev.tkkr.moonbase.minecraft.forwarding.ForwardedProfiles;
 import io.netty.buffer.Unpooled;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.protocol.login.custom.CustomQueryAnswerPayload;
@@ -11,27 +10,26 @@ import net.minecraft.resources.Identifier;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.ThreadLocalRandom;
 
-public final class NeoForgeForwarding {
+public final class ModernForwarding {
     private static final int QUERY_PREFIX = 0x3a000000;
     private static final int QUERY_MASK = 0xff000000;
     public static final int MAX_PACKET_BYTES = 65536;
-    public static final boolean ENABLED = BackendLink.configured();
+    private static volatile byte[] secret;
 
-    private NeoForgeForwarding() {
+    private ModernForwarding() {
     }
 
-    public static void validate() {
-        if (ENABLED) {
-            secret();
-        }
-    }
-
-    public static byte[] secret() {
-        String secret = System.getenv("VELOCITY_FORWARDING_SECRET");
-        if (secret == null || secret.isBlank()) {
+    public static void enable() {
+        if (!BackendLink.configured()) return;
+        String value = System.getenv("VELOCITY_FORWARDING_SECRET");
+        if (value == null || value.isBlank()) {
             throw new IllegalStateException("Set VELOCITY_FORWARDING_SECRET to the proxy's modern forwarding secret");
         }
-        return secret.getBytes(StandardCharsets.UTF_8);
+        secret = value.getBytes(StandardCharsets.UTF_8);
+    }
+
+    public static boolean enabled() {
+        return secret != null;
     }
 
     public static int nextQuery() {
@@ -53,7 +51,7 @@ public final class NeoForgeForwarding {
         public ForwardedProfiles.ForwardedPlayer verify() {
             FriendlyByteBuf buffer = new FriendlyByteBuf(Unpooled.wrappedBuffer(data));
             try {
-                return ForwardedProfiles.decode(buffer, secret());
+                return ForwardedProfiles.decode(buffer, secret);
             } finally {
                 buffer.release();
             }

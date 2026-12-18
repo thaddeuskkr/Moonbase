@@ -1,7 +1,6 @@
 package dev.tkkr.moonbase.utility;
 
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -13,8 +12,8 @@ import java.util.stream.Collectors;
 
 /**
  * Messages sent to every player on a schedule. Velocity sends them across the network from the {@code announcements}
- * section of {@code config.yml}, and standalone backends from the {@code announcements.} properties in
- * {@code config.properties}. Linked backends never announce.
+ * section of {@code config.yml}, and standalone backends from the same section in
+ * {@code config.yml}. Linked backends never announce.
  *
  * <p>Each line of an announcement is shown through {@code format}, where {@code <prefix>} and {@code <message>}
  * stand for the prefix and the line. Both are operator MiniMessage. {@code <player>}, {@code <server>}, and
@@ -147,18 +146,6 @@ public record Announcements(boolean enabled, int intervalSeconds, boolean random
                 number(values, "announcements.min-players", defaults.minimumPlayers),
                 values.getProperty("announcements.prefix", defaults.prefix),
                 values.getProperty("announcements.format", defaults.format), new ArrayList<>(entries.values()));
-    }
-
-    /** The default properties for a new standalone {@code config.properties}, in their documented order. */
-    public static Map<String, String> defaultProperties() {
-        Properties values = new Properties();
-        DISABLED.write(values);
-        var ordered = new LinkedHashMap<String, String>();
-        for (String key : List.of("announcements.enabled", "announcements.interval-seconds", "announcements.order",
-                "announcements.min-players", "announcements.prefix", "announcements.format")) {
-            ordered.put(key, values.getProperty(key));
-        }
-        return ordered;
     }
 
     private static int number(Properties values, String key, int fallback) {

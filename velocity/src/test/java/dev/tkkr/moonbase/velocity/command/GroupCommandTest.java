@@ -11,6 +11,7 @@ import dev.tkkr.moonbase.core.service.ChannelRegistry;
 import dev.tkkr.moonbase.core.service.InMemorySocialRepository;
 import dev.tkkr.moonbase.core.service.SocialRepository;
 import dev.tkkr.moonbase.velocity.Permissions;
+import dev.tkkr.moonbase.utility.GroupVoice;
 import dev.tkkr.moonbase.velocity.config.AppConfig;
 import dev.tkkr.moonbase.velocity.config.ConfigLoader;
 import dev.tkkr.moonbase.velocity.service.ResponseService;
@@ -75,14 +76,17 @@ class GroupCommandTest {
         GroupCommand command = new GroupCommand(
                 proxy, repository, null, states, channels,
                 (player, permission) -> false,
-                responses);
+                responses, (viewerPlayer, other) -> true, 1440, GroupVoice.start(repository, ignored -> {}));
 
         command.execute(invocation(owner.player(), "group"));
 
         assertEquals(List.of(
                 "Moonbase » Group: Builders · private [Switch channel]",
                 "Moonbase » Owner: Owner",
-                "Moonbase » Members: Owner, Member (offline), Pending [invited] (offline)"),
+                "Moonbase » Members: Owner, Member (offline), Pending [invited] (offline)",
+                "Moonbase » [My groups] [Browse] [Invites] [Create]",
+                "Moonbase » [Group homes]",
+                "Moonbase » [Members] [Invite] [Message] [Settings]"),
                 plain(owner.messages()));
         assertEquals(NamedTextColor.WHITE,
                 textColor(owner.messages().get(2), "Owner", null).orElseThrow());
@@ -90,6 +94,19 @@ class GroupCommandTest {
                 textColor(owner.messages().get(2), "Member", null).orElseThrow());
         assertEquals(NamedTextColor.GRAY,
                 textColor(owner.messages().get(2), "Pending", null).orElseThrow());
+    }
+
+    @Test
+    void voiceIsOptionalAndSuggestsBothActions() throws Exception {
+        var repository = new InMemorySocialRepository();
+        var viewer = player("Viewer");
+        var channels = channels();
+        var command = command(proxy(List.of(viewer.player())), repository, loadedStates(repository, channels, viewer),
+                channels, (p, permission) -> true);
+        assertEquals(List.of("leave", "list"), command.suggest(invocation(viewer.player(), "group", "voice", "")));
+        command.execute(invocation(viewer.player(), "group", "voice"));
+        assertEquals(List.of("Moonbase » Group voice is unavailable. It requires Plasmo Voice and the Groups add-on."),
+                plain(viewer.messages()));
     }
 
     @Test
@@ -138,14 +155,15 @@ class GroupCommandTest {
         GroupCommand command = new GroupCommand(
                 proxy, countedRepository, null, states, channels,
                 (player, permission) -> false,
-                responses);
+                responses, (viewerPlayer, other) -> true, 1440, GroupVoice.start(repository, ignored -> {}));
 
         command.execute(invocation(viewer.player(), "group", "list"));
 
         assertEquals(List.of(
                 "Moonbase » Public groups:",
                 "Moonbase »  • Builders · Owner: OfflineOwner (offline) [Join]",
-                "Moonbase »  • Creators · Owner: OnlineOwner [Join]"),
+                "Moonbase »  • Creators · Owner: OnlineOwner [Join]",
+                "Moonbase » [Overview] [My groups] [Browse] [Invites]"),
                 plain(viewer.messages()));
         assertEquals(NamedTextColor.GRAY,
                 textColor(viewer.messages().get(1), "OfflineOwner", null).orElseThrow());
@@ -182,14 +200,15 @@ class GroupCommandTest {
         GroupCommand command = new GroupCommand(
                 proxy, repository, null, states, channels,
                 (player, permission) -> permission.equals(Permissions.BYPASS_PRIVATE_GROUPS),
-                responses);
+                responses, (viewerPlayer, other) -> true, 1440, GroupVoice.start(repository, ignored -> {}));
 
         command.execute(invocation(viewer.player(), "group", "list"));
 
         assertEquals(List.of(
                 "Moonbase » Groups:",
                 "Moonbase »  • Open (public) · Owner: PublicOwner (offline) [Join]",
-                "Moonbase »  • Secret (private) · Owner: PrivateOwner (offline) [Join]"),
+                "Moonbase »  • Secret (private) · Owner: PrivateOwner (offline) [Join]",
+                "Moonbase » [Overview] [My groups] [Browse] [Invites]"),
                 plain(viewer.messages()));
     }
 
@@ -234,13 +253,13 @@ class GroupCommandTest {
         GroupCommand command = new GroupCommand(
                 proxy, countedRepository, null, states, channels,
                 (player, permission) -> false,
-                responses);
+                responses, (viewerPlayer, other) -> true, 1440, GroupVoice.start(repository, ignored -> {}));
 
         command.execute(invocation(inviter.player(), "group", "invite", "Target"));
 
         assertEquals(List.of("Moonbase » Invited Target to your group."), plain(inviter.messages()));
         assertEquals(List.of(
-                "Moonbase » Member invited you to Builders. [Accept]",
+                "Moonbase » Member invited you to Builders. [Accept] [Decline]",
                 "Moonbase » Current members: Owner (offline), Member"),
                 plain(target.messages()));
         assertEquals(NamedTextColor.GRAY,
@@ -370,6 +389,59 @@ class GroupCommandTest {
         assertEquals(List.of(), plain(owner.messages()));
     }
 
+    @Test
+    void hiddenPlayersAppearOfflineAndAcceptStoredInvitations() throws Exception {
+        var repository = new InMemorySocialRepository();
+        var viewer = player("Viewer");
+        var hidden = player("Hidden");
+        repository.createGroup(hidden.id(), "Private", GroupVisibility.PUBLIC, null).toCompletableFuture().join();
+        repository.recordPlayerName(hidden.id(), "Hidden").toCompletableFuture().join();
+        repository.joinGroup(viewer.id(), "Private", null, false, Instant.now()).toCompletableFuture().join();
+        var channels = channels();
+        var states = loadedStates(repository, channels, viewer);
+        var config = new ConfigLoader().load(directory);
+        var command = new GroupCommand(proxy(List.of(viewer.player(), hidden.player())), repository, null, states,
+                channels, (player, permission) -> false, new ResponseService(config.formats.responsePrefix, config.messages),
+                (player, target) -> target != hidden.player(), 1440, GroupVoice.start(repository, ignored -> {}));
+        command.execute(invocation(viewer.player(), "group"));
+        assertEquals("Moonbase » Owner: Hidden (offline)", plain(viewer.messages()).get(1));
+        repository.recordPlayerName(viewer.id(), "Viewer").toCompletableFuture().join();
+        command.execute(invocation(viewer.player(), "group", "create", "Crew"));
+        command.execute(invocation(viewer.player(), "group", "switch", "Crew"));
+        command.execute(invocation(viewer.player(), "group", "invite", "Hidden"));
+        assertEquals(1, repository.invitations(hidden.id(), Instant.now()).toCompletableFuture().join().size(),
+                () -> plain(viewer.messages()).toString());
+        assertEquals(List.of(), hidden.messages());
+        assertEquals(List.of("Hidden"), command.suggest(invocation(viewer.player(), "group", "revoke", "Hi")));
+        assertEquals(List.of(), command.suggest(invocation(viewer.player(), "group", "invite", "")));
+    }
+
+    @Test
+    void offlineInvitationHasPrivateSuggestionsDeclineAndConfigurableExpiry() throws Exception {
+        var repository = new InMemorySocialRepository();
+        var owner = player("Owner");
+        var target = player("Offline");
+        var channels = channels();
+        repository.createGroup(owner.id(), "Crew", GroupVisibility.INVITE_ONLY, null).toCompletableFuture().join();
+        repository.recordPlayerName(target.id(), "Offline").toCompletableFuture().join();
+        var states = loadedStates(repository, channels, owner);
+        var config = new ConfigLoader().load(directory);
+        var command = new GroupCommand(proxy(List.of(owner.player())), repository, null, states,
+                channels, (player, permission) -> false, new ResponseService(config.formats.responsePrefix, config.messages),
+                (viewer, other) -> true, 60, GroupVoice.start(repository, ignored -> {}));
+        var before = Instant.now();
+        command.execute(invocation(owner.player(), "group", "invite", "Offline"));
+        assertEquals(1, repository.invitations(target.id(), before.plusSeconds(3599)).toCompletableFuture().join().size());
+        assertEquals(List.of(), repository.invitations(target.id(), Instant.now().plusSeconds(3600)).toCompletableFuture().join());
+        command.execute(invocation(owner.player(), "group", "invite", "Offline"));
+        assertEquals(List.of(), command.suggest(invocation(owner.player(), "group", "accept", "")));
+        states.activate(target.id());
+        states.load(target.id()).toCompletableFuture().join();
+        assertEquals(List.of("Crew"), command.suggest(invocation(target.player(), "group", "decline", "c")));
+        command.execute(invocation(target.player(), "group", "decline", "Crew"));
+        assertEquals(List.of(), command.suggest(invocation(target.player(), "group", "accept", "")));
+    }
+
     private ChannelRegistry channels() {
         return new ChannelRegistry(List.of(new ChannelDefinition(
                 "global", "Global", ChannelScope.GLOBAL,
@@ -399,7 +471,7 @@ class GroupCommandTest {
         ResponseService responses = new ResponseService(
                 config.formats.responsePrefix, config.messages);
         return new GroupCommand(
-                proxy, repository, null, states, channels, hasPermission, responses);
+                proxy, repository, null, states, channels, hasPermission, responses, (viewer, other) -> true, 1440, GroupVoice.start(repository, ignored -> {}));
     }
 
     private static TestPlayer player(String username) {

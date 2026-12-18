@@ -20,6 +20,10 @@ discord:
   # Public death notices use the webhook avatar. <message> is the backend's death text.
   death-username-format: 'Moonbase'
   death-message-format: '💀 <message>'
+  # Advancement and lifecycle notices use presence-username-format and suppress mentions.
+  advancement-message-format: '🏆 <message>'
+  online-message-format: '🟢 **<server>** is online'
+  offline-message-format: '🔴 **<server>** is unreachable'
   # Broadcasts use the webhook avatar. <target_server> lists only targets on this route.
   broadcast-username-format: 'Broadcast'
   broadcast-message-format: '<message>'
@@ -27,7 +31,7 @@ discord:
   server-broadcast-message-format: '**[<target_server>]** <message>'
   avatar-url: 'https://mc-heads.net/avatar/{uuid}/128'
   fallback-avatar-url: 'https://mc-heads.net/avatar/Steve/128'
-  # Install the same bot in each Discord server for /list and talkback.
+  # Install the same bot in each Discord server for slash commands, status embeds and talkback.
   bot-enabled: false
   # Keep this private. Leave blank to use MOONBASE_DISCORD_BOT_TOKEN.
   bot-token: ''
@@ -37,7 +41,7 @@ discord:
   # Replace {} with named routes like the example below. Only list public chat channels.
   # Paste the webhook URL into webhook-url or use webhook-env with an environment variable name.
   # Omit both for inbound-only routes. Keep webhook URLs private.
-  # Each Discord server gets /list for routes containing one of its talkback or command channel IDs.
+  # Each Discord server gets slash commands for routes containing one of its talkback or command channel IDs.
   # command-channels links a server without forwarding chat. No Discord server ID is needed.
   # talkback maps Discord text channel IDs to Moonbase channel IDs. Requires Message Content Intent.
   routes: {}
@@ -48,6 +52,9 @@ discord:
   #     joins: true # Entering this group of servers (default false)
   #     leaves: true # Leaving this group of servers (default false)
   #     deaths: true # Public player deaths on these backends (default true)
+  #     advancements: true # Public announcements only (default false)
+  #     lifecycle: true # Backend availability changes (default false)
+  #     status-channel: '423456789012345678' # One persistent embed. Does not enable commands.
   #     broadcasts: true # /broadcast (default false)
   #     server-broadcasts: true # /serverbroadcast (default false)
   #     command-channels: ['323456789012345678']
@@ -57,8 +64,8 @@ discord:
 
 utilities:
   enabled: true
-  # Utility commands players cannot use or see, on Velocity and every linked server. Naming a command
-  # disables its aliases and its /moonbase: name too, for example [near, tpa].
+  # Utility commands players cannot use or see. Naming a command disables its aliases and
+  # its /moonbase: name too, for example [near, tpa].
   disabled-commands: []
   # Vanilla commands that Moonbase replaces for players. Vanilla stays available as /minecraft:<command>,
   # and the console, command blocks, and datapack functions keep using vanilla.
@@ -138,8 +145,19 @@ utilities:
   # Show the motd when a player joins the network, or a standalone server.
   motd-on-join: false
 
+  # Display dates and times in this zone, e.g. Asia/Singapore or America/New_York.
+  # Playtime periods still use UTC.
+  timezone: UTC
+  # Mark idle players AFK after this many seconds (0 disables automatic AFK, /afk still works).
+  afk-seconds: 300
   # Players listed on each /playtimetop page.
   playtime-top-page-size: 10
+  # Lifetime of new group invitations in minutes (1 to 525600).
+  group-invite-minutes: 1440
+  # Per group on each backend. Set to 0 to disable group homes.
+  group-home-limit: 2
+  # Off until a player opts in. Choices: highlights, sounds, joins, leaves, deaths, advancements.
+  preferences-off: []
 
   mail:
     # Letters one mailbox holds, and how many of them can come from one sender.
@@ -151,8 +169,8 @@ utilities:
     send-cooldown-seconds: 5
 
 # Commands from any plugin, mod, or vanilla, unlike utilities.disabled-commands, which only switches off Moonbase's.
-# Each linked server applies these to its own commands, and Velocity to the commands it registers. Servers without
-# Moonbase are not covered. The console, command blocks, and datapack functions are not affected.
+# Each Moonbase installation applies these rules to its own commands. The console, command blocks,
+# and datapack functions are not affected.
 command-restrictions:
   # Commands players cannot use or see, written as players type them with or without the slash, for example
   # [help, "?", "//br"]. help also covers minecraft:help, while minecraft:help covers only itself.
@@ -170,8 +188,8 @@ command-restrictions:
   # a permissions plugin denies them. Velocity's own commands only check LuckPerms on Velocity.
 
 # Shortcuts that run another command as the player who uses them, for example /devmail hello running
-# /mail send tkkr hello. The command runs as if the player typed it, with their permissions, so it can be a Moonbase
-# command, another Velocity plugin's, or one on the player's server. Each entry is the command to run, or a mapping:
+# /mail send tkkr hello. The command runs as if the player typed it, with their permissions.
+# Each entry is the command to run, or a mapping:
 #   run: the command. Name each argument as <name>; other text in angle brackets is left as written.
 #   usage: the arguments. <name> is required, [name] optional, [name=value] optional with a default, and ...
 #          reads the rest of the line, as in <message...>. Without usage, anything typed after the alias is added
@@ -184,7 +202,7 @@ command-restrictions:
 #   visit:
 #     usage: '<player> [home=home]'
 #     run: 'home <player>:<home>'
-#   hub: 'server lobby'
+#   base: 'home camp'
 command-aliases: {}
 
 # Messages sent to everyone on a schedule. Each line goes through format, where <prefix> and <message> are the
@@ -199,15 +217,14 @@ announcements:
   min-players: 1
   prefix: '<dark_gray>[</dark_gray><gold>Announcement</gold><dark_gray>]</dark_gray> '
   format: '<prefix><message>'
-  # Each entry is text, or a mapping with text and any of prefix, format, and servers. Separate lines
+  # Each entry is text, or a mapping with text and optional prefix and format. Separate lines
   # with a YAML block scalar. For example:
   #   - '<gray>Read the rules with <white>/rules</white>.</gray>'
   #   - text: |-
   #       <gray>Vote for us to earn rewards!</gray>
   #       <aqua><click:open_url:'https://example.com/vote'>example.com/vote</click></aqua>
   #     prefix: '<green>[Vote]</green> '
-  #   - text: '<gray>PvP is enabled in this world.</gray>'
-  #     servers: [survival]
+  # On Velocity, add servers: [survival] to a mapping to limit its recipients.
   messages: []
 
 chat:

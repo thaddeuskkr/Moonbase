@@ -18,7 +18,7 @@ public final class BackendActions {
     private static final long MAX_AGE_MILLIS = 10_000;
 
     /**
-     * Velocity requests, their replies and public backend death notices. {@code TRAVEL_START} checks the player's teleport
+     * Velocity requests, replies, presence samples and public backend notices. {@code TRAVEL_START} checks the player's teleport
      * cooldown and starts the warmup, replying with nothing or with the warmup's token and length in milliseconds;
      * {@code TRAVEL_CHECK} confirms that warmup, and {@code TRAVEL_DONE} starts the cooldown after the teleport.
      */
@@ -30,8 +30,10 @@ public final class BackendActions {
      * asks the carrier's server whether the carrier stands somewhere safe to land.
      */
     public enum Type {
-        TELEPORT, TELEPORT_SAFE, LANDING, TELEPORT_POSITION, TELEPORT_COORDINATES, TELEPORT_OFFLINE, POSITION, PREVIOUS, BACK,
-        TRAVEL_START, TRAVEL_CHECK, TRAVEL_DONE, VANISH, COMMAND, SIGNED_INPUT, SUCCESS, FAILURE, DEATH
+        TELEPORT, TELEPORT_SAFE, LANDING, TELEPORT_POSITION, TELEPORT_COORDINATES,
+        TELEPORT_OFFLINE, TELEPORT_PUBLIC_LOGOUT, TELEPORT_PRIVATE_LOGOUT, POSITION, PREVIOUS, BACK,
+        TRAVEL_START, TRAVEL_CHECK, TRAVEL_DONE, VANISH, COMMAND, SIGNED_INPUT, SUCCESS, FAILURE, DEATH, ADVANCEMENT, PREFERENCES, MENU, GROUP_HOME, PRESENCE,
+        HELD_ITEM, POWERTOOL_ITEMS, POWERTOOL_USE, POWERTOOL_RUN
     }
 
     public record Action(UUID request, Type type, String value) {
@@ -43,6 +45,7 @@ public final class BackendActions {
     private final byte[] secret;
     private final MoonbaseLog log;
     private final ConcurrentHashMap<UUID, Long> accepted = new ConcurrentHashMap<>();
+    private final java.util.concurrent.atomic.AtomicLong nextCleanup = new java.util.concurrent.atomic.AtomicLong();
 
     public BackendActions(byte[] secret) {
         this(secret, MoonbaseLog.NONE);
@@ -56,11 +59,19 @@ public final class BackendActions {
 
     /** A public death notice travels back on the victim's connection, independently of command replies. */
     public byte[] death(UUID victim, String text) {
+        return notice(victim, Type.DEATH, text);
+    }
+
+    public byte[] advancement(UUID player, String text) {
+        return notice(player, Type.ADVANCEMENT, text);
+    }
+
+    private byte[] notice(UUID player, Type type, String text) {
         int limit = Math.min(2000, text.length());
         if (limit > 0 && Character.isHighSurrogate(text.charAt(limit - 1))) {
             limit--;
         }
-        return encode(victim, new Action(Type.DEATH, text.substring(0, limit)));
+        return encode(player, new Action(type, text.substring(0, limit)));
     }
 
     public byte[] encode(UUID carrier, Action action) {
@@ -116,7 +127,7 @@ public final class BackendActions {
                 return null;
             }
             Action action = new Action(request, type, value);
-            return type == Type.DEATH && !acceptOnce(carrier, action) ? null : action;
+            return notice(type) && !acceptOnce(carrier, action) ? null : action;
         } catch (IOException | IllegalArgumentException malformed) {
             reject("format", "a malformed action frame", carrier,
                     "Check that Velocity and this server run the same Moonbase version");
@@ -149,7 +160,9 @@ public final class BackendActions {
 
     private boolean acceptOnce(UUID carrier, Action action) {
         long now = System.currentTimeMillis();
-        if (accepted.size() >= 256) {
+        // Presence reports arrive for every online player. Avoid scanning the replay cache for every report.
+        long next = nextCleanup.get();
+        if (accepted.size() >= 256 && now >= next && nextCleanup.compareAndSet(next, now + 1000)) {
             accepted.values().removeIf(expires -> expires < now);
         }
         if (accepted.putIfAbsent(action.request(), now + MAX_AGE_MILLIS * 2) != null) {
@@ -165,6 +178,10 @@ public final class BackendActions {
     }
 
     private static boolean reply(Type type) {
-        return type == Type.SUCCESS || type == Type.FAILURE || type == Type.DEATH;
+        return type == Type.SUCCESS || type == Type.FAILURE || notice(type);
+    }
+
+    private static boolean notice(Type type) {
+        return type == Type.DEATH || type == Type.ADVANCEMENT || type == Type.PRESENCE || type == Type.POWERTOOL_USE;
     }
 }

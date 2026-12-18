@@ -306,7 +306,7 @@ class VelocityDeliveryServiceTest {
     }
 
     @Test
-    void delayedGroupMessageDoesNotReachAFormerMember() {
+    void groupMutesDoNotLeakThroughSpyAndFormerMembersMissDelayedChat() {
         var received = new AtomicReference<Component>();
         UUID owner = UUID.randomUUID();
         UUID recipient = UUID.randomUUID();
@@ -323,16 +323,25 @@ class VelocityDeliveryServiceTest {
         var states = new PlayerStateService(repository, channels, "global");
         states.activate(recipient);
         states.load(recipient).toCompletableFuture().join();
-        states.clearGroupMembership(recipient, group.id()).toCompletableFuture().join();
+        var spies = new SocialSpyService();
+        spies.set(recipient, true);
+        states.setPreference(recipient, "group-" + group.id(), false).toCompletableFuture().join();
         AppConfig config = new AppConfig();
         var delivery = new VelocityDeliveryService(proxy, channels, (player, permission) -> true,
                 config.formats, config.notifications, config.mentions, config.itemLinks, config.coordinates,
-                new PlayerFormattingService(), states, new SocialSpyService(), 50, Duration.ofSeconds(30));
+                new PlayerFormattingService(), states, spies, 50, Duration.ofSeconds(30));
 
-        delivery.deliver(new ApprovedMessage(UUID.randomUUID(), Instant.now(), RouteKind.GROUP,
+        Runnable send = () -> delivery.deliver(new ApprovedMessage(UUID.randomUUID(), Instant.now(), RouteKind.GROUP,
                 group.id().toString(), group.name(), "group", ChannelScope.GLOBAL, owner,
                 "Alice", "lobby", "", "", "private chat", Set.of(), null, Set.of(recipient)));
-
+        send.run();
+        assertNull(received.get());
+        states.setPreference(recipient, "group-" + group.id(), true).toCompletableFuture().join();
+        send.run();
+        assertTrue(plain(received.getAndSet(null)).contains("private chat"));
+        spies.set(recipient, false);
+        states.clearGroupMembership(recipient, group.id()).toCompletableFuture().join();
+        send.run();
         assertNull(received.get());
     }
 
@@ -419,7 +428,7 @@ class VelocityDeliveryServiceTest {
         VelocityDeliveryService delivery = new VelocityDeliveryService(
                 proxy, channels, null, formats, notifications, new AppConfig.Mentions(),
                 new AppConfig.ItemLinks(), new AppConfig.Coordinates(),
-                new PlayerFormattingService(), null, null, 50,
+                new PlayerFormattingService(), new PlayerStateService(new InMemorySocialRepository(), channels, "global"), null, 50,
                 Duration.ofSeconds(30));
         ApprovedMessage message = new ApprovedMessage(
                 UUID.randomUUID(), Instant.now(), RouteKind.CHANNEL,
@@ -610,7 +619,7 @@ class VelocityDeliveryServiceTest {
         VelocityDeliveryService delivery = new VelocityDeliveryService(
                 proxy, channels, null, formats, notifications, new AppConfig.Mentions(),
                 new AppConfig.ItemLinks(), new AppConfig.Coordinates(),
-                new PlayerFormattingService(), null, null, 50,
+                new PlayerFormattingService(), new PlayerStateService(new InMemorySocialRepository(), channels, "global"), null, 50,
                 Duration.ofSeconds(30));
 
         delivery.deliver(new ApprovedMessage(
@@ -772,6 +781,21 @@ class VelocityDeliveryServiceTest {
         assertEquals("[] Hello", plain(received.get()));
     }
 
+    @Test
+    void mentionSoundAndHighlightAreIndependent() {
+        var sender = new MentionViewer("Sam");
+        var viewer = new MentionViewer("Alex");
+        AppConfig config = new AppConfig();
+        config.utilities.preferencesOff = List.of("sounds");
+        deliverBroadcast(config, sender, "hi @Alex", viewer);
+        assertEquals(0, viewer.sounds().get());
+        assertTrue(MiniMessage.miniMessage().serialize(viewer.received().get()).contains("<gold>"));
+        config.utilities.preferencesOff = List.of("highlights");
+        deliverBroadcast(config, sender, "hi @Alex", viewer);
+        assertEquals(1, viewer.sounds().get());
+        assertFalse(MiniMessage.miniMessage().serialize(viewer.received().get()).contains("<gold>"));
+    }
+
     private static void deliverBroadcast(MentionViewer sender, String content, MentionViewer... viewers) {
         deliverBroadcast(new AppConfig(), sender, content, viewers);
     }
@@ -789,10 +813,12 @@ class VelocityDeliveryServiceTest {
         ChannelRegistry channels = new ChannelRegistry(List.of(new ChannelDefinition(
                 "global", "Global", ChannelScope.GLOBAL,
                 "send", "receive", "bypass", List.of("g"), "<message>")));
+        var states = new PlayerStateService(new InMemorySocialRepository(), channels, "global");
+        states.configurePreferences(Set.copyOf(config.utilities.preferencesOff), ignored -> {});
         VelocityDeliveryService delivery = new VelocityDeliveryService(
                 proxy, channels, null, config.formats, config.notifications,
                 config.mentions, config.itemLinks, config.coordinates, new PlayerFormattingService(),
-                null, null, 50, Duration.ofSeconds(30));
+                states, null, 50, Duration.ofSeconds(30));
         delivery.deliver(new ApprovedMessage(
                 UUID.randomUUID(), Instant.now(), RouteKind.BROADCAST,
                 "broadcast", "Broadcast", "broadcast", ChannelScope.GLOBAL,

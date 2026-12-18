@@ -30,5 +30,17 @@ public interface ChatStateProvider {
             String defaultChannel
     );
 
+    default CompletionStage<Optional<Group>> publicGroup(UUID playerId) {
+        return java.util.concurrent.CompletableFuture.completedFuture(group(playerId));
+    }
+
+    default Optional<Group> group(UUID playerId) {
+        return Optional.empty();
+    }
+
     CompletionStage<Optional<GroupState>> groupState(UUID playerId);
+
+    default CompletionStage<Optional<GroupState>> groupState(UUID playerId, UUID groupId) {
+        return groupState(playerId).thenApply(state -> state.filter(s -> s.group().id().equals(groupId)));
+    }
 }

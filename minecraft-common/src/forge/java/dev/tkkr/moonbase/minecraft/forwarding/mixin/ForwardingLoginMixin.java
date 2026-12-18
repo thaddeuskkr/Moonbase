@@ -1,7 +1,7 @@
-package dev.tkkr.moonbase.neoforge.mixin;
+package dev.tkkr.moonbase.minecraft.forwarding.mixin;
 
 import com.mojang.authlib.GameProfile;
-import dev.tkkr.moonbase.neoforge.NeoForgeForwarding;
+import dev.tkkr.moonbase.minecraft.forwarding.ModernForwarding;
 import net.minecraft.network.Connection;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.login.ClientboundCustomQueryPacket;
@@ -31,19 +31,19 @@ abstract class ForwardingLoginMixin {
 
     @Inject(method = "verifyLoginAndFinishConnectionSetup", at = @At("HEAD"), cancellable = true)
     private void moonbase$waitForProxy(GameProfile profile, CallbackInfo callback) {
-        if (!NeoForgeForwarding.ENABLED || moonbase$verified) {
+        if (!ModernForwarding.enabled() || moonbase$verified) {
             return;
         }
         if (moonbase$query == 0) {
-            moonbase$query = NeoForgeForwarding.nextQuery();
-            connection.send(new ClientboundCustomQueryPacket(moonbase$query, new NeoForgeForwarding.Query()));
+            moonbase$query = ModernForwarding.nextQuery();
+            connection.send(new ClientboundCustomQueryPacket(moonbase$query, new ModernForwarding.Query()));
         }
         callback.cancel();
     }
 
     @Inject(method = "handleCustomQueryPacket", at = @At("HEAD"), cancellable = true)
     private void moonbase$forwardedProfile(ServerboundCustomQueryAnswerPacket packet, CallbackInfo callback) {
-        if (!NeoForgeForwarding.ENABLED || moonbase$query == 0 || packet.transactionId() != moonbase$query) {
+        if (!ModernForwarding.enabled() || moonbase$query == 0 || packet.transactionId() != moonbase$query) {
             return;
         }
         callback.cancel();
@@ -52,7 +52,7 @@ abstract class ForwardingLoginMixin {
                 return;
             }
             try {
-                if (packet.payload() instanceof NeoForgeForwarding.Answer answer
+                if (packet.payload() instanceof ModernForwarding.Answer answer
                         && connection.getRemoteAddress() instanceof InetSocketAddress remote) {
                     var player = answer.verify();
                     ((ForwardingConnectionAccessor) connection)

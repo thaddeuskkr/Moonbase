@@ -3,7 +3,7 @@ package dev.tkkr.moonbase.utility;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
-import java.time.ZoneOffset;
+import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
@@ -24,8 +24,11 @@ import java.util.function.Supplier;
 public final class MailCommands {
     /** Letters shown on each page of {@code /mail read}. */
     public static final int PAGE_SIZE = 8;
-    private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", Locale.ROOT)
-            .withZone(ZoneOffset.UTC);
+    private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", Locale.ROOT);
+    private static final String LETTER_ACTIONS = " <click:suggest_command:\"/mail send <sender> \">"
+            + "<hover:show_text:\"Write back\"><green>[Reply]</green></hover></click> "
+            + "<click:suggest_command:\"/mail clear <reference>\"><hover:show_text:\"Review before deleting\">"
+            + "<yellow>[Delete]</yellow></hover></click>";
     private static final String USAGE = "<red>Usage: " + ClickArguments.suggest("/mail read ", "/mail [read [page]]")
             + ", " + ClickArguments.suggest("/mail send ", "/mail send <player> <message>") + ", or "
             + ClickArguments.suggest("/mail clear ", "/mail clear [all|read|number]") + "</red>";
@@ -61,14 +64,19 @@ public final class MailCommands {
     private final MailStore store;
     private final Clock clock;
     private final Supplier<UtilitySettings.Mail> limits;
+    private final Supplier<ZoneId> timezone;
     private final Consumer<String> logger;
     /** When each player may send mail again, in epoch milliseconds. */
     private final Map<UUID, Long> cooldowns = new ConcurrentHashMap<>();
+    private final java.util.Set<UUID> sending = ConcurrentHashMap.newKeySet();
+    private final java.util.concurrent.atomic.AtomicLong nextPrune = new java.util.concurrent.atomic.AtomicLong();
 
-    public MailCommands(MailStore store, Clock clock, Supplier<UtilitySettings.Mail> limits, Consumer<String> logger) {
+    public MailCommands(MailStore store, Clock clock, Supplier<UtilitySettings.Mail> limits,
+                        Supplier<ZoneId> timezone, Consumer<String> logger) {
         this.store = store;
         this.clock = clock;
         this.limits = limits;
+        this.timezone = timezone;
         this.logger = logger;
     }
 
@@ -91,9 +99,13 @@ public final class MailCommands {
         });
     }
 
+    public CompletionStage<Integer> unread(UUID player) {
+        return store.unread(player, limits.get());
+    }
+
     /** Tells a player who just joined how many unread letters they have, if any. */
     public CompletionStage<Void> joined(UUID player, Sender messages) {
-        return store.unread(player, limits.get()).thenAccept(count -> {
+        return unread(player).thenAccept(count -> {
             if (count > 0) {
                 messages.send("mail-unread", "<yellow>You have <count> unread mail message(s). Use "
                         + ClickArguments.run("/mail read", "green") + " to read them.</yellow>",
@@ -119,6 +131,7 @@ public final class MailCommands {
         return store.mailbox(sender.id(), limits.get()).thenCompose(letters -> {
             if (letters.isEmpty()) {
                 sender.send("mail-empty", "<gray>You have no mail.</gray>", Map.of());
+                Dashboard.COMPOSE.send(sender::send);
                 return done();
             }
             int pages = (letters.size() + PAGE_SIZE - 1) / PAGE_SIZE;
@@ -133,20 +146,27 @@ public final class MailCommands {
                     "count", Integer.toString(letters.size()), "page", Integer.toString(page),
                     "pages", Integer.toString(pages)));
             Instant now = clock.instant();
+            ZoneId zone = timezone.get();
             List<UUID> opened = new ArrayList<>();
             for (int index = (page - 1) * PAGE_SIZE; index < Math.min(letters.size(), page * PAGE_SIZE); index++) {
                 MailStore.Letter letter = letters.get(index);
                 Map<String, String> values = Map.of("number", Integer.toString(index + 1),
-                        "sender", letter.senderName(), "message", letter.text(), "date", DATE.format(letter.sent()),
+                        "sender", letter.senderName(), "message", letter.text(), "date", DATE.format(letter.sent().atZone(zone)),
+                        "timezone", zone.getId(), "reference", letter.id().toString(),
                         "age", ActivityCommands.format(Math.max(0, Duration.between(letter.sent(), now).toMillis())));
                 if (letter.read()) {
-                    sender.send("mail-entry", "<gray><number>. <sender> · <age> ago:</gray> <message>", values);
+                    sender.send("mail-entry", "<gray><number>. <sender> · <age> ago:</gray> <message>" + LETTER_ACTIONS, values);
                 } else {
                     opened.add(letter.id());
                     sender.send("mail-entry-unread",
                             "<gray><number>.</gray> <yellow>New</yellow> <white><sender></white> <gray>· <age> ago:</gray> "
-                                    + "<message>", values);
+                                    + "<message>" + LETTER_ACTIONS, values);
                 }
+            }
+            if (page > 1) {
+                Dashboard.PREVIOUS.send(sender::send, Map.of("prev", "/mail read " + (page - 1)));
+            } else {
+                Dashboard.COMPOSE.send(sender::send);
             }
             if (page < pages) {
                 sender.send("mail-next", "<gray>Use " + ClickArguments.run("<command>", "green")
@@ -171,13 +191,34 @@ public final class MailCommands {
                     Map.of("player", name.substring(0, 64)));
             return done();
         }
-        Long until = cooldowns.get(sender.id());
-        long remaining = until == null ? 0 : until - clock.millis();
-        if (remaining > 0 && !sender.allowed("moonbase.bypass.mail_cooldown")) {
-            sender.send("mail-cooldown", "<red>Wait <seconds> more second(s) before sending more mail.</red>",
-                    Map.of("seconds", Long.toString((remaining + 999) / 1000)));
-            return done();
+        int seconds = limits.get().sendCooldownSeconds();
+        if (seconds == 0 || sender.allowed("moonbase.bypass.mail_cooldown")) {
+            return deliver(sender, name, text, false);
         }
+        UUID id = sender.id();
+        // Reserve through lookup, authorization and storage, even if the write takes longer than the cooldown.
+        if (!sending.add(id)) return waitForCooldown(sender, seconds);
+        try {
+            long now = clock.millis();
+            long remaining = cooldowns.getOrDefault(id, now) - now;
+            if (remaining > 0) {
+                sending.remove(id);
+                return waitForCooldown(sender, (remaining + 999) / 1000);
+            }
+            return deliver(sender, name, text, true).whenComplete((unused, failure) -> sending.remove(id));
+        } catch (RuntimeException failure) {
+            sending.remove(id);
+            throw failure;
+        }
+    }
+
+    private CompletionStage<Void> waitForCooldown(Sender sender, long seconds) {
+        sender.send("mail-cooldown", "<red>Wait <seconds> more second(s) before sending more mail.</red>",
+                Map.of("seconds", Long.toString(seconds)));
+        return done();
+    }
+
+    private CompletionStage<Void> deliver(Sender sender, String name, String text, boolean reserved) {
         return sender.find(name).thenCompose(recipient -> {
             if (recipient == null) {
                 sender.send("mail-unknown-player", "<red>No player named <player> has played here before.</red>",
@@ -201,9 +242,11 @@ public final class MailCommands {
                                     ? mail.maxMessages() : mail.maxPerSender()));
                     switch (delivery) {
                         case SENT -> {
-                            if (mail.sendCooldownSeconds() > 0) {
-                                prune();
-                                cooldowns.put(sender.id(), clock.millis() + mail.sendCooldownSeconds() * 1000L);
+                            if (reserved && mail.sendCooldownSeconds() > 0) {
+                                long now = clock.millis();
+                                long cleanup = nextPrune.get();
+                                if (now >= cleanup && nextPrune.compareAndSet(cleanup, now + 60_000)) prune();
+                                cooldowns.put(sender.id(), now + mail.sendCooldownSeconds() * 1000L);
                             }
                             sender.send("mail-sent", "<green>Mail sent to <player>.</green>", values);
                             sender.delivered(recipient);
@@ -221,6 +264,16 @@ public final class MailCommands {
 
     private CompletionStage<Void> clear(Sender sender, String which) {
         String choice = which.toLowerCase(Locale.ROOT);
+        // A dashboard action names the original letter, even after the list has been renumbered.
+        if (choice.length() == 36) {
+            UUID id;
+            try {
+                id = UUID.fromString(choice);
+            } catch (IllegalArgumentException malformed) {
+                return usage(sender);
+            }
+            return delete(sender, id, null);
+        }
         int number = choice.equals("all") || choice.equals("read") ? 0 : number(choice);
         if (number < 0 || (number == 0 && !choice.equals("all") && !choice.equals("read"))) {
             return usage(sender);
@@ -228,6 +281,7 @@ public final class MailCommands {
         return store.mailbox(sender.id(), limits.get()).thenCompose(letters -> {
             if (letters.isEmpty()) {
                 sender.send("mail-empty", "<gray>You have no mail.</gray>", Map.of());
+                Dashboard.COMPOSE.send(sender::send);
                 return done();
             }
             if (number > 0) {
@@ -236,15 +290,26 @@ public final class MailCommands {
                             Map.of("number", Integer.toString(number)));
                     return done();
                 }
-                return store.delete(sender.id(), List.of(letters.get(number - 1).id())).thenAccept(removed ->
-                        sender.send("mail-deleted", "<green>Deleted mail message <number>.</green>",
-                                Map.of("number", Integer.toString(number))));
+                return delete(sender, letters.get(number - 1).id(), number);
             }
             List<UUID> selected = letters.stream().filter(letter -> choice.equals("all") || letter.read())
                     .map(MailStore.Letter::id).toList();
             return store.delete(sender.id(), selected).thenAccept(removed ->
                     sender.send("mail-cleared", "<green>Deleted <count> mail message(s).</green>",
                             Map.of("count", Integer.toString(removed))));
+        });
+    }
+
+    private CompletionStage<Void> delete(Sender sender, UUID id, Integer number) {
+        return store.delete(sender.id(), List.of(id)).thenAccept(removed -> {
+            if (removed == 0) {
+                sender.send("mail-gone", "<yellow>This letter is no longer in your mailbox.</yellow>", Map.of());
+            } else if (number == null) {
+                sender.send("mail-deleted-letter", "<green>Letter deleted.</green>", Map.of());
+            } else {
+                sender.send("mail-deleted", "<green>Deleted mail message <number>.</green>",
+                        Map.of("number", Integer.toString(number)));
+            }
         });
     }
 

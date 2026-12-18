@@ -14,7 +14,8 @@ val neoForgeVersion = when (minecraftVersion) {
 }
 val minecraftVersionRange = minecraftVersion.split('.').let { (major, minor) -> "[$major.$minor,$major.${minor.toInt() + 1})" }
 
-val versionedSources: (File, String) -> Pair<List<File>, Set<File>> by rootProject.extra
+@Suppress("UNCHECKED_CAST")
+val versionedSources = rootProject.extra["versionedSources"] as (File, String) -> Pair<List<File>, Set<File>>
 val (commonLayers, replacedSources) = versionedSources(rootProject.file("minecraft-common/src"), minecraftVersion)
 
 neoForge {
@@ -35,11 +36,13 @@ sourceSets {
             rootProject.file("backend-common/src/main/java"),
             rootProject.file("core/src/main/java"),
             rootProject.file("placeholder-bridge/src/main/java"),
+            rootProject.file("minecraft-common/src/forge/java"),
             rootProject.file("minecraft-common/src/main/java")
         ) + commonLayers.map { it.resolve("java") })
         java.exclude { it.file in replacedSources }
         resources.setSrcDirs(listOf(
             platformDir.dir("src/main/resources"),
+            rootProject.file("minecraft-common/src/forge/resources"),
             rootProject.file("minecraft-common/src/main/resources")
         ) + commonLayers.map { it.resolve("resources") })
         resources.exclude { it.file in replacedSources }
@@ -63,12 +66,24 @@ tasks.jar {
 
 // The NeoForge plugin declares project repositories, so the settings repositories do not apply here.
 repositories {
-    maven("https://repo.plasmoverse.com/releases") { content { includeGroup("su.plo.slib") } }
+    mavenCentral {
+        content {
+            includeGroup("su.plo.voice.addon")
+            includeModule("org.jetbrains.kotlin", "kotlin-stdlib")
+        }
+    }
+    maven("https://api.modrinth.com/maven") { content { includeModule("maven.modrinth", "tab-was-taken") } }
+    maven("https://repo.plasmoverse.com/releases") {
+        content {
+            includeGroup("su.plo.slib")
+            includeGroup("su.plo.voice")
+            includeGroup("su.plo.voice.api")
+        }
+    }
 }
 
 dependencies {
     compileOnly("net.luckperms:api:5.5")
     // Plasmo Voice's mc-slib, for its vanish visibility events.
-    compileOnly("su.plo.slib:api-common:2.2.1") { isTransitive = false }
     compileOnly("su.plo.slib:api-server:2.2.1") { isTransitive = false }
 }

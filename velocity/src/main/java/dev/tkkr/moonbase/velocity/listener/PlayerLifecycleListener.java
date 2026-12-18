@@ -42,6 +42,12 @@ public final class PlayerLifecycleListener {
     private final NetworkMessageService networkMessages;
     private final ResponseService responses;
     private final java.util.function.Predicate<Player> hidden;
+    private java.util.function.Consumer<UUID> voiceDisconnect = ignored -> {};
+
+    public void onVoiceDisconnect(java.util.function.Consumer<UUID> disconnect) {
+        voiceDisconnect = disconnect;
+    }
+
     private final AtomicLong nextGeneration = new AtomicLong();
     private final ConcurrentMap<UUID, Long> generations = new ConcurrentHashMap<>();
     private final ConcurrentMap<UUID, ConnectedPlayer> connectedPlayers = new ConcurrentHashMap<>();
@@ -127,7 +133,20 @@ public final class PlayerLifecycleListener {
             }
             return;
         }
-        if (!trackInitialConnection(player, serverId) || hidden.test(player)) {
+        if (!trackInitialConnection(player, serverId)) {
+            return;
+        }
+        if (player.hasPermission(Permissions.command("group"))) {
+            states.pendingInvitations(player.getUniqueId()).whenComplete((count, error) -> {
+                if (error != null) {
+                    logger.warn("Could not check group invitations for {}", player.getUsername(), error);
+                } else if (count > 0 && proxy.getPlayer(player.getUniqueId()).orElse(null) == player) {
+                    player.sendMessage(responses.message(ResponseKey.GROUP_INVITES_REMINDER,
+                            ResponseService.text("count", count)));
+                }
+            });
+        }
+        if (hidden.test(player)) {
             return;
         }
         networkMessages.playerJoined(player, serverId).exceptionally(error -> {
@@ -224,6 +243,7 @@ public final class PlayerLifecycleListener {
         if (currentPlayer != null && currentPlayer != player) {
             return;
         }
+        voiceDisconnect.accept(playerId);
         ConnectedPlayer connected = connectedPlayers.get(playerId);
         if (connected != null && connected.player() == player
                 && connectedPlayers.remove(playerId, connected)) {

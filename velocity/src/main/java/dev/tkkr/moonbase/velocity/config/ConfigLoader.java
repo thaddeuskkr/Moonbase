@@ -1,5 +1,6 @@
 package dev.tkkr.moonbase.velocity.config;
 
+import dev.tkkr.moonbase.config.YamlDefaults;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.core.JsonParser;
@@ -21,7 +22,7 @@ public final class ConfigLoader {
 
     public AppConfig load(Path dataDirectory) throws IOException {
         Files.createDirectories(dataDirectory);
-        var files = YamlDefaults.readSettingsAndMessages(dataDirectory);
+        var files = YamlDefaults.readSettingsAndMessages(dataDirectory, AppConfig.Channel::defaultDiscordFormat);
         var settings = files.settings();
         var messages = files.messages();
         JsonNode root = mapper.readTree(settings.contents());

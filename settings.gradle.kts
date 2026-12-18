@@ -22,7 +22,13 @@ dependencyResolutionManagement {
         maven("https://repo.codemc.io/repository/maven-releases/") {
             content { includeModule("com.github.retrooper", "packetevents-api") }
         }
-        maven("https://repo.plasmoverse.com/releases") { content { includeGroup("su.plo.slib") } }
+        maven("https://repo.plasmoverse.com/releases") {
+            content {
+                includeGroup("su.plo.slib")
+                includeGroup("su.plo.voice")
+                includeGroup("su.plo.voice.api")
+            }
+        }
         maven("https://api.modrinth.com/maven") { content {
                 includeModule("maven.modrinth", "placeholder-api")
                 includeModule("maven.modrinth", "tab-was-taken")
@@ -50,6 +56,7 @@ val buildProjects = providers.gradleProperty("releaseBuildProjects").orNull?.let
     if ("velocity" in selected) selected + "core" else selected
 } ?: projectNames.toSet()
 
+if (buildProjects.any { it != "core" }) include("yaml")
 include(listOf("core", "velocity").filter { it in buildProjects })
 for ((platform, targets) in platformTargets) {
     for (target in targets.filter { it in buildProjects }) {

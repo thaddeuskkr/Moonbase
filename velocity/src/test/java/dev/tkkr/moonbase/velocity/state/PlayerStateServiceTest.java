@@ -2,6 +2,7 @@ package dev.tkkr.moonbase.velocity.state;
 
 import dev.tkkr.moonbase.core.model.ChannelDefinition;
 import dev.tkkr.moonbase.core.model.ChannelScope;
+import dev.tkkr.moonbase.core.model.GroupMembership;
 import dev.tkkr.moonbase.core.model.GroupVisibility;
 import dev.tkkr.moonbase.core.model.PlayerSettings;
 import dev.tkkr.moonbase.core.model.PlayerSocialState;
@@ -87,6 +88,35 @@ class PlayerStateServiceTest {
                 .toCompletableFuture().join());
 
         assertEquals("global", states.activeChannel(playerId));
+    }
+
+    @Test
+    void fullbrightStartsOffSerializesChangesAndRestoresOnLogin() {
+        UUID player = UUID.randomUUID();
+        var firstWrite = new CompletableFuture<Void>();
+        var repository = new InMemorySocialRepository() {
+            @Override
+            public CompletionStage<Void> setPreference(UUID id, String key, boolean enabled) {
+                return firstWrite.thenCompose(ignored -> super.setPreference(id, key, enabled));
+            }
+        };
+        var states = new PlayerStateService(repository, channels(channel("global")), "global");
+        var synced = new java.util.ArrayList<Boolean>();
+        states.configurePreferences(Set.of(), id -> synced.add(states.enabled(id, "fullbright")));
+        states.activate(player);
+        states.load(player).toCompletableFuture().join();
+        var first = states.fullbright(player, null).toCompletableFuture();
+        var second = states.fullbright(player, null).toCompletableFuture();
+        assertFalse(states.enabled(player, "fullbright"));
+        firstWrite.complete(null);
+        assertTrue(first.join());
+        assertFalse(second.join());
+        states.fullbright(player, true).toCompletableFuture().join();
+        states.remove(player);
+        assertFalse(states.enabled(player, "fullbright"));
+        states.activate(player);
+        states.load(player).toCompletableFuture().join();
+        assertEquals(List.of(false, true, false, true, true), synced);
     }
 
     @Test
@@ -177,6 +207,63 @@ class PlayerStateServiceTest {
     }
 
     @Test
+    void inactiveGroupsStillReceiveAndSwitchingFollowsOnlyGroupChat() {
+        var repository = new InMemorySocialRepository();
+        UUID player = UUID.randomUUID();
+        UUID other = UUID.randomUUID();
+        var first = repository.createGroup(player, "Friends", GroupVisibility.PUBLIC, null).toCompletableFuture().join();
+        var second = repository.createGroup(other, "Builders", GroupVisibility.PUBLIC, null).toCompletableFuture().join();
+        repository.joinGroup(player, "Builders", null, false, Instant.now()).toCompletableFuture().join();
+        var states = new PlayerStateService(repository, channels(channel("global")), "global");
+        states.activate(player);
+        states.load(player).toCompletableFuture().join();
+        assertTrue(states.isGroupMember(player, second.id()));
+        assertEquals(first, states.group(player).orElseThrow());
+        assertEquals(Set.of(player, other), states.groupState(player, second.id()).toCompletableFuture().join()
+                .orElseThrow().members());
+        states.selectGroup(player, second, false).toCompletableFuture().join();
+        assertEquals("global", states.activeChannel(player));
+        states.setActiveGroup(player, first).toCompletableFuture().join();
+        states.selectGroup(player, second, false).toCompletableFuture().join();
+        assertEquals("Builders", states.activeDisplayName(player));
+        states.clearGroupMembership(player, first.id()).toCompletableFuture().join();
+        assertFalse(states.isGroupMember(player, first.id()));
+        assertEquals(second, states.group(player).orElseThrow());
+        assertTrue(states.groupState(player, first.id()).toCompletableFuture().join().isEmpty());
+    }
+
+    @Test
+    void lateMembershipReadCannotRestoreAGroupRemovedByAnotherProxy() {
+        var member = UUID.randomUUID();
+        var delayed = new CompletableFuture<List<GroupMembership>>();
+        var repository = new InMemorySocialRepository() {
+            boolean delay;
+
+            @Override
+            public CompletionStage<List<GroupMembership>> memberships(UUID player) {
+                return delay ? delayed : super.memberships(player);
+            }
+        };
+        var group = repository.createGroup(UUID.randomUUID(), "Builders", GroupVisibility.PUBLIC, null)
+                .toCompletableFuture().join();
+        repository.joinGroup(member, "Builders", null, false, Instant.EPOCH).toCompletableFuture().join();
+        var states = new PlayerStateService(repository, channels(channel("global")), "global", true);
+        states.activate(member);
+        states.load(member).toCompletableFuture().join();
+
+        var original = repository.memberships(member).toCompletableFuture().join();
+        repository.delay = true;
+        var earlier = states.publicGroup(member).toCompletableFuture();
+        repository.delay = false;
+        repository.manage(member, group.id(), dev.tkkr.moonbase.core.model.GroupAction.LEAVE, member, null)
+                .toCompletableFuture().join();
+        assertTrue(states.memberships(member).toCompletableFuture().join().isEmpty());
+        delayed.complete(original);
+        assertTrue(earlier.join().isEmpty());
+        assertTrue(states.group(member).isEmpty());
+    }
+
+    @Test
     void sharedGroupRoutingSeesMembershipChangesFromAnotherProxy() {
         UUID owner = UUID.randomUUID();
         UUID member = UUID.randomUUID();
@@ -190,7 +277,14 @@ class PlayerStateServiceTest {
         assertEquals(Set.of(owner, member), states.groupState(owner)
                 .toCompletableFuture().join().orElseThrow().members());
 
-        repository.leaveGroup(member).toCompletableFuture().join();
+        states.activate(member);
+        states.load(member).toCompletableFuture().join();
+        assertTrue(states.publicGroup(member).toCompletableFuture().join().isPresent());
+        repository.manage(member, states.group(owner).orElseThrow().id(),
+                dev.tkkr.moonbase.core.model.GroupAction.LEAVE, member, null).toCompletableFuture().join();
+        assertTrue(states.publicGroup(member).toCompletableFuture().join().isEmpty());
+        assertTrue(states.groupState(member).toCompletableFuture().join().isEmpty());
+        assertTrue(states.groups(member).isEmpty());
         assertEquals(Set.of(owner), states.groupState(owner)
                 .toCompletableFuture().join().orElseThrow().members());
     }
@@ -284,7 +378,7 @@ class PlayerStateServiceTest {
     private static PlayerSocialState emptyState(UUID playerId) {
         return new PlayerSocialState(
                 new PlayerSettings(playerId, "global", true),
-                java.util.Optional.empty(), java.util.Set.of(), java.util.Set.of());
+                java.util.List.of(), java.util.Set.of(), java.util.Set.of());
     }
 
     private static ChannelRegistry channels(ChannelDefinition... channels) {

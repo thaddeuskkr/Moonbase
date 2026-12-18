@@ -6,16 +6,12 @@ import dev.tkkr.moonbase.velocity.config.AppConfig;
 import org.slf4j.Logger;
 
 import javax.sql.DataSource;
-import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.Map;
-import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CompletableFuture;
@@ -33,7 +29,7 @@ import java.util.concurrent.TimeUnit;
 public final class MariaDbTeleportPreferenceStore implements TeleportPreferenceStore {
     @FunctionalInterface
     private interface SqlSupplier<T> {
-        T get() throws SQLException;
+        T get(Connection connection) throws SQLException;
     }
 
     private final DataSource dataSource;
@@ -41,8 +37,13 @@ public final class MariaDbTeleportPreferenceStore implements TeleportPreferenceS
     private final String table;
     /** One worker keeps each player's reads and writes in order. */
     private final ThreadPoolExecutor executor;
-    private final Map<UUID, Preference> cache = new ConcurrentHashMap<>();
-    private final Set<UUID> tracked = ConcurrentHashMap.newKeySet();
+    // A login must not inherit a previous login's grants or bypass a saved opt-out while loading.
+    private static final Preference BLOCKED = new Preference(false, false);
+    private static final class Session {
+        volatile Preference preference = BLOCKED;
+    }
+
+    private final Map<UUID, Session> sessions = new ConcurrentHashMap<>();
 
     public MariaDbTeleportPreferenceStore(DataSource dataSource, AppConfig.MariaDb config, Logger logger)
             throws SQLException {
@@ -60,6 +61,7 @@ public final class MariaDbTeleportPreferenceStore implements TeleportPreferenceS
                         PRIMARY KEY (player_id)
                     ) ENGINE=InnoDB
                     """.formatted(table));
+            statement.executeUpdate("ALTER TABLE " + table + " ADD COLUMN IF NOT EXISTS trusted TEXT");
         }
         executor = new ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS,
                 new ArrayBlockingQueue<>(config.maxQueuedOperations),
@@ -68,77 +70,83 @@ public final class MariaDbTeleportPreferenceStore implements TeleportPreferenceS
     }
 
     @Override
-    public boolean autoAccept(UUID player) {
-        return cache.getOrDefault(player, TeleportPreferences.DEFAULT).autoAccept();
+    public Preference get(UUID player) {
+        Session session = sessions.get(player);
+        return session == null ? BLOCKED : session.preference;
     }
 
     @Override
-    public boolean allowsTeleport(UUID player) {
-        return cache.getOrDefault(player, TeleportPreferences.DEFAULT).enabled();
+    public CompletionStage<Void> trust(UUID player, UUID target, boolean allow) {
+        return change(player, current -> current.trust(target, allow)).thenAccept(saved -> {});
     }
 
     @Override
     public void load(UUID player) {
-        tracked.add(player);
-        supply(() -> read(player)).whenComplete((preference, failure) -> {
+        Session session = new Session();
+        sessions.put(player, session);
+        supply(connection -> {
+            session.preference = read(connection, player);
+            return null;
+        }).whenComplete((unused, failure) -> {
             if (failure != null) {
                 logger.warn("Moonbase could not read teleport preferences for {} from MariaDB", player, failure);
-            } else {
-                remember(player, preference);
             }
         });
     }
 
     @Override
     public void forget(UUID player) {
-        tracked.remove(player);
-        cache.remove(player);
+        sessions.remove(player);
     }
 
     @Override
     public CompletionStage<Boolean> update(UUID player, boolean automatic, Boolean requested) {
-        return supply(() -> {
-            Preference replacement = read(player).toggle(automatic, requested);
-            try (Connection connection = dataSource.getConnection()) {
-                if (replacement.equals(TeleportPreferences.DEFAULT)) {
-                    try (PreparedStatement statement = connection.prepareStatement(
-                            "DELETE FROM " + table + " WHERE player_id = ?")) {
-                        statement.setString(1, player.toString());
-                        statement.executeUpdate();
-                    }
-                } else {
-                    try (PreparedStatement statement = connection.prepareStatement("""
-                            INSERT INTO %s (player_id, auto_accept, teleport_enabled, updated_at)
-                            VALUES (?, ?, ?, ?)
-                            ON DUPLICATE KEY UPDATE auto_accept = VALUE(auto_accept),
-                                teleport_enabled = VALUE(teleport_enabled), updated_at = VALUE(updated_at)
-                            """.formatted(table))) {
-                        statement.setString(1, player.toString());
-                        statement.setBoolean(2, replacement.autoAccept());
-                        statement.setBoolean(3, replacement.enabled());
-                        statement.setLong(4, System.currentTimeMillis());
-                        statement.executeUpdate();
-                    }
-                }
-            }
-            remember(player, replacement);
-            return replacement.value(automatic);
+        return change(player, current -> current.toggle(automatic, requested)).thenApply(saved -> saved.value(automatic));
+    }
+
+    private CompletionStage<Preference> change(UUID player, java.util.function.UnaryOperator<Preference> change) {
+        Session session = sessions.get(player);
+        return supply(connection -> {
+            Preference current = read(connection, player);
+            Preference replacement = change.apply(current);
+            if (!replacement.equals(current)) save(connection, player, replacement);
+            if (session != null) session.preference = replacement;
+            return replacement;
         });
     }
 
-    private void remember(UUID player, Preference preference) {
-        if (tracked.contains(player)) {
-            cache.put(player, preference);
+    private void save(Connection connection, UUID player, Preference replacement) throws SQLException {
+        if (replacement.equals(TeleportPreferences.DEFAULT)) {
+            try (PreparedStatement statement = connection.prepareStatement(
+                    "DELETE FROM " + table + " WHERE player_id = ?")) {
+                statement.setString(1, player.toString());
+                statement.executeUpdate();
+            }
+        } else {
+            try (PreparedStatement statement = connection.prepareStatement("""
+                    INSERT INTO %s (player_id, auto_accept, teleport_enabled, updated_at, trusted)
+                    VALUES (?, ?, ?, ?, ?)
+                    ON DUPLICATE KEY UPDATE auto_accept = VALUE(auto_accept),
+                        teleport_enabled = VALUE(teleport_enabled), updated_at = VALUE(updated_at),
+                        trusted = VALUE(trusted)
+                    """.formatted(table))) {
+                statement.setString(1, player.toString());
+                statement.setBoolean(2, replacement.autoAccept());
+                statement.setBoolean(3, replacement.enabled());
+                statement.setLong(4, System.currentTimeMillis());
+                statement.setString(5, replacement.encodeTrusted());
+                statement.executeUpdate();
+            }
         }
     }
 
-    private Preference read(UUID player) throws SQLException {
-        try (Connection connection = dataSource.getConnection();
-             PreparedStatement statement = connection.prepareStatement(
-                     "SELECT auto_accept, teleport_enabled FROM " + table + " WHERE player_id = ?")) {
+    private Preference read(Connection connection, UUID player) throws SQLException {
+        try (PreparedStatement statement = connection.prepareStatement(
+                "SELECT auto_accept, teleport_enabled, trusted FROM " + table + " WHERE player_id = ?")) {
             statement.setString(1, player.toString());
             try (ResultSet result = statement.executeQuery()) {
-                return result.next() ? new Preference(result.getBoolean(1), result.getBoolean(2))
+                return result.next() ? new Preference(result.getBoolean(1), result.getBoolean(2),
+                        Preference.decodeTrusted(result.getString(3)))
                         : TeleportPreferences.DEFAULT;
             }
         }
@@ -147,8 +155,8 @@ public final class MariaDbTeleportPreferenceStore implements TeleportPreferenceS
     private <T> CompletionStage<T> supply(SqlSupplier<T> supplier) {
         try {
             return CompletableFuture.supplyAsync(() -> {
-                try {
-                    return supplier.get();
+                try (Connection connection = dataSource.getConnection()) {
+                    return supplier.get(connection);
                 } catch (SQLException failure) {
                     throw new CompletionException(failure);
                 }

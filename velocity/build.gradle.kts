@@ -1,3 +1,4 @@
+import com.github.jengelman.gradle.plugins.shadow.transformers.PreserveFirstFoundResourceTransformer
 import org.gradle.api.DefaultTask
 import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.provider.Property
@@ -49,8 +50,6 @@ dependencies {
     compileOnly("com.velocitypowered:velocity-api:4.1.0-SNAPSHOT")
     annotationProcessor("com.velocitypowered:velocity-api:4.1.0-SNAPSHOT")
     compileOnly("net.luckperms:api:5.5")
-    compileOnly("maven.modrinth:tab-was-taken:HlsRTW5F")
-    compileOnly("su.plo.slib:api-common:2.2.1") { isTransitive = false }
     compileOnly("com.github.retrooper:packetevents-api:2.15.0")
     compileOnly("space.arim.libertybans:bans-api:1.2.0-M1-SNAPSHOT")
 
@@ -65,7 +64,7 @@ dependencies {
     }
     implementation(platform("com.fasterxml.jackson:jackson-bom:2.21.5"))
     implementation("com.fasterxml.jackson.dataformat:jackson-dataformat-yaml")
-    implementation("org.yaml:snakeyaml:2.6")
+    implementation(project(":yaml"))
 
     implementation("com.fasterxml.jackson.datatype:jackson-datatype-jsr310")
 
@@ -114,6 +113,14 @@ tasks {
         relocate("com.zaxxer.hikari", "dev.tkkr.moonbase.libs.hikari")
         relocate("org.mariadb.jdbc", "dev.tkkr.moonbase.libs.mariadb")
         mergeServiceFiles()
+        // Core, YAML and Velocity carry identical project notices. Dependency metadata differs by jar.
+        transform<PreserveFirstFoundResourceTransformer> {
+            include("META-INF/licenses/Moonbase-GPL-3.0.txt", "META-INF/licenses/Third-Party-MIT.txt")
+        }
+        append("META-INF/LICENSE")
+        append("META-INF/NOTICE")
+        append("META-INF/io.netty.versions.properties")
+        failOnDuplicateEntries.set(true)
     }
     build {
         dependsOn(shadowJar)

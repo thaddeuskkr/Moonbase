@@ -14,7 +14,8 @@ val (fabricApiVersion, fabricLoaderVersion, placeholderVersion) = when (minecraf
 }
 val permissionsApiVersion = if (minecraftVersion == "26.4") "0.7.2" else "0.7.0"
 
-val versionedSources: (File, String) -> Pair<List<File>, Set<File>> by rootProject.extra
+@Suppress("UNCHECKED_CAST")
+val versionedSources = rootProject.extra["versionedSources"] as (File, String) -> Pair<List<File>, Set<File>>
 val (fabricLayers, fabricReplaced) = versionedSources(rootProject.file("fabric-platform/src"), minecraftVersion)
 val (commonLayers, commonReplaced) = versionedSources(rootProject.file("minecraft-common/src"), minecraftVersion)
 val replacedSources = fabricReplaced + commonReplaced
@@ -64,7 +65,6 @@ dependencies {
     compileOnly("net.kyori:adventure-text-serializer-gson:4.19.0")
     compileOnly("net.luckperms:api:5.5")
     // Plasmo Voice's mc-slib, for its vanish visibility events.
-    compileOnly("su.plo.slib:api-common:2.2.1") { isTransitive = false }
     compileOnly("su.plo.slib:api-server:2.2.1") { isTransitive = false }
     testImplementation(platform("org.junit:junit-bom:6.0.2"))
     testImplementation("org.junit.jupiter:junit-jupiter")

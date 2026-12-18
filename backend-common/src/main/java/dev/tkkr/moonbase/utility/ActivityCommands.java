@@ -2,15 +2,14 @@ package dev.tkkr.moonbase.utility;
 
 import java.time.Duration;
 import java.time.Instant;
-import java.time.ZoneOffset;
+import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.Map;
 import java.util.UUID;
 import java.util.function.Predicate;
 
 public final class ActivityCommands {
-    private static final DateTimeFormatter UTC = DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm:ss")
-            .withZone(ZoneOffset.UTC);
+    private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm:ss", java.util.Locale.ROOT);
 
     @FunctionalInterface
     public interface Messages {
@@ -25,17 +24,21 @@ public final class ActivityCommands {
     }
 
     public static void execute(PlayerActivity activity, UUID self, String command, String[] args,
-                               Predicate<UUID> visible, boolean readOthers, Messages messages) {
+                               Predicate<UUID> visible, boolean readOthers, ZoneId timezone, Messages messages) {
         if (!validate(command, args, messages)) {
             return;
         }
         respond(args.length == 0 ? activity.find(self) : activity.find(args[0]), self, command, args, visible,
-                readOthers, messages, activity.now());
+                readOthers, timezone, messages, activity.now());
     }
 
     /** Sends the usage message and returns false when {@code args} do not fit {@code command}. */
     public static boolean validate(String command, String[] args, Messages messages) {
         boolean summary = command.equals("seen") || command.equals("whois");
+        if (command.equals("profile") && args.length > 1) {
+            messages.send("profile-usage", "<red>Usage: /profile [player]</red>");
+            return false;
+        }
         if ((summary && args.length != 1) || args.length > 2) {
             messages.send("activity-usage", "<red>Usage: " + ClickArguments.suggest("/seen ", "/seen <player>") + " or "
                     + ClickArguments.suggest("/playtime ", "/playtime [player] [server]") + "</red>");
@@ -49,7 +52,7 @@ public final class ActivityCommands {
      * player named by {@code args[0]} otherwise. {@code args} must already have passed {@link #validate}.
      */
     public static void respond(PlayerActivity.View view, UUID self, String command, String[] args,
-                               Predicate<UUID> visible, boolean readOthers, Messages messages, Instant now) {
+                               Predicate<UUID> visible, boolean readOthers, ZoneId timezone, Messages messages, Instant now) {
         boolean summary = command.equals("seen") || command.equals("whois");
         if (command.equals("playtime") && args.length > 0 && !readOthers
                 && (view == null || !view.id().equals(self))) {
@@ -64,26 +67,23 @@ public final class ActivityCommands {
             return;
         }
         if (summary) {
-            var values = Map.of("player", view.name(), "server", view.server(),
-                    "date", view.lastSeen().truncatedTo(java.time.temporal.ChronoUnit.SECONDS).toString(),
-                    "relative", relative(Duration.between(view.lastSeen(), now)),
-                    "time", UTC.format(view.lastSeen()),
-                    "duration", format(view.totalMillis()));
+            var values = activityValues(view, now, timezone);
             if (command.equals("whois")) {
                 messages.send(view.online() ? "whois-online" : "whois-offline",
                         view.online() ? "<gray><player> is online on <server> · Total playtime <duration>.</gray>"
-                                : "<gray><player> was last seen on <server> <relative> (<time> UTC) · Total playtime <duration>.</gray>",
+                                : "<gray><player> was last seen on <server> <relative> (<time> <timezone>) · Total playtime <duration>.</gray>",
                         values);
             } else {
                 messages.send(view.online() ? "seen-online" : "seen-offline",
                         view.online() ? "<gray>Player <player> is online on <server>.</gray>"
-                                : "<gray>Player <player> was last seen on <server> <relative> (<time> UTC).</gray>", values);
+                                : "<gray>Player <player> was last seen on <server> <relative> (<time> <timezone>).</gray>", values);
             }
             return;
         }
+        var servers = view.serverTotals();
         if (args.length == 2) {
-            var match = view.serverMillis().entrySet().stream()
-                    .filter(entry -> entry.getKey().equalsIgnoreCase(args[1])).findFirst().orElse(null);
+            var match = servers.entrySet().stream().filter(entry -> entry.getKey().equalsIgnoreCase(args[1]))
+                    .findFirst().orElse(null);
             if (match == null) {
                 messages.send("playtime-unknown-server", "<red>No playtime has been recorded on <server> yet.</red>",
                         Map.of("server", args[1]));
@@ -94,9 +94,88 @@ public final class ActivityCommands {
         }
         messages.send("playtime-total", "<gray>Playtime of <player>: <duration></gray>",
                 Map.of("player", view.name(), "duration", format(view.totalMillis())));
+        messages.send("playtime-periods", "<gray>Today <today> · Week <week> · Month <month></gray>",
+                Map.of("today", format(PlaytimePeriod.TODAY.millis(view.days(), now)),
+                        "week", format(PlaytimePeriod.WEEK.millis(view.days(), now)),
+                        "month", format(PlaytimePeriod.MONTH.millis(view.days(), now))));
+        messages.send("playtime-boards", ClickArguments.run("/playtimetop -today", "[Today]", "green")
+                + " " + ClickArguments.run("/playtimetop -week", "[Week]", "green")
+                + " " + ClickArguments.run("/playtimetop -month", "[Month]", "green")
+                + " " + ClickArguments.run("/playtimetop", "[All time]", "green"));
         String name = view.name();
-        view.serverMillis().entrySet().stream().sorted(Map.Entry.comparingByKey())
-                .forEach(entry -> serverTime(name, entry, messages));
+        servers.entrySet().forEach(entry -> serverTime(name, entry, messages));
+    }
+
+    private static Map<String, String> activityValues(PlayerActivity.View view, Instant now, ZoneId timezone) {
+        var seen = view.lastSeen().truncatedTo(java.time.temporal.ChronoUnit.SECONDS).atZone(timezone);
+        return Map.of("player", view.name(), "server", view.server(),
+                "date", DateTimeFormatter.ISO_OFFSET_DATE_TIME.format(seen),
+                "time", TIME.format(seen), "timezone", timezone.getId(),
+                "relative", relative(Duration.between(view.lastSeen(), now)), "duration", format(view.totalMillis()));
+    }
+
+    public static void profile(PlayerActivity.View view, UUID self, Predicate<UUID> visible,
+                               Predicate<String> available, ZoneId timezone, Messages messages, Instant now) {
+        profile(view, self, visible, available, timezone, messages, now, ignored -> false, ignored -> null);
+    }
+
+    public static void profile(PlayerActivity.View view, UUID self, Predicate<UUID> visible,
+                               Predicate<String> available, ZoneId timezone, Messages messages, Instant now,
+                               Predicate<UUID> away, java.util.function.Function<UUID, PlayerStats> stats) {
+        if (view != null && (view.hidden() || view.online()) && !visible.test(view.id())) {
+            view = view.lastVisible();
+        }
+        if (view == null) {
+            messages.send("activity-unknown", "<red>No activity has been recorded for that player yet.</red>");
+            return;
+        }
+        var values = activityValues(view, now, timezone);
+        if (view.online()) {
+            if (away.test(view.id())) {
+                messages.send("profile-away", "<gold><player></gold> <yellow>● AFK</yellow> <gray>· <server></gray>", values);
+            } else {
+                messages.send("profile-online", "<gold><player></gold> <green>● Online</green> <gray>· <server></gray>", values);
+            }
+        } else {
+            messages.send("profile-offline", "<gold><player></gold> <gray>· Last seen <relative> on <server></gray>", values);
+        }
+        boolean own = self.equals(view.id());
+        if (available.test("playtime") && (own || available.test("playtime.others"))) {
+            messages.send("profile-time", ClickArguments.run("/playtime <player>", "[Playtime]", "green")
+                    + " <gray><duration></gray>", values);
+        }
+        if (view.online()) {
+            PlayerStats counters = stats.apply(view.id());
+            if (counters != null) {
+                messages.send("profile-combat", "<gray>Players killed <white><kills></white> · Mobs <white><mobs></white> · Deaths <white><deaths></white></gray>",
+                        Map.of("kills", Integer.toString(counters.kills()), "mobs", Integer.toString(counters.mobs()),
+                                "deaths", Integer.toString(counters.deaths())));
+                messages.send("profile-travel", "<gray>On foot <white><metres> m</white> · Jumps <white><jumps></white></gray>",
+                        Map.of("metres", Long.toString(counters.metres()), "jumps", Integer.toString(counters.jumps())));
+            }
+        }
+        if (own && view.online() && available.test("afk")) {
+            if (away.test(view.id())) {
+                messages.send("profile-return", ClickArguments.run("/afk off", "[Return]", "green"));
+            } else {
+                messages.send("profile-afk", ClickArguments.run("/afk on", "[Go AFK]", "yellow"));
+            }
+        }
+        if (!own && view.name().matches("[a-zA-Z0-9_.-]+")) {
+            if (view.online() && available.test("message")) {
+                messages.send("profile-message", ClickArguments.suggest("/msg <player> ", "[Message]", "yellow"), values);
+            }
+            if (view.online() && available.test("tpa")) {
+                messages.send("profile-request", ClickArguments.suggest("/tpa <player>", "[Request teleport]", "yellow"), values);
+            }
+            if (available.test("mail")) {
+                messages.send("profile-mail", ClickArguments.suggest("/mail send <player> ", "[Mail]", "yellow"), values);
+            }
+            if (view.online() && available.test("ignore")) {
+                messages.send("profile-ignore", ClickArguments.suggest("/ignore <player>", "[Toggle ignore]", "yellow"), values);
+            }
+        }
+        messages.send("profile-back", ClickArguments.run("/moonbase", "[Main menu]", "green"));
     }
 
     private static void serverTime(String name, Map.Entry<String, Long> server, Messages messages) {
@@ -147,8 +226,9 @@ public final class ActivityCommands {
 
     /** Sends a page of the playtime leaderboard for {@code query}. */
     public static void respondTop(PlayerActivity.Ranking ranking, TopQuery query, int pageSize, Messages messages) {
+        var period = PlaytimePeriod.of(query.server());
         if (ranking.total() == 0) {
-            if (query.server() == null) {
+            if (query.server() == null || period != null) {
                 messages.send("playtime-top-empty", "<red>No playtime has been recorded yet.</red>");
             } else {
                 messages.send("playtime-unknown-server", "<red>No playtime has been recorded on <server> yet.</red>",
@@ -156,7 +236,7 @@ public final class ActivityCommands {
             }
             return;
         }
-        int pages = (ranking.total() + pageSize - 1) / pageSize;
+        int pages = Math.ceilDiv(ranking.total(), pageSize);
         if (query.page() > pages) {
             messages.send("playtime-top-page-missing", "<red>There is no page <page>. The leaderboard has <pages> page(s).</red>",
                     Map.of("page", Integer.toString(query.page()), "pages", Integer.toString(pages)));
@@ -165,7 +245,10 @@ public final class ActivityCommands {
         Map<String, String> header = Map.of("page", Integer.toString(query.page()), "pages", Integer.toString(pages),
                 "count", Integer.toString(ranking.total()),
                 "server", ranking.server() == null ? "" : ranking.server());
-        if (ranking.server() == null) {
+        if (period != null) {
+            messages.send("playtime-period-header", "<gold>Top playtime · <period></gold> <gray>· page <page> of <pages></gray>",
+                    with(header, "period", period.label));
+        } else if (ranking.server() == null) {
             messages.send("playtime-top-header", "<gold>Top playtime</gold> <gray>· page <page> of <pages></gray>", header);
         } else {
             messages.send("playtime-top-header-server",
@@ -175,18 +258,23 @@ public final class ActivityCommands {
         for (PlayerActivity.Ranked entry : ranking.entries()) {
             if (self != null && entry.id().equals(self.id())) {
                 messages.send("playtime-top-entry-self",
-                        "<gray><rank>.</gray> <green><player></green> <gray>· <duration></gray>", ranked(entry));
+                        "<gray><rank>.</gray> <click:run_command:\"/profile <player>\"><green><player></green></click> <gray>· <duration></gray>", ranked(entry));
             } else {
                 messages.send("playtime-top-entry",
-                        "<gray><rank>.</gray> <white><player></white> <gray>· <duration></gray>", ranked(entry));
+                        "<gray><rank>.</gray> <click:run_command:\"/profile <player>\"><white><player></white></click> <gray>· <duration></gray>", ranked(entry));
             }
         }
         if (self != null && ranking.entries().stream().noneMatch(entry -> entry.id().equals(self.id()))) {
             messages.send("playtime-top-self", "<gray>Your rank: <rank> of <count> with <duration>.</gray>",
                     with(ranked(self), "count", Integer.toString(ranking.total())));
         }
+        String command = "/playtimetop " + (ranking.server() == null ? "" : ranking.server() + " ");
+        if (query.page() > 1) {
+            messages.send("playtime-top-previous", ClickArguments.run("<command>", "[Previous]", "green"),
+                    Map.of("command", command + (query.page() - 1)));
+        }
         if (query.page() < pages) {
-            String next = "/playtimetop " + (ranking.server() == null ? "" : ranking.server() + " ") + (query.page() + 1);
+            String next = command + (query.page() + 1);
             messages.send("playtime-top-next", "<gray>Use " + ClickArguments.run("<command>", "green")
                     + " for the next page.</gray>", Map.of("command", next));
         }
@@ -219,7 +307,7 @@ public final class ActivityCommands {
         return count + " " + unit + (count == 1 ? "" : "s") + " ago";
     }
 
-    static String format(long millis) {
+    public static String format(long millis) {
         Duration time = Duration.ofMillis(millis);
         if (time.toDays() > 0) {
             return "%dd %dh %dm".formatted(time.toDays(), time.toHoursPart(), time.toMinutesPart());

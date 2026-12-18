@@ -121,6 +121,16 @@ final class PaperVanishCoverage implements Listener {
         return pending.contains(id) || hidden.contains(id);
     }
 
+    static boolean deathVisible(Team team, Player victim, Player viewer) {
+        // CraftTeam maps these by ordinal to vanilla HIDE_FOR_OTHER_TEAMS and HIDE_FOR_OWN_TEAM.
+        return team == null || switch (team.getOption(Team.Option.DEATH_MESSAGE_VISIBILITY)) {
+            case ALWAYS -> true;
+            case NEVER -> false;
+            case FOR_OTHER_TEAMS -> viewer != victim && team.hasEntry(viewer.getName());
+            case FOR_OWN_TEAM -> !team.hasEntry(viewer.getName());
+        };
+    }
+
     boolean publicDeath(Player player, Component message) {
         if (concealed(player.getUniqueId()) || namesHidden(message)) {
             return false;

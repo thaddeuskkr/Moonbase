@@ -3,6 +3,7 @@ package dev.tkkr.moonbase.neoforge;
 import dev.tkkr.moonbase.link.BackendActions;
 import dev.tkkr.moonbase.minecraft.NativePlaceholderProtocol;
 import dev.tkkr.moonbase.minecraft.SignedInput;
+import dev.tkkr.moonbase.minecraft.forwarding.ModernForwarding;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
@@ -21,7 +22,7 @@ public record NeoForgeProxyPayload(Identifier channel, byte[] data) implements C
     private static final Set<String> CHANNELS = Set.of(ITEMS, COORDINATES, BackendActions.CHANNEL);
 
     public static StreamCodec<FriendlyByteBuf, NeoForgeProxyPayload> codec(Identifier channel) {
-        if (!NeoForgeForwarding.ENABLED || !CHANNELS.contains(channel.toString())) {
+        if (!ModernForwarding.enabled() || !CHANNELS.contains(channel.toString())) {
             return null;
         }
         return StreamCodec.of((buffer, payload) -> buffer.writeBytes(payload.data()),

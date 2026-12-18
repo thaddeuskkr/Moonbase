@@ -32,8 +32,8 @@ public final class MessageCommand implements SimpleCommand {
             sender.sendMessage(responses.message(ResponseKey.DIRECT_USAGE));
             return;
         }
-        Player recipient = proxy.getPlayer(arguments[0]).orElse(null);
-        if (recipient == null || !chat.canSee(sender, recipient)) {
+        Player recipient = PlayerLookup.visible(proxy, sender, arguments[0], chat::canSee).orElse(null);
+        if (recipient == null) {
             sender.sendMessage(responses.message(ResponseKey.DIRECT_OFFLINE));
             return;
         }

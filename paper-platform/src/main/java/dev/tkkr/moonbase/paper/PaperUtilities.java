@@ -4,6 +4,7 @@ import dev.tkkr.moonbase.link.BackendLink;
 import dev.tkkr.moonbase.link.BackendActions;
 import dev.tkkr.moonbase.utility.ClickArguments;
 import dev.tkkr.moonbase.utility.UtilityCommands;
+import dev.tkkr.moonbase.utility.PlayerStats;
 import dev.tkkr.moonbase.utility.CommandSyntax;
 import dev.tkkr.moonbase.utility.CommandTree;
 import dev.tkkr.moonbase.utility.StandaloneChat;
@@ -13,6 +14,8 @@ import dev.tkkr.moonbase.utility.UtilityDefaults;
 import dev.tkkr.moonbase.utility.UtilityArguments;
 import io.papermc.paper.command.brigadier.CommandSourceStack;
 import io.papermc.paper.plugin.lifecycle.event.types.LifecycleEvents;
+import io.papermc.paper.registry.RegistryAccess;
+import io.papermc.paper.registry.RegistryKey;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.minimessage.MiniMessage;
 import net.kyori.adventure.text.minimessage.tag.resolver.Placeholder;
@@ -23,6 +26,8 @@ import org.bukkit.Material;
 import org.bukkit.GameMode;
 import org.bukkit.FluidCollisionMode;
 import org.bukkit.Statistic;
+import org.bukkit.event.entity.EntityChangeBlockEvent;
+import org.bukkit.event.entity.EntityInteractEvent;
 import org.bukkit.event.entity.PlayerDeathEvent;
 import org.bukkit.event.block.BlockPlaceEvent;
 import org.bukkit.inventory.ItemStack;
@@ -33,6 +38,7 @@ import org.bukkit.attribute.Attribute;
 import org.bukkit.NamespacedKey;
 import org.bukkit.World;
 import org.bukkit.command.CommandSender;
+import org.bukkit.entity.Cat;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
@@ -40,6 +46,7 @@ import org.bukkit.event.Listener;
 import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.inventory.InventoryDragEvent;
 import org.bukkit.event.player.PlayerAdvancementDoneEvent;
+import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.event.player.PlayerTeleportEvent;
@@ -48,6 +55,8 @@ import org.bukkit.inventory.InventoryHolder;
 import org.bukkit.metadata.FixedMetadataValue;
 import org.bukkit.permissions.Permission;
 import org.bukkit.permissions.PermissionDefault;
+import org.bukkit.potion.PotionEffect;
+import org.bukkit.potion.PotionEffectType;
 
 import java.io.IOException;
 import java.time.Clock;
@@ -65,11 +74,14 @@ final class PaperUtilities implements UtilityCommands.Platform<Player>, Listener
     /** Concurrent because the server-list ping reads it off the main thread. */
     private final Set<UUID> vanished = java.util.concurrent.ConcurrentHashMap.newKeySet();
     private final PaperVanishCoverage coverage;
+    private final Set<Cat> kittens = new java.util.HashSet<>();
     /**
      * Players on a linked server who arrived before the proxy said whether they are vanished. Other players cannot
      * see them until it does, so a vanished player never shows up for a moment.
      */
     private final Set<UUID> pending = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    private Runnable unregisterTab = () -> { };
 
     PaperUtilities(MoonbasePaperPlugin plugin, BackendLink link) throws IOException {
         this.plugin = plugin;
@@ -78,8 +90,12 @@ final class PaperUtilities implements UtilityCommands.Platform<Player>, Listener
         commands = new UtilityCommands<>(this, link::settings, plugin.getDataPath(), link.networked(), Clock.systemUTC(),
                 plugin.getLogger()::warning);
         chat = link.networked() ? null : new StandaloneChat<>(this, link, plugin.getDataPath(), Clock.systemUTC(),
-                plugin.getLogger()::warning, commands::known);
+                plugin.getLogger()::warning, commands::known, commands);
         if (chat != null) {
+            if (plugin.getServer().getPluginManager().isPluginEnabled("TAB")) {
+                unregisterTab = dev.tkkr.moonbase.utility.TabAfk.register(commands::away, plugin.getLogger()::warning);
+            }
+            chat.passwordPrompt(new GroupPasswordDialog(plugin));
             plugin.getServer().getScheduler().runTaskTimerAsynchronously(plugin, () -> {
                 commands.checkpointActivity();
                 chat.checkpoint();
@@ -88,6 +104,8 @@ final class PaperUtilities implements UtilityCommands.Platform<Player>, Listener
                     () -> link.settings().announcements(), Clock.systemUTC());
             plugin.getServer().getScheduler().runTaskTimer(plugin, announcer::tick, 20, 20);
         }
+        plugin.getServer().getScheduler().runTaskTimer(plugin,
+                () -> commands.samplePlayers(plugin::relayPresence), 20, 60);
         var commandNames = UtilityCommands.backendCommands(link.networked());
         for (String alias : commandNames) {
             String permission = permission(alias);
@@ -118,8 +136,9 @@ final class PaperUtilities implements UtilityCommands.Platform<Player>, Listener
                 }
             }
         });
-        plugin.getServer().getPluginManager().registerEvents(this, plugin);
+        // Apply vanish sanitization before deciding which viewers receive a death announcement.
         plugin.getServer().getPluginManager().registerEvents(coverage, plugin);
+        plugin.getServer().getPluginManager().registerEvents(this, plugin);
     }
 
     /**
@@ -151,8 +170,15 @@ final class PaperUtilities implements UtilityCommands.Platform<Player>, Listener
                 .requires(source -> source.getSender() instanceof Player player && link.settings().available(alias)
                         && allowed(player, PaperUtilities.permission(alias)))
                 .executes(context -> run(context.getSource(), alias, new String[0]));
-        CommandTree.attach(literal, alias, ARGUMENTS, null, values(alias),
-                (context, args) -> run(context.getSource(), alias, args));
+        if (alias.equals("moonbase")) {
+            CommandTree.attachSubcommands(literal, CommandSyntax.subcommands(alias), ARGUMENTS,
+                    name -> StandaloneChat.restrictedChild(name) ? source -> source.getSender() instanceof Player player
+                            && chat != null && chat.childAvailable(player, name) : null,
+                    values(alias), (context, args) -> run(context.getSource(), alias, args));
+        } else {
+            CommandTree.attach(literal, alias, ARGUMENTS, null, values(alias),
+                    (context, args) -> run(context.getSource(), alias, args));
+        }
         return literal.build();
     }
 
@@ -209,12 +235,15 @@ final class PaperUtilities implements UtilityCommands.Platform<Player>, Listener
                         values.add(type.getKey().toString());
                     }
                 });
-                case ENCHANTMENT -> org.bukkit.Registry.ENCHANTMENT.forEach(enchantment ->
+                case ENCHANTMENT -> RegistryAccess.registryAccess().getRegistry(RegistryKey.ENCHANTMENT).forEach(enchantment ->
                         values.add(enchantment.getKey().toString()));
                 case WORLD -> Bukkit.getWorlds().forEach(world -> values.add(world.getName()));
-                case GROUP -> {
+                case GROUP_PLAYER -> {
+                    if (chat != null) values.addAll(chat.groupTargets(player, typed.getLast()));
+                }
+                case GROUP, CHANNEL -> {
                     if (chat != null) {
-                        values.addAll(chat.groupNames(player));
+                        values.addAll(chat.groupSuggestions(player, slot.name()));
                     }
                 }
                 default -> {
@@ -616,7 +645,7 @@ final class PaperUtilities implements UtilityCommands.Platform<Player>, Listener
             }
             case "enchant" -> {
                 var key = args.length == 0 ? null : NamespacedKey.fromString(args[0]);
-                var enchantment = key == null ? null : org.bukkit.Registry.ENCHANTMENT.get(key);
+                var enchantment = key == null ? null : RegistryAccess.registryAccess().getRegistry(RegistryKey.ENCHANTMENT).get(key);
                 var held = inventory.getItemInMainHand();
                 if (enchantment == null || args.length > 2 || held.getType().isAir()) {
                     return false;
@@ -686,6 +715,46 @@ final class PaperUtilities implements UtilityCommands.Platform<Player>, Listener
         return true;
     }
 
+    private boolean launchKitten(Player player) {
+        Location eye = player.getEyeLocation();
+        Cat kitten = eye.getWorld().spawn(eye, Cat.class, cat -> {
+            cat.setPersistent(false);
+            cat.setInvulnerable(true);
+            cat.setAware(false);
+            cat.setTamed(true);
+            cat.setBaby();
+            cat.setVelocity(eye.getDirection().multiply(UtilityCommands.KITTEN_SPEED));
+        });
+        if (!kitten.isValid()) {
+            return false;
+        }
+        kittens.add(kitten);
+        Bukkit.getScheduler().runTaskLater(plugin, () -> {
+            kittens.remove(kitten);
+            if (kitten.isValid()) {
+                Location end = kitten.getLocation();
+                kitten.remove();
+                end.getWorld().spawnParticle(org.bukkit.Particle.EXPLOSION, end, 1);
+                end.getWorld().playSound(end, "entity.generic.explode", 1f, 1f);
+            }
+        }, UtilityCommands.KITTEN_FLIGHT_TICKS);
+        return true;
+    }
+
+    @EventHandler(ignoreCancelled = true)
+    public void kittenInteraction(EntityInteractEvent event) {
+        if (event.getEntity() instanceof Cat cat && kittens.contains(cat)) {
+            event.setCancelled(true);
+        }
+    }
+
+    @EventHandler(ignoreCancelled = true)
+    public void kittenLanding(EntityChangeBlockEvent event) {
+        if (event.getEntity() instanceof Cat cat && kittens.contains(cat)) {
+            event.setCancelled(true);
+        }
+    }
+
     @Override
     public boolean gameplay(Player player, String command, float value) {
         switch (command) {
@@ -719,7 +788,17 @@ final class PaperUtilities implements UtilityCommands.Platform<Player>, Listener
                 item.setItemMeta(damaged);
             }
             case "extinguish" -> player.setFireTicks(0);
-            case "lightning" -> player.getWorld().strikeLightning(player.getLocation());
+            case "lightning" -> {
+                var bolt = player.getWorld().strikeLightningEffect(player.getLocation());
+                if (!bolt.isValid()) {
+                    return false;
+                }
+                player.damage(UtilityCommands.LIGHTNING_DAMAGE, org.bukkit.damage.DamageSource.builder(
+                        org.bukkit.damage.DamageType.LIGHTNING_BOLT).withDirectEntity(bolt).build());
+            }
+            case "kittycannon" -> {
+                return launchKitten(player);
+            }
             case "lightning-sight" -> {
                 Location eye = player.getEyeLocation();
                 var hit = eye.getWorld().rayTraceBlocks(eye, eye.getDirection(), 128, FluidCollisionMode.NEVER, true);
@@ -755,6 +834,18 @@ final class PaperUtilities implements UtilityCommands.Platform<Player>, Listener
     }
 
     @Override
+    public void fullbright(Player player, boolean enabled) {
+        PotionEffect effect = enabled
+                ? new PotionEffect(PotionEffectType.NIGHT_VISION, PotionEffect.INFINITE_DURATION, 0, false, false, false)
+                : player.getPotionEffect(PotionEffectType.NIGHT_VISION);
+        if (effect == null) {
+            player.sendPotionEffectChangeRemove(player, PotionEffectType.NIGHT_VISION);
+        } else {
+            player.sendPotionEffectChange(player, effect);
+        }
+    }
+
+    @Override
     public boolean ability(Player player, String ability) {
         return ability.equals("fly") ? player.getAllowFlight() : player.isInvulnerable();
     }
@@ -772,6 +863,38 @@ final class PaperUtilities implements UtilityCommands.Platform<Player>, Listener
         };
     }
 
+    @Override
+    public void mentionSound(Player player) {
+        player.playSound(player.getLocation(), "block.note_block.pling", 1f, 1f);
+    }
+
+    @Override
+    public long idleMillis(Player player) {
+        return player.getIdleDuration().toMillis();
+    }
+
+    @Override
+    public PlayerStats stats(Player player) {
+        long centimetres = (long) player.getStatistic(Statistic.WALK_ONE_CM)
+                + player.getStatistic(Statistic.SPRINT_ONE_CM) + player.getStatistic(Statistic.CROUCH_ONE_CM);
+        return new PlayerStats(player.getStatistic(Statistic.DEATHS), player.getStatistic(Statistic.PLAYER_KILLS),
+                player.getStatistic(Statistic.MOB_KILLS), centimetres / 100, player.getStatistic(Statistic.JUMP));
+    }
+
+    // Left clicks in air may arrive cancelled by vanilla prediction.
+    @EventHandler
+    public void powerTool(PlayerInteractEvent event) {
+        Player player = event.getPlayer();
+        if (event.getHand() != EquipmentSlot.HAND || player.getGameMode() == GameMode.SPECTATOR
+                || !event.getAction().isLeftClick()) {
+            return;
+        }
+        if (commands.usePowerTool(player, command -> player.chat("/" + command),
+                item -> plugin.relayPowerTool(player, item))) {
+            event.setCancelled(true);
+        }
+    }
+
     @Override public boolean command(Player player, String command) { return player.performCommand(command); }
 
     String action(Player player, BackendActions.Type type, String value) {
@@ -779,8 +902,13 @@ final class PaperUtilities implements UtilityCommands.Platform<Player>, Listener
             return null;
         }
         return switch (type) {
+            case POWERTOOL_RUN -> {
+                player.chat("/" + value);
+                yield "";
+            }
             case COMMAND -> !allowed(player, "moonbase.sudo.exempt") && command(player, value) ? "" : null;
             case VANISH -> {
+                if (Boolean.parseBoolean(value)) commands.beforeVanish(player);
                 setVanished(player, Boolean.parseBoolean(value));
                 yield "";
             }
@@ -853,16 +981,22 @@ final class PaperUtilities implements UtilityCommands.Platform<Player>, Listener
     @Override
     public boolean vanish(Player player) {
         boolean hidden = !vanished.contains(id(player));
+        if (hidden && chat != null) chat.vanished(player);
         setVanished(player, hidden);
         Component message = Component.translatable(hidden ? "multiplayer.player.left" : "multiplayer.player.joined",
                 net.kyori.adventure.text.format.NamedTextColor.YELLOW, player.displayName());
         Bukkit.getConsoleSender().sendMessage(message);
         for (Player viewer : Bukkit.getOnlinePlayers()) {
-            if (!viewer.equals(player)) {
+            if (!viewer.equals(player) && receives(viewer, hidden ? "leaves" : "joins")) {
                 viewer.sendMessage(message);
             }
         }
         return hidden;
+    }
+
+    @Override
+    public boolean concealed(Player player) {
+        return coverage.concealed(id(player));
     }
 
     @Override
@@ -873,6 +1007,7 @@ final class PaperUtilities implements UtilityCommands.Platform<Player>, Listener
     private void setVanished(Player player, boolean hidden) {
         if (hidden) {
             vanished.add(id(player));
+            // Other plugins read the conventional Bukkit metadata key to detect vanish.
             player.setMetadata("vanished", new FixedMetadataValue(plugin, true));
         } else {
             vanished.remove(id(player));
@@ -900,13 +1035,13 @@ final class PaperUtilities implements UtilityCommands.Platform<Player>, Listener
     public void joinVanished(PlayerJoinEvent event) {
         Player player = event.getPlayer();
         UUID id = id(player);
-        if (link.networked() && link.settings().utilitiesEnabled()) {
+        if (link.holdsArrivals()) {
             pending.add(id);
             for (Player viewer : Bukkit.getOnlinePlayers()) {
                 applyVisibility(viewer, player);
             }
             Bukkit.getScheduler().runTaskLater(plugin, () -> {
-                if (player.isOnline() && pending.contains(id)) {
+                if (Bukkit.getPlayer(id) == player && pending.contains(id)) {
                     setVanished(player, vanished.contains(id));
                 }
             }, 100);
@@ -917,17 +1052,40 @@ final class PaperUtilities implements UtilityCommands.Platform<Player>, Listener
 
     @EventHandler(priority = EventPriority.HIGHEST)
     public void hideVanishedJoin(PlayerJoinEvent event) {
-        if (vanished.contains(id(event.getPlayer()))) {
+        if (pending.contains(id(event.getPlayer()))) {
+            event.joinMessage(null);
+        } else if (vanished.contains(id(event.getPlayer()))) {
             event.joinMessage(null);
             commands.joinedVanished(event.getPlayer());
+        } else if (chat != null && filtered(event.joinMessage(), "joins")) {
+            event.joinMessage(null);
         }
     }
 
     @EventHandler(priority = EventPriority.HIGHEST)
     public void hideVanishedQuit(PlayerQuitEvent event) {
-        if (vanished.contains(id(event.getPlayer()))) {
+        if (coverage.concealed(id(event.getPlayer()))) {
+            event.quitMessage(null);
+        } else if (chat != null && filtered(event.quitMessage(), "leaves")) {
             event.quitMessage(null);
         }
+    }
+
+    private boolean receives(Player player, String key) {
+        return chat == null ? commands.receives(id(player), key) : chat.receives(id(player), key);
+    }
+
+    private boolean filtered(Component message, String key) {
+        if (message == null || Bukkit.getOnlinePlayers().stream().allMatch(viewer -> receives(viewer, key))) {
+            return false;
+        }
+        Bukkit.getConsoleSender().sendMessage(message);
+        for (Player viewer : Bukkit.getOnlinePlayers()) {
+            if (receives(viewer, key)) {
+                viewer.sendMessage(message);
+            }
+        }
+        return true;
     }
 
     /** Shows a vanished player's advancement announcement only to the console and players who can see them. */
@@ -935,13 +1093,17 @@ final class PaperUtilities implements UtilityCommands.Platform<Player>, Listener
     public void hideVanishedAdvancement(PlayerAdvancementDoneEvent event) {
         Player player = event.getPlayer();
         Component message = event.message();
-        if (message == null || !coverage.concealed(id(player))) {
+        if (message != null && !coverage.concealed(id(player)) && link.settings().relayAdvancements()) {
+            plugin.relayAdvancement(player, net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer.plainText().serialize(message));
+        }
+        if (message == null || (!coverage.concealed(id(player))
+                && Bukkit.getOnlinePlayers().stream().allMatch(viewer -> receives(viewer, "advancements")))) {
             return;
         }
         event.message(null);
         Bukkit.getConsoleSender().sendMessage(message);
         for (Player viewer : Bukkit.getOnlinePlayers()) {
-            if (canSee(viewer, player)) {
+            if (canSee(viewer, player) && receives(viewer, "advancements")) {
                 viewer.sendMessage(message);
             }
         }
@@ -995,18 +1157,42 @@ final class PaperUtilities implements UtilityCommands.Platform<Player>, Listener
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void death(PlayerDeathEvent event) {
         commands.died(event.getEntity());
-        if (!link.settings().relayDeaths() || !event.getShowDeathMessages()) {
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void deathNotice(PlayerDeathEvent event) {
+        if (!event.getShowDeathMessages()) {
             return;
         }
         var message = event.deathMessage();
-        if (message != null && coverage.publicDeath(event.getEntity(), message)) {
-            plugin.relayDeath(event.getEntity(), io.papermc.paper.text.PaperComponents.plainTextSerializer().serialize(message));
+        if (link.settings().relayDeaths() && message != null && coverage.publicDeath(event.getEntity(), message)) {
+            plugin.relayDeath(event.getEntity(), net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer.plainText().serialize(message));
+        }
+        if (message == null || Bukkit.getOnlinePlayers().stream().allMatch(viewer -> receives(viewer, "deaths"))) {
+            return;
+        }
+        if (event.deathScreenMessageOverride() == null) {
+            event.deathScreenMessageOverride(message);
+        }
+        event.deathMessage(null);
+        var team = Bukkit.getScoreboardManager().getMainScoreboard().getEntryTeam(event.getEntity().getName());
+        if (team == null || team.getOption(org.bukkit.scoreboard.Team.Option.DEATH_MESSAGE_VISIBILITY)
+                == org.bukkit.scoreboard.Team.OptionStatus.ALWAYS) {
+            Bukkit.getConsoleSender().sendMessage(message);
+        }
+        for (Player viewer : Bukkit.getOnlinePlayers()) {
+            if (receives(viewer, "deaths") && PaperVanishCoverage.deathVisible(team, event.getEntity(), viewer)) {
+                viewer.sendMessage(message);
+            }
         }
     }
 
     void close() {
+        kittens.forEach(Cat::remove);
+        kittens.clear();
+        unregisterTab.run();
         if (chat != null) {
-            chat.checkpoint();
+            chat.close();
         }
         commands.close();
     }

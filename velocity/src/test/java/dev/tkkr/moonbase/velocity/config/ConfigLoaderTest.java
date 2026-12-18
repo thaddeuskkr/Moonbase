@@ -17,6 +17,90 @@ class ConfigLoaderTest {
     Path directory;
 
     @Test
+    void missingKeysFollowBundledNeighboursWithoutSortingExistingEntries() throws Exception {
+        Path config = directory.resolve("config.yml");
+        Path messages = directory.resolve("messages.yml");
+        Files.writeString(config, """
+                instance-id: custom # current
+                utilities:
+                  near-radius: 90
+                  teleport:
+                    request-timeout-seconds: 33
+                    # my delay
+                    delay-seconds: 9 # keep
+                    custom: extra
+                    safe-landing: false
+                  custom: retained
+                # my aliases
+                command-aliases: {}
+                """);
+        Files.writeString(messages, """
+                backend:
+                  seen-offline: 'custom <player>' # preserve
+                  whois-offline: 'my whois'
+                """);
+        var loader = new ConfigLoader();
+        var loaded = loader.load(directory);
+        assertEquals(9, loaded.utilities.settings().teleport().delaySeconds());
+        String yaml = Files.readString(config);
+        String replies = Files.readString(messages);
+        assertInOrder(yaml, "instance-id: custom # current", "default-channel:", "backend-link:", "utilities:",
+                "near-radius: 90", "teleport:", "request-timeout-seconds: 33", "request-cooldown-seconds: 5",
+                "# my delay", "delay-seconds: 9 # keep", "cancel-on-move:", "custom: extra", "safe-landing: false",
+                "safe-landing-radius:", "custom: retained", "command-restrictions:", "# my aliases", "command-aliases:");
+        assertInOrder(replies, "response-prefix:", "general:", "backend:", "seen-offline: 'custom <player>' # preserve",
+                "seen-online:", "whois-online:", "whois-offline: 'my whois'");
+        loader.load(directory);
+        assertEquals(yaml, Files.readString(config));
+        assertEquals(replies, Files.readString(messages));
+    }
+
+    private static void assertInOrder(String yaml, String... keys) {
+        int offset = 0;
+        for (String key : keys) {
+            int next = yaml.indexOf(key, offset);
+            assertTrue(next >= 0, "Expected " + key + " after offset " + offset);
+            offset = next + key.length();
+        }
+    }
+
+    @Test
+    void discordInviteAliasOnlyConflictsWhenLinkingIsEnabled() throws Exception {
+        var file = directory.resolve("config.yml");
+        var yaml = """
+                command-aliases:
+                  discord: rules
+                discord:
+                  bot-enabled: false
+                  bot-token: test
+                  routes:
+                    server:
+                      servers: [lobby]
+                """;
+        Files.writeString(file, yaml);
+        var loader = new ConfigLoader();
+        assertTrue(loader.load(directory).aliases().get("discord").isPresent());
+        Files.writeString(file, yaml.replace("bot-enabled: false", "bot-enabled: true"));
+        assertTrue(assertThrows(IllegalArgumentException.class, () -> loader.load(directory))
+                .getMessage().contains("discord"));
+    }
+
+    @Test
+    void discordLinkPromptsUpgradeOnlyTheBundledWording() throws Exception {
+        var messages = directory.resolve("messages.yml");
+        Files.writeString(messages, """
+                discord:
+                  usage: '<gray>Use /moonbase discord to link or /moonbase discord unlink to disconnect.</gray>'
+                  linked: '<gray>Linked to Discord ID <white><account></white>. <click:suggest_command:"/moonbase discord unlink"><yellow>[Unlink]</yellow></click></gray>'
+                  code: 'Custom <code>'
+                """);
+        var templates = new ConfigLoader().load(directory).messages.templates();
+        assertTrue(templates.get("discord.usage").contains("/discord link"));
+        assertTrue(templates.get("discord.linked").contains("/discord unlink"));
+        assertEquals("Custom <code>", templates.get("discord.code"));
+    }
+
+    @Test
     void discordFormatsFollowChannelIdsAndOnlyMissingFieldsAreAdded() throws Exception {
         Path path = directory.resolve("config.yml");
         Files.writeString(path, """
@@ -260,12 +344,14 @@ class ConfigLoaderTest {
                 .replace("item-blacklist: []", "item-blacklist: [bedrock]")
                 .replace("safe-landing-radius: 3", "safe-landing-radius: 8")
                 .replace("expiry-days: 30", "expiry-days: 0")
+                .replace("timezone: UTC", "timezone: Asia/Singapore")
                 .replace("playtime-top-page-size: 10", "playtime-top-page-size: 20"));
         var configured = new ConfigLoader().load(directory).utilities.settings();
         assertEquals(3, configured.teleport().delaySeconds());
         assertEquals(12, configured.teleport().requestCooldownSeconds());
         assertEquals(8, configured.teleport().safeLandingRadius());
         assertEquals(0, configured.mail().expiryDays());
+        assertEquals("Asia/Singapore", configured.timezone().getId());
         assertEquals(20, configured.playtimeTopPageSize());
         assertEquals(java.util.Map.of("vip", 5), configured.homes().limits());
         assertTrue(configured.disabled("nearby") && configured.blacklisted("minecraft:bedrock"));
@@ -273,6 +359,10 @@ class ConfigLoaderTest {
         Files.writeString(configPath, bundled.replace("near-radius: 200", "near-radius: 0"));
         var invalid = assertThrows(IllegalArgumentException.class, () -> new ConfigLoader().load(directory));
         assertEquals("utilities.near-radius must be between 1 and 1000", invalid.getMessage());
+
+        Files.writeString(configPath, bundled.replace("timezone: UTC", "timezone: Not/AZone"));
+        var badZone = assertThrows(IllegalArgumentException.class, () -> new ConfigLoader().load(directory));
+        assertTrue(badZone.getMessage().contains("utilities.timezone"));
     }
 
     @Test
@@ -432,7 +522,7 @@ class ConfigLoaderTest {
         String messages = Files.readString(messagesPath);
         assertFalse(config.contains("response-prefix"), config);
         assertTrue(config.contains("\nformats:\n"));
-        assertTrue(messages.startsWith("# Prepended to every command response. Chat and notification formats"),
+        assertTrue(messages.startsWith("# Prepended to every command response. Set to"),
                 messages);
         assertTrue(messages.contains("response-prefix: '<red>MB</red> '\n\n# Command responses use MiniMessage."
                 + "\ngeneral:"), messages);
@@ -519,7 +609,7 @@ class ConfigLoaderTest {
 
         AppConfig config = new ConfigLoader().load(directory);
 
-        assertTrue(config.messages.templates().get("backend.seen-offline").contains("<relative>"));
+        assertTrue(config.messages.templates().get("backend.seen-offline").contains("<relative> (<time> <timezone>)"));
         assertEquals("<gray>Last seen at <date>.</gray>", config.messages.templates().get("backend.whois-offline"));
         assertTrue(config.messages.templates().get("backend.request-accept-hint")
                 .contains("<click:run_command:\"/tpaccept <player>\">"));

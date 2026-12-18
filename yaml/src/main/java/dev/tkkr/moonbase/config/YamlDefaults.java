@@ -1,4 +1,4 @@
-package dev.tkkr.moonbase.velocity.config;
+package dev.tkkr.moonbase.config;
 
 import org.yaml.snakeyaml.DumperOptions;
 import org.yaml.snakeyaml.LoaderOptions;
@@ -20,20 +20,56 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
 
-record YamlDefaults(Path path, String contents, boolean changed) {
+public record YamlDefaults(Path path, String contents, boolean changed) {
     /**
      * Earlier bundled values, by file and dotted key. A value still equal to its earlier default was never
      * customised, so it is replaced with the current default. A list of plain values is written as
      * {@code [a, b, c]}.
      */
+    private static final Map<String, String> PREVIOUS_CLICKABLE_DEFAULTS = Map.of(
+            "backend.mail-entry", "<gray><number>. <sender> · <age> ago:</gray> <message> <click:suggest_command:\"/mail send <sender> \"><hover:show_text:\"Write back\"><green>[Reply]</green></hover></click> <click:suggest_command:\"/mail clear <number>\"><hover:show_text:\"Review before deleting\"><yellow>[Delete]</yellow></hover></click>",
+            "backend.mail-entry-unread", "<gray><number>.</gray> <yellow>New</yellow> <white><sender></white> <gray>· <age> ago:</gray> <message> <click:suggest_command:\"/mail send <sender> \"><hover:show_text:\"Write back\"><green>[Reply]</green></hover></click> <click:suggest_command:\"/mail clear <number>\"><hover:show_text:\"Review before deleting\"><yellow>[Delete]</yellow></hover></click>",
+            "backend.standalone-invite", "<yellow><sender> invited you to <group>. Use <click:run_command:\"/group accept <group>\"><hover:show_text:\"Click to run /group accept <group>\"><green>/group accept <group></green></hover></click>.</yellow>",
+            "group.root-usage", "<red>Usage: <click:suggest_command:\"/group \"><hover:show_text:\"Click to fill in /group\">/group <create|list|join|invite|accept|leave|chat></hover></click></red>");
+
     private static final Map<String, Map<String, String>> SUPERSEDED = Map.of("config.yml", Map.of(
             "formats.social-spy", "<color:#767676><bold>SS</bold> [<target> @ <server>]</color> "
                     + "<prefix><name><suffix><color:#767676><bold>»</bold></color> <message>",
             "utilities.vanilla-overrides", "[gamemode, give, time, weather, clear, xp, enchant, tp, list]"),
             "messages.yml", Map.ofEntries(
+            Map.entry("discord.usage",
+                    "<gray>Use /moonbase discord to link or /moonbase discord unlink to disconnect.</gray>"),
+            Map.entry("discord.code",
+                    "<gray><click:copy_to_clipboard:\"<code>\"><hover:show_text:\"Copy your one-time code\"><green>[Copy code]</green></hover></click> then use <white>/link</white> in Discord within 5 minutes. Stay online and keep the code private.</gray>"),
+            Map.entry("discord.linked",
+                    "<gray>Linked to Discord ID <white><account></white>. <click:suggest_command:\"/moonbase discord unlink\"><yellow>[Unlink]</yellow></click></gray>"),
+            Map.entry("root.help-detail-heading",
+                    "<color:#cba6f7><bold>/moonbase <command></bold></color>"),
+            Map.entry("backend.tpauto-disabled", "<yellow>You are no longer automatically approving teleport requests.</yellow>"),
+            Map.entry("backend.tpauto-disabled-other", "<yellow><player> is no longer automatically approving teleport requests.</yellow>"),
+            Map.entry("backend.standalone-reload-failed",
+                    "<red>Moonbase could not reload config.properties. Check the server console for details.</red>"),
+            Map.entry("backend.home-list", "<gray>Homes: <destinations></gray>"),
+            Map.entry("backend.warp-list", "<gray>Warps: <destinations></gray>"),
+            Map.entry("backend.mail-entry", "<gray><number>. <sender> · <age> ago:</gray> <message>"),
+            Map.entry("backend.mail-entry-unread", "<gray><number>.</gray> <yellow>New</yellow> <white><sender></white> <gray>· <age> ago:</gray> <message>"),
+            Map.entry("backend.standalone-chat", "<gray>[<channel>] <sender> »</gray> <message>"),
+            Map.entry("backend.playtime-boards", "<click:run_command:\"/playtimetop @today\"><green>[Today]</green></click> <click:run_command:\"/playtimetop @week\"><green>[Week]</green></click> <click:run_command:\"/playtimetop @month\"><green>[Month]</green></click> <click:run_command:/playtimetop><green>[All time]</green></click>"),
+            Map.entry("backend.playtime-top-entry", "<gray><rank>.</gray> <white><player></white> <gray>· <duration></gray>"),
+            Map.entry("backend.playtime-top-entry-self", "<gray><rank>.</gray> <green><player></green> <gray>· <duration></gray>"),
+            Map.entry("backend.dashboard-member", "<white><player></white> <gray>· <role></gray>"),
+            Map.entry("backend.dashboard-kick", "<white><player></white> <gray>· <role></gray> <click:suggest_command:\"/group kick <player>\"><hover:show_text:\"Click to fill in /group kick <player>\"><yellow>[Kick]</yellow></hover></click>"),
+            Map.entry("backend.dashboard-promote", "<white><player></white> <gray>· <role></gray> <click:suggest_command:\"/group promote <player>\"><hover:show_text:\"Click to fill in /group promote <player>\"><yellow>[Promote]</yellow></hover></click> <click:suggest_command:\"/group kick <player>\"><hover:show_text:\"Click to fill in /group kick <player>\"><yellow>[Kick]</yellow></hover></click> <click:suggest_command:\"/group ban <player>\"><hover:show_text:\"Click to fill in /group ban <player>\"><yellow>[Ban]</yellow></hover></click>"),
+            Map.entry("backend.dashboard-demote", "<white><player></white> <gray>· <role></gray> <click:suggest_command:\"/group demote <player>\"><hover:show_text:\"Click to fill in /group demote <player>\"><yellow>[Demote]</yellow></hover></click> <click:suggest_command:\"/group kick <player>\"><hover:show_text:\"Click to fill in /group kick <player>\"><yellow>[Kick]</yellow></hover></click> <click:suggest_command:\"/group ban <player>\"><hover:show_text:\"Click to fill in /group ban <player>\"><yellow>[Ban]</yellow></hover></click>"),
+            Map.entry("backend.dashboard-revoke", "<white><player></white> <gray>· <role></gray> <click:suggest_command:\"/group revoke <player>\"><hover:show_text:\"Click to fill in /group revoke <player>\"><yellow>[Revoke]</yellow></hover></click>"),
+            Map.entry("backend.menu-title", "<gold>━━ Moonbase ━━</gold> <gray>Welcome, <player></gray>"),
+            Map.entry("backend.menu-section", "<gray><section></gray><buttons>"),
             Map.entry("root.status-help",
                     "<gray>Use <green>/moonbase help</green> to view available commands.</gray>"),
             Map.entry("dm-toggle.disabled",
@@ -41,9 +77,9 @@ record YamlDefaults(Path path, String contents, boolean changed) {
             Map.entry("group.status-none",
                     "<gray>You are not in a group. Use /group list to browse public groups.</gray>"),
             Map.entry("backend.seen-offline",
-                    "<gray>Player <player> has been offline since <date> (UTC), last seen on <server>.</gray>"),
+                    "<gray>Player <player> was last seen on <server> <relative> (<time> UTC).</gray>"),
             Map.entry("backend.whois-offline",
-                    "<gray><player> was last seen on <server> at <date> (UTC) · Total playtime <duration>.</gray>"),
+                    "<gray><player> was last seen on <server> <relative> (<time> UTC) · Total playtime <duration>.</gray>"),
             Map.entry("backend.standalone-invite",
                     "<yellow><sender> invited you to <group>. Use /group accept <group>.</yellow>"),
             Map.entry("backend.dmtoggle-disabled",
@@ -94,6 +130,7 @@ record YamlDefaults(Path path, String contents, boolean changed) {
                     "<red>Usage: /group chat <message></red>"),
             Map.entry("group.not-member",
                     "<red>You are not in a group. Join one with /group join or start one with /group create.</red>"),
+            Map.entry("group.failure.already-member", "<red>You or the target player is already in a group.</red>"),
             Map.entry("group.root-usage",
                     "<red>Usage: /group <create|list|join|invite|accept|leave|chat></red>"),
             Map.entry("group.failure.not-member",
@@ -152,7 +189,7 @@ record YamlDefaults(Path path, String contents, boolean changed) {
                     "<red>Usage: /moonbase reload</red>")));
 
     /** {@code config.yml} and {@code messages.yml}, read together because a migration moves a key between them. */
-    record SettingsAndMessages(YamlDefaults settings, YamlDefaults messages) {
+    public record SettingsAndMessages(YamlDefaults settings, YamlDefaults messages) {
     }
 
     /**
@@ -161,7 +198,8 @@ record YamlDefaults(Path path, String contents, boolean changed) {
      * yet, that value moves to the top of it, under the bundled comment. Nothing is written until
      * {@link #saveIfChanged()}.
      */
-    static SettingsAndMessages readSettingsAndMessages(Path directory) throws IOException {
+    public static SettingsAndMessages readSettingsAndMessages(Path directory, Function<String, String> discordFormat)
+            throws IOException {
         Path settingsPath = directory.resolve("config.yml");
         Path messagesPath = directory.resolve("messages.yml");
         String settings = Files.exists(settingsPath) ? Files.readString(settingsPath) : null;
@@ -201,12 +239,12 @@ record YamlDefaults(Path path, String contents, boolean changed) {
                 moved = true;
             }
         }
-        return new SettingsAndMessages(read(settingsPath, "config.yml", settings, moved),
-                read(messagesPath, "messages.yml", messages, moved));
+        return new SettingsAndMessages(read(settingsPath, "config.yml", settings, moved, discordFormat),
+                read(messagesPath, "messages.yml", messages, moved, discordFormat));
     }
 
     /** Returns the comment lines after the last blank line, which belong to the key rather than the file header. */
-    private static java.util.List<CommentLine> ownComments(java.util.List<CommentLine> comments) {
+    private static List<CommentLine> ownComments(List<CommentLine> comments) {
         if (comments == null) {
             return null;
         }
@@ -216,11 +254,12 @@ record YamlDefaults(Path path, String contents, boolean changed) {
                 start = index + 1;
             }
         }
-        return new java.util.ArrayList<>(comments.subList(start, comments.size()));
+        return new ArrayList<>(comments.subList(start, comments.size()));
     }
 
     /** Adds missing keys to {@code text}, or uses the bundled file when it is null. */
-    private static YamlDefaults read(Path path, String file, String text, boolean changed) throws IOException {
+    private static YamlDefaults read(Path path, String file, String text, boolean changed,
+                                     Function<String, String> discordFormat) throws IOException {
         String defaults = bundled(file);
         if (text == null) {
             return new YamlDefaults(path, defaults, true);
@@ -228,9 +267,31 @@ record YamlDefaults(Path path, String contents, boolean changed) {
         Yaml yaml = yaml();
         MappingNode currentMapping = mapping(yaml.compose(new StringReader(text)), file);
         MappingNode defaultsMapping = mapping(yaml.compose(new StringReader(defaults)), file);
+        return merge(path, text, changed, yaml, currentMapping, defaultsMapping, discordFormat);
+    }
+
+    static YamlDefaults merge(Path path, String text, boolean changed, Yaml yaml, MappingNode currentMapping,
+                              MappingNode defaultsMapping, Function<String, String> discordFormat) throws IOException {
+        String file = path.getFileName().toString();
         boolean upgraded = upgrade(currentMapping, defaultsMapping, "", SUPERSEDED.getOrDefault(file, Map.of()));
-        if (file.equals("config.yml")) {
-            upgraded |= addDiscordFormats(yaml, currentMapping);
+        if (file.equals("messages.yml")) {
+            upgraded |= upgrade(currentMapping, defaultsMapping, "", PREVIOUS_CLICKABLE_DEFAULTS);
+            upgraded |= upgrade(currentMapping, defaultsMapping, "", Map.ofEntries(
+                    Map.entry("backend.seen-offline",
+                            "<gray>Player <player> has been offline since <date> (UTC), last seen on <server>.</gray>"),
+                    Map.entry("backend.whois-offline",
+                            "<gray><player> was last seen on <server> at <date> (UTC) · Total playtime <duration>.</gray>")));
+            upgraded |= upgrade(currentMapping, defaultsMapping, "", Map.of("group.root-usage",
+                    "<red>Usage: <click:suggest_command:\"/group \"><hover:show_text:\"Click to fill in /group\">/group <create|list|mine|members|settings|homes|home|sethome|delhome|tag|colour|switch|join|invite|invites|accept|decline|revoke|leave|chat|send|kick|ban|unban|bans|promote|demote|transfer|rename|privacy|password|listing|disband></hover></click></red>"));
+            upgraded |= upgrade(currentMapping, defaultsMapping, "", Map.of("group.root-usage",
+                    "<red>Usage: <click:suggest_command:\"/group \"><hover:show_text:\"Click to fill in /group\">/group <create|list|mine|members|settings|switch|join|invite|invites|accept|decline|revoke|leave|chat|send|kick|ban|unban|bans|promote|demote|transfer|rename|privacy|password|listing|disband></hover></click></red>"));
+            upgraded |= upgrade(currentMapping, defaultsMapping, "", Map.of("group.root-usage",
+                    "<red>Usage: <click:suggest_command:\"/group \"><hover:show_text:\"Click to fill in /group\">/group <create|list|mine|switch|join|invite|invites|accept|decline|revoke|leave|chat|send|kick|ban|unban|bans|promote|demote|transfer|rename|privacy|password|listing|disband></hover></click></red>"));
+            upgraded |= upgrade(currentMapping, defaultsMapping, "", Map.of("group.root-usage",
+                    "<red>Usage: <click:suggest_command:\"/group \"><hover:show_text:\"Click to fill in /group\">/group <create|list|mine|switch|join|invite|accept|leave|chat|send|kick|promote|demote|transfer|rename|disband></hover></click></red>"));
+        }
+        if (discordFormat != null && file.equals("config.yml")) {
+            upgraded |= addDiscordFormats(yaml, currentMapping, discordFormat);
             int discord = indexOf(currentMapping, "discord");
             if (discord >= 0 && currentMapping.getValue().get(discord).getValueNode() instanceof MappingNode settings) {
                 int guild = indexOf(settings, "guild-id");
@@ -240,14 +301,16 @@ record YamlDefaults(Path path, String contents, boolean changed) {
                 }
             }
         }
-        if (!addMissing(currentMapping, defaultsMapping) && !upgraded) {
+        boolean added = addMissing(currentMapping, defaultsMapping);
+        if (!added && !upgraded && text != null) {
             return new YamlDefaults(path, text, changed);
         }
         return new YamlDefaults(path, serialize(yaml, currentMapping), true);
     }
 
     /** Fill missing templates without restoring or reordering operator-defined channels. */
-    private static boolean addDiscordFormats(Yaml yaml, MappingNode root) throws IOException {
+    private static boolean addDiscordFormats(Yaml yaml, MappingNode root, Function<String, String> discordFormat)
+            throws IOException {
         int index = indexOf(root, "channels");
         if (index < 0 || !(root.getValue().get(index).getValueNode() instanceof SequenceNode channels)) {
             return false;
@@ -268,7 +331,7 @@ record YamlDefaults(Path path, String contents, boolean changed) {
             int scope = indexOf(channel, "scope");
             boolean global = scope >= 0 && channel.getValue().get(scope).getValueNode() instanceof ScalarNode value
                     && "GLOBAL".equalsIgnoreCase(value.getValue());
-            String fields = "discord-format: '" + AppConfig.Channel.defaultDiscordFormat(name.getValue()) + "'\n"
+            String fields = "discord-format: '" + discordFormat.apply(name.getValue()) + "'\n"
                     + "discord-username-format: '" + (global ? "[G] " : "") + "<name>'\n"
                     + "discord-message-format: '<message>'";
             var additions = mapping(yaml.compose(new StringReader(fields)), "Discord formats");
@@ -287,16 +350,16 @@ record YamlDefaults(Path path, String contents, boolean changed) {
 
     /** Starts the comments above {@code key} with a blank line, unless they already do. */
     private static void separate(Node key) {
-        java.util.List<CommentLine> comments = key.getBlockComments() == null
-                ? new java.util.ArrayList<>() : new java.util.ArrayList<>(key.getBlockComments());
+        List<CommentLine> comments = key.getBlockComments() == null
+                ? new ArrayList<>() : new ArrayList<>(key.getBlockComments());
         if (comments.isEmpty() || comments.getFirst().getCommentType() != CommentType.BLANK_LINE) {
             comments.addFirst(new CommentLine(null, null, "", CommentType.BLANK_LINE));
         }
         key.setBlockComments(comments);
     }
 
-    private static String bundled(String file) throws IOException {
-        try (var resource = YamlDefaults.class.getResourceAsStream("/" + file)) {
+    static String bundled(String file) throws IOException {
+        try (var resource = YamlDefaults.class.getResourceAsStream(file)) {
             if (resource == null) {
                 throw new IOException("Missing bundled " + file);
             }
@@ -304,9 +367,10 @@ record YamlDefaults(Path path, String contents, boolean changed) {
         }
     }
 
-    private static Yaml yaml() {
+    static Yaml yaml() {
         LoaderOptions loader = new LoaderOptions();
         loader.setProcessComments(true);
+        loader.setAllowDuplicateKeys(false);
         DumperOptions dumper = new DumperOptions();
         dumper.setProcessComments(true);
         dumper.setIndent(2);
@@ -314,14 +378,14 @@ record YamlDefaults(Path path, String contents, boolean changed) {
         return new Yaml(new SafeConstructor(loader), new Representer(dumper), dumper, loader);
     }
 
-    private static MappingNode mapping(Node node, String file) throws IOException {
+    static MappingNode mapping(Node node, String file) throws IOException {
         if (node instanceof MappingNode mapping) {
             return mapping;
         }
         throw new IOException(file + " must contain a mapping");
     }
 
-    private static String serialize(Yaml yaml, MappingNode root) {
+    static String serialize(Yaml yaml, MappingNode root) {
         StringWriter updated = new StringWriter();
         yaml.serialize(root, updated);
         return updated.toString();
@@ -357,11 +421,11 @@ record YamlDefaults(Path path, String contents, boolean changed) {
                 changed |= upgrade(nested, additions, path + ".", superseded);
             } else if (tuple.getValueNode() instanceof ScalarNode scalar && replacement instanceof ScalarNode
                     && scalar.getValue().equals(superseded.get(path))) {
-                tuples.set(index, new NodeTuple(tuple.getKeyNode(), replacement));
+                replaceValue(tuples, index, replacement);
                 changed = true;
             } else if (tuple.getValueNode() instanceof SequenceNode sequence && replacement instanceof SequenceNode
                     && superseded.containsKey(path) && superseded.get(path).equals(plainList(sequence))) {
-                tuples.set(index, new NodeTuple(tuple.getKeyNode(), replacement));
+                replaceValue(tuples, index, replacement);
                 changed = true;
             }
         }
@@ -370,7 +434,7 @@ record YamlDefaults(Path path, String contents, boolean changed) {
 
     /** Writes a list of plain values as {@code [a, b, c]}, or returns null when it holds anything else. */
     private static String plainList(SequenceNode sequence) {
-        var values = new java.util.ArrayList<String>();
+        var values = new ArrayList<String>();
         for (Node item : sequence.getValue()) {
             if (!(item instanceof ScalarNode scalar)) {
                 return null;
@@ -380,35 +444,116 @@ record YamlDefaults(Path path, String contents, boolean changed) {
         return "[" + String.join(", ", values) + "]";
     }
 
+    static void replaceValue(List<NodeTuple> tuples, int index, Node replacement) {
+        NodeTuple tuple = tuples.get(index);
+        Node old = tuple.getValueNode();
+        replacement.setInLineComments(old.getInLineComments());
+        replacement.setBlockComments(old.getBlockComments());
+        replacement.setEndComments(old.getEndComments());
+        tuples.set(index, new NodeTuple(tuple.getKeyNode(), replacement));
+    }
+
+    /** Insert each run after its preceding sibling, or before the first known sibling for a missing prefix.
+     * Never sort the operator's entries or repopulate lists and free-form maps. */
     private static boolean addMissing(MappingNode current, MappingNode defaults) throws IOException {
-        Map<String, Node> values = new LinkedHashMap<>();
-        for (NodeTuple tuple : current.getValue()) {
-            String key = key(tuple);
-            if (values.putIfAbsent(key, tuple.getValueNode()) != null) {
-                throw new IOException("Duplicate YAML key " + key);
+        var tuples = current.getValue();
+        Map<String, NodeTuple> existing = new LinkedHashMap<>();
+        for (NodeTuple tuple : tuples) {
+            if (existing.putIfAbsent(key(tuple), tuple) != null) {
+                throw new IOException("Duplicate YAML key " + key(tuple));
             }
         }
         boolean changed = false;
+        NodeTuple previous = null;
+        var missing = new ArrayList<NodeTuple>();
         for (NodeTuple tuple : defaults.getValue()) {
-            Node existing = values.get(key(tuple));
-            if (existing == null) {
-                current.getValue().add(tuple);
+            NodeTuple found = existing.get(key(tuple));
+            if (found == null) {
+                missing.add(tuple);
+                continue;
+            }
+            if (!missing.isEmpty()) {
+                int position = previous == null ? tuples.indexOf(found) : tuples.indexOf(previous) + 1;
+                if (position < tuples.size() && tuples.get(position) == found) {
+                    reclaimComments(missing, found.getKeyNode());
+                }
+                tuples.addAll(position, missing);
+                missing.clear();
                 changed = true;
-            } else if (existing instanceof MappingNode nested && tuple.getValueNode() instanceof MappingNode additions) {
+            }
+            previous = found;
+            if (found.getValueNode() instanceof MappingNode nested
+                    && tuple.getValueNode() instanceof MappingNode additions) {
                 changed |= addMissing(nested, additions);
             }
+        }
+        if (!missing.isEmpty()) {
+            tuples.addAll(previous == null ? tuples.size() : tuples.indexOf(previous) + 1, missing);
+            changed = true;
+        }
+        if (changed && current.getFlowStyle() == DumperOptions.FlowStyle.FLOW) {
+            expand(current);
         }
         return changed;
     }
 
-    private static String key(NodeTuple tuple) throws IOException {
+    /** Deleting just the key leaves its comments attached to the next key. Only reclaim a verbatim prefix. */
+    private static void reclaimComments(List<NodeTuple> missing, Node next) {
+        var comments = next.getBlockComments();
+        if (comments == null || comments.isEmpty()) {
+            return;
+        }
+        int offset = 0;
+        for (NodeTuple tuple : missing) {
+            var bundled = tuple.getKeyNode().getBlockComments();
+            if (bundled == null || bundled.isEmpty()) {
+                continue;
+            }
+            int start = offset;
+            for (var line : bundled) {
+                if (offset == comments.size() || line.getCommentType() != comments.get(offset).getCommentType()
+                        || !line.getValue().equals(comments.get(offset).getValue())) {
+                    offset = start;
+                    break;
+                }
+                offset++;
+            }
+            if (offset == start) {
+                break;
+            }
+        }
+        if (offset > 0) {
+            next.setBlockComments(new ArrayList<>(comments.subList(offset, comments.size())));
+        }
+    }
+
+    /** A block mapping cannot carry a trailing inline comment. Keep it above the first entry. */
+    private static void expand(MappingNode current) {
+        current.setFlowStyle(DumperOptions.FlowStyle.BLOCK);
+        var trailing = current.getInLineComments();
+        if (trailing == null || trailing.isEmpty()) {
+            return;
+        }
+        Node first = current.getValue().getFirst().getKeyNode();
+        var comments = new ArrayList<CommentLine>();
+        for (var comment : trailing) {
+            comments.add(new CommentLine(null, null, comment.getValue(), CommentType.BLOCK));
+        }
+        if (first.getBlockComments() != null) {
+            comments.addAll(first.getBlockComments());
+        }
+        first.setBlockComments(comments);
+        current.setInLineComments(null);
+    }
+
+    static String key(NodeTuple tuple) throws IOException {
         if (tuple.getKeyNode() instanceof ScalarNode scalar) {
             return scalar.getValue();
         }
         throw new IOException("Configuration requires scalar YAML keys");
     }
 
-    void saveIfChanged() throws IOException {
+    public void saveIfChanged() throws IOException {
         if (!changed) {
             return;
         }

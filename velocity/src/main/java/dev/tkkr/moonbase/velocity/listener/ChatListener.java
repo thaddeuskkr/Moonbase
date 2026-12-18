@@ -36,8 +36,9 @@ public final class ChatListener {
         Player player = event.getPlayer();
         String message = event.getResult().getMessage().orElse(event.getMessage());
         String activeChannel = states.activeChannel(player.getUniqueId());
-        var decisionStage = GroupChannels.groupId(activeChannel).isPresent()
-                ? chat.interceptGroup(player, message)
+        var groupId = GroupChannels.groupId(activeChannel);
+        var decisionStage = groupId.isPresent()
+                ? chat.interceptGroup(player, groupId.get(), message)
                 : chat.interceptChannel(player, activeChannel, message);
         CompletableFuture<Void> completion = decisionStage.handle((decision, error) -> {
                     if (error != null) {

@@ -28,7 +28,15 @@ import java.util.TreeSet;
  */
 public record BackendSettings(String prefix, boolean utilitiesEnabled, Map<String, String> messages,
                               Set<String> vanillaOverrides, UtilitySettings utilities, Announcements announcements,
-                              CommandRestrictions commands, CommandAliases aliases, boolean relayDeaths) {
+                              CommandRestrictions commands, CommandAliases aliases, boolean relayDeaths,
+                              boolean relayAdvancements) {
+    public BackendSettings(String prefix, boolean utilitiesEnabled, Map<String, String> messages,
+                           Set<String> vanillaOverrides, UtilitySettings utilities, Announcements announcements,
+                           CommandRestrictions commands, CommandAliases aliases, boolean relayDeaths) {
+        this(prefix, utilitiesEnabled, messages, vanillaOverrides, utilities, announcements, commands, aliases,
+                relayDeaths, false);
+    }
+
     public static final int MAX_BYTES = 64 * 1024;
     public static final BackendSettings UNAVAILABLE = new BackendSettings("", false, Map.of());
 
@@ -87,6 +95,9 @@ public record BackendSettings(String prefix, boolean utilitiesEnabled, Map<Strin
         if (relayDeaths) {
             values.setProperty("relay-deaths", "true");
         }
+        if (relayAdvancements) {
+            values.setProperty("relay-advancements", "true");
+        }
         utilities.write(values);
         commands.write(values);
         aliases.write(values);
@@ -107,6 +118,10 @@ public record BackendSettings(String prefix, boolean utilitiesEnabled, Map<Strin
     public static BackendSettings decode(byte[] bytes) throws IOException {
         Properties values = new Properties();
         values.load(new InputStreamReader(new ByteArrayInputStream(bytes), StandardCharsets.UTF_8));
+        return fromProperties(values);
+    }
+
+    public static BackendSettings fromProperties(Properties values) throws IOException {
         String prefix = values.getProperty("prefix");
         String utilities = values.getProperty("utilities-enabled");
         if (prefix == null || !("true".equals(utilities) || "false".equals(utilities))) {
@@ -127,7 +142,8 @@ public record BackendSettings(String prefix, boolean utilitiesEnabled, Map<Strin
         try {
             return new BackendSettings(prefix, Boolean.parseBoolean(utilities), messages, overrides,
                     UtilitySettings.read(values), Announcements.read(values), CommandRestrictions.read(values),
-                    CommandAliases.read(values), Boolean.parseBoolean(values.getProperty("relay-deaths")));
+                    CommandAliases.read(values), Boolean.parseBoolean(values.getProperty("relay-deaths")),
+                    Boolean.parseBoolean(values.getProperty("relay-advancements")));
         } catch (IllegalArgumentException malformed) {
             throw new IOException("Invalid backend configuration: " + malformed.getMessage(), malformed);
         }

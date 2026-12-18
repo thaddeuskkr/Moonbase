@@ -49,6 +49,10 @@ import static org.junit.jupiter.api.Assertions.*;
 class DiscordIntegrationTest {
     @TempDir java.nio.file.Path directory;
 
+    private static DiscordCommand.Context context(ProxyServer proxy) {
+        return new DiscordCommand.Context(proxy, p -> false, null, null, null, null, null);
+    }
+
     private DiscordSettings settings() throws Exception {
         var config = new ConfigLoader().load(directory);
         var settings = config.discord;
@@ -192,6 +196,7 @@ class DiscordIntegrationTest {
                     smp:
                       servers: [lobby, survival]
                       channels: []
+                      advancements: true
                       webhook-url: 'https://discord.com/api/webhooks/12345/fake'
                     quiet:
                       servers: [lobby, build]
@@ -219,8 +224,17 @@ class DiscordIntegrationTest {
         try (var bridge = new DiscordIntegration(null, null, p -> hidden.get(), LoggerFactory.getLogger(getClass()))) {
             bridge.configure(config.discord, (name, endpoint) ->
                     URI.create("http://127.0.0.1:" + server.getAddress().getPort()));
+            assertTrue(config.discord.relayAdvancements("LOBBY"));
+            assertFalse(config.discord.relayAdvancements("build"));
+            bridge.advancement(lobby, "hidden");
             bridge.death(lobby, "hidden");
             hidden.set(false);
+            bridge.advancement(build, "wrong backend");
+            bridge.advancement(lobby, "Alex accomplished @everyone");
+            var advancement = posts.poll(5, TimeUnit.SECONDS);
+            assertNotNull(advancement);
+            assertEquals("🏆 Alex accomplished @everyone", advancement.get("content").asText());
+            assertEquals("[]", advancement.at("/allowed_mentions/parse").toString());
             bridge.death(build, "wrong backend");
             bridge.death(lobby, " ");
             bridge.death(lobby, "Alex was slain using @everyone <name>");
@@ -518,7 +532,7 @@ class DiscordIntegrationTest {
         var loader = new ConfigLoader();
         fields.put("getGuild", guild("223456789012345678"));
         var config = routed(true);
-        assertEquals("Players online · 0", command.reply(interaction, config, proxy, p -> false).getTitle());
+        assertEquals("Players online · 0", command.reply(interaction, config, context(proxy)).getTitle());
 
         var file = directory.resolve("config.yml");
         java.nio.file.Files.writeString(file, """
@@ -534,13 +548,13 @@ class DiscordIntegrationTest {
                 """);
         config = loader.load(directory).discord;
         // No proxy is available to denied callers, so even attempting a roster lookup fails the test.
-        assertEquals("Access denied", command.reply(interaction, config, null, null).getTitle());
+        assertEquals("Access denied", command.reply(interaction, config, null).getTitle());
         var unrelated = stub(Role.class, Map.of("getId", "323456789012345678"));
         fields.put("getMember", stub(Member.class, Map.of("getRoles", List.of(unrelated))));
-        assertEquals("Access denied", command.reply(interaction, config, null, null).getTitle());
+        assertEquals("Access denied", command.reply(interaction, config, null).getTitle());
         var matching = stub(Role.class, Map.of("getId", "223456789012345678"));
         fields.put("getMember", stub(Member.class, Map.of("getRoles", List.of(unrelated, matching))));
-        assertEquals("Players online · 0", command.reply(interaction, config, proxy, p -> false).getTitle());
+        assertEquals("Players online · 0", command.reply(interaction, config, context(proxy)).getTitle());
 
         for (String rule : List.of("lisst: ['123456789012345678']", "list: []", "list: [staff]", "list: null")) {
             java.nio.file.Files.writeString(file, "discord:\n  command-roles:\n    " + rule + "\n");
@@ -618,17 +632,111 @@ class DiscordIntegrationTest {
         var interaction = stub(SlashCommandInteraction.class, fields);
         var command = DiscordCommand.LIST;
         fields.put("getGuild", guild("223456789012345678"));
-        var first = command.reply(interaction, config, proxy, p -> false);
+        var first = command.reply(interaction, config, context(proxy));
         assertEquals(1, first.getFields().size());
         assertEquals("`Alice`", first.getFields().getFirst().getValue());
         fields.put("getGuild", guild("323456789012345678"));
-        var second = command.reply(interaction, config, proxy, p -> false);
+        var second = command.reply(interaction, config, context(proxy));
         assertEquals(1, second.getFields().size());
         assertEquals("`Bob`", second.getFields().getFirst().getValue());
         assertEquals(Set.of("lobby", "build"),
                 DiscordBot.linkedServers(config, guild("223456789012345678", "323456789012345678")));
         fields.put("getGuild", guild("923456789012345678"));
-        assertEquals("Access denied", command.reply(interaction, config, null, null).getTitle());
+        assertEquals("Access denied", command.reply(interaction, config, null).getTitle());
+    }
+
+    @Test
+    void accountsRequireFreshCodesAndDoNotReplaceEitherIdentity() throws Exception {
+        var file = directory.resolve("discord.properties");
+        var clock = java.time.Clock.systemUTC();
+        var state = new DiscordState(file, clock);
+        var alex = stub(Player.class, Map.of("getUniqueId", UUID.randomUUID(), "isActive", true));
+        var bob = stub(Player.class, Map.of("getUniqueId", UUID.randomUUID(), "isActive", true));
+        String expired = state.issue(alex);
+        String code = state.issue(alex);
+        assertNotEquals(expired, code);
+        assertNull(state.link(expired, "123", p -> true));
+        assertNull(state.link(code, "123", p -> false));
+        assertSame(alex, state.link(code, "123", p -> true));
+        assertNull(state.issue(alex));
+        assertNull(state.link(code, "456", p -> true));
+        assertNull(state.link(state.issue(bob), "123", p -> true));
+        state.board("channel", "message");
+        assertFalse(java.nio.file.Files.readString(file).contains(code));
+
+        var reopened = new DiscordState(file, clock);
+        assertEquals(alex.getUniqueId(), reopened.minecraft("123"));
+        assertEquals("123", reopened.account(alex.getUniqueId()));
+        assertEquals("message", reopened.board("channel"));
+        reopened.unlink("123");
+        assertNull(new DiscordState(file, clock).account(alex.getUniqueId()));
+        String cancelled = reopened.issue(alex);
+        reopened.unlink(alex.getUniqueId());
+        assertNull(reopened.link(cancelled, "123", p -> true));
+        var offline = stub(Player.class, Map.of("getUniqueId", UUID.randomUUID(), "isActive", false));
+        assertNull(reopened.link(reopened.issue(offline), "123", p -> true));
+    }
+
+    @Test
+    void statusChannelIsSeparateFromCommandAccessAndFollowsOnlyItsRoute() throws Exception {
+        var file = directory.resolve("config.yml");
+        String yaml = """
+                discord:
+                  bot-enabled: true
+                  bot-token: fake
+                  routes:
+                    smp:
+                      servers: [Lobby]
+                      status-channel: '123456789012345678'
+                    creative:
+                      servers: [creative]
+                      command-channels: ['223456789012345678']
+                """;
+        java.nio.file.Files.writeString(file, yaml);
+        var config = new ConfigLoader().load(directory).discord;
+        assertEquals(Map.of("123456789012345678", Set.of("lobby")), config.statusChannels());
+        assertTrue(DiscordBot.linkedServers(config, guild("123456789012345678")).isEmpty());
+        java.nio.file.Files.writeString(file, yaml.replace("command-channels: ['223456789012345678']",
+                "status-channel: '123456789012345678'"));
+        assertThrows(IllegalArgumentException.class, () -> new ConfigLoader().load(directory));
+
+        var lobby = new ServerInfo("lobby", new InetSocketAddress(25565));
+        var creative = new ServerInfo("creative", new InetSocketAddress(25566));
+        var proxy = stub(ProxyServer.class, Map.of("getAllPlayers", List.of(
+                player("Alice", lobby), player("Hidden", lobby), player("Bob", creative))));
+        var monitor = new DiscordStatus(proxy, p -> p.getUsername().equals("Hidden"), LoggerFactory.getLogger(getClass()));
+        var changes = new java.util.ArrayList<String>();
+        java.util.function.BiConsumer<String, Boolean> changed = (server, online) -> changes.add(server + online);
+        monitor.record(Map.of("lobby", true, "creative", true), changed);
+        var embed = monitor.embed(Set.of("lobby"));
+        assertTrue(embed.getDescription().contains("1 online"));
+        assertFalse(embed.getDescription().contains("creative"));
+        monitor.record(Map.of("lobby", false), changed);
+        assertTrue(changes.isEmpty());
+        monitor.record(Map.of("lobby", false), changed);
+        assertTrue(monitor.embed(Set.of("lobby")).getDescription().contains("Unreachable"));
+        monitor.record(Map.of("lobby", false), changed);
+        monitor.record(Map.of("lobby", true), changed);
+        assertEquals(List.of("lobbyfalse", "lobbytrue"), changes);
+    }
+
+    @Test
+    void profileAndPlaytimeNeverRevealOtherServersOrTheirTotals() {
+        var view = new dev.tkkr.moonbase.utility.PlayerActivity.View(UUID.randomUUID(), "Alex", "staff",
+                Instant.EPOCH, false, Map.of("Lobby", 20_000L, "lobby", 40_000L, "staff", 9_000_000L), false, null);
+        for (var command : List.of(DiscordCommand.PROFILE, DiscordCommand.PLAYTIME)) {
+            var embed = command.describe(view, Set.of("lobby"), null, null);
+            assertEquals("1m 0s", embed.getFields().getFirst().getValue());
+            assertFalse(embed.toData().toString().contains("staff"));
+            if (command == DiscordCommand.PLAYTIME) {
+                assertEquals(1, embed.getDescription().lines().count());
+                assertTrue(embed.getDescription().contains("1m 0s"));
+            }
+            assertEquals("Player unavailable", command.describe(view, Set.of("other"), null, null).getTitle());
+        }
+        for (var command : DiscordCommand.values()) {
+            assertEquals(command.key, command.definition().getName());
+        }
     }
 
     private static Player player(String name, ServerInfo info) {

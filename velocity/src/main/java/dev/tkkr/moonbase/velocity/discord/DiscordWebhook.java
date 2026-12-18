@@ -51,6 +51,11 @@ final class DiscordWebhook implements AutoCloseable {
         enqueue(new Post(render(username, message, 80), null, render(text, message, 2000), List.of()));
     }
 
+    void notice(String player, String server, String message, String format, DiscordSettings settings) {
+        enqueue(new Post(render(settings.presenceUsernameFormat, player, server, "", message, 80, ""), null,
+                render(format, player, server, "", message, 2000, ""), List.of()));
+    }
+
     void death(String victim, String server, String message, DiscordSettings settings) {
         enqueue(new Post(render(settings.deathUsernameFormat, victim, server, "", message, 80, ""), null,
                 render(settings.deathMessageFormat, victim, server, "", message, 2000, ""), List.of()));

@@ -1,4 +1,4 @@
-package dev.tkkr.moonbase.neoforge.mixin;
+package dev.tkkr.moonbase.minecraft.forwarding.mixin;
 
 import net.minecraft.network.Connection;
 import org.spongepowered.asm.mixin.Mixin;
