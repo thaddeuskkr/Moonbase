@@ -306,6 +306,12 @@ Two simulated offline-mode players on standalone Paper 26.3 build 273 and Veloci
 
 The Velocity run also checked presence across reconnects, Friends-only direct messages before and after removal, setting a password on a public group, joining a hidden group by name and removing the password. MariaDB tests exercised simultaneous opposite requests and migration of one-way contacts. The tests used protocol clients and did not verify graphical rendering.
 
+### Fabric forwarding with Floodgate
+
+Floodgate can consume the hello packet before Moonbase sees it. Keep the Fabric `QUERY_START` fallback registered even with early send enabled. Only replay a hello that Moonbase intercepted. A prefilled profile still needs a verified Velocity reply before permission lookups.
+
+Offline-mode Velocity 4.4.1 with Floodgate b143 and PROXY protocol verified Java and simulated unlinked Floodgate logins on Fabric 26.3, 26.4 and 26.4.1 with Floodgate b69, b70 and b71 respectively. Both early-send settings produced one forwarding request per login and preserved the Floodgate UUID. On 26.4.1, server switches and standalone logins passed, and linked servers rejected declined requests and mismatched forwarding secrets. These checks used synthetic Floodgate data without a live Geyser client or Microsoft authentication.
+
 ## Publishing
 
 - Set the release version in `gradle.properties` using `projectVersion`. Use a plain major.minor.patch version for new releases so GitHub and Modrinth publish stable releases with a matching `vX.Y.Z` Git tag. Keep the Modrinth loader, game version, dependency, and filename mapping in `gradle/modrinth/targets.json` in sync with the build targets. Paper and Purpur use one Modrinth version when their supported game versions match.

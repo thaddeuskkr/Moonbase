@@ -35,7 +35,7 @@ public final class JoinCache {
         var phase = VanillaPermissionsMod.id("check_permissions");
         ServerLoginConnectionEvents.QUERY_START.addPhaseOrdering(Event.DEFAULT_PHASE, phase);
         ServerLoginConnectionEvents.QUERY_START.register(phase, (handler, server, sender, synchronizer) -> {
-            if (!VelocityForwarding.waitsForForwardedProfile()) {
+            if (!VelocityForwarding.waitsForForwardedProfile(handler)) {
                 var login = (ServerLoginPacketListenerImplAccessor) handler;
                 GameProfile profile = login.getAuthenticatedProfile();
                 if (profile != null) {

@@ -5,6 +5,7 @@ import dev.tkkr.moonbase.fabric.mixin.ForwardedConnection;
 import dev.tkkr.moonbase.minecraft.forwarding.ForwardedProfiles;
 import io.netty.buffer.Unpooled;
 import me.drex.vanillapermissions.util.JoinCache;
+import net.fabricmc.fabric.api.networking.v1.LoginPacketSender;
 import net.fabricmc.fabric.api.networking.v1.ServerLoginConnectionEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerLoginNetworking;
 import net.fabricmc.fabric.impl.networking.PacketListenerExtensions;
@@ -15,7 +16,6 @@ import net.minecraft.network.protocol.login.ServerboundHelloPacket;
 import net.minecraft.server.network.ServerLoginPacketListenerImpl;
 
 import java.net.InetSocketAddress;
-import java.util.concurrent.CompletableFuture;
 
 /** Velocity modern forwarding, adapted from OKTW-Network/FabricProxy-Lite (MIT). */
 public final class VelocityForwarding {
@@ -29,10 +29,8 @@ public final class VelocityForwarding {
         if (!settings.enabled()) {
             return;
         }
-        if (!settings.earlySend()) {
-            ServerLoginConnectionEvents.QUERY_START.register((login, server, sender, synchronizer) ->
-                    sender.sendPacket(ForwardedProfiles.CHANNEL, query()));
-        }
+        ServerLoginConnectionEvents.QUERY_START.register((login, server, sender, synchronizer) ->
+                startQuery((ForwardedLogin) login, sender, synchronizer));
         ServerLoginNetworking.registerGlobalReceiver(ForwardedProfiles.CHANNEL, (server, login, understood, buffer, synchronizer, sender) -> {
             if (!understood) {
                 login.disconnect(Component.literal(settings.disconnectMessage()));
@@ -40,28 +38,27 @@ public final class VelocityForwarding {
             }
             try {
                 ForwardedProfiles.ForwardedPlayer player = ForwardedProfiles.decode(buffer, settings.secret());
-                var ready = server.submit(() -> {
+                synchronizer.waitFor(server.submit(() -> {
                     ForwardedLogin access = (ForwardedLogin) login;
                     var connection = access.moonbase$connection();
                     if (!connection.isConnected()) {
-                        return null;
+                        return;
                     }
                     if (!(connection.getRemoteAddress() instanceof InetSocketAddress original)) {
                         login.disconnect(Component.literal("Unable to verify the forwarded connection."));
-                        return null;
+                        return;
                     }
                     ((ForwardedConnection) connection)
                             .moonbase$setAddress(new InetSocketAddress(player.address(), original.getPort()));
                     GameProfile profile = player.profile();
                     access.moonbase$setProfile(profile);
-                    if (settings.earlySend()) {
+                    var forwarding = access.moonbase$forwarding();
+                    if (forwarding.resumeHello()) {
                         login.handleHello(new ServerboundHelloPacket(profile.name(), profile.id()));
                         access.moonbase$setProfile(profile);
                     }
-                    return connection;
-                });
-                synchronizer.waitFor(ready.thenCompose(connection -> connection == null || settings.earlySend()
-                        ? CompletableFuture.completedFuture(null) : JoinCache.cache(player.profile(), connection)));
+                    forwarding.verified.complete(profile);
+                }));
             } catch (RuntimeException malformed) {
                 login.disconnect(Component.literal("Unable to verify forwarding from Velocity."));
             }
@@ -76,8 +73,19 @@ public final class VelocityForwarding {
         return enabled() && settings.messageChain();
     }
 
-    public static boolean waitsForForwardedProfile() {
-        return enabled() && !settings.earlySend();
+    static void startQuery(ForwardedLogin login, LoginPacketSender sender,
+                           ServerLoginNetworking.LoginSynchronizer synchronizer) {
+        var connection = login.moonbase$connection();
+        var forwarding = login.moonbase$forwarding();
+        // Floodgate can start verification without passing the hello packet to vanilla.
+        if (!connection.isMemoryConnection() && forwarding.begin(ForwardingQuery.Phase.QUERY_START)) {
+            synchronizer.waitFor(forwarding.verified.thenCompose(profile -> JoinCache.cache(profile, connection)));
+            sender.sendPacket(ForwardedProfiles.CHANNEL, query());
+        }
+    }
+
+    public static boolean waitsForForwardedProfile(ServerLoginPacketListenerImpl login) {
+        return enabled() && ((ForwardedLogin) login).moonbase$forwarding().startedAtQueryStart();
     }
 
     @SuppressWarnings("UnstableApiUsage")
@@ -88,6 +96,9 @@ public final class VelocityForwarding {
         ForwardedLogin access = (ForwardedLogin) login;
         if (access.moonbase$profile() != null || access.moonbase$connection().isMemoryConnection()) {
             return false;
+        }
+        if (!access.moonbase$forwarding().begin(ForwardingQuery.Phase.HELLO)) {
+            return true;
         }
         ServerLoginNetworkAddon addon = (ServerLoginNetworkAddon) ((PacketListenerExtensions) login).getAddon();
         access.moonbase$connection().send(addon.createPacket(ForwardedProfiles.CHANNEL, query()));

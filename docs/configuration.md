@@ -77,6 +77,8 @@ Moonbase reads FabricProxy-Lite's `config/FabricProxy-Lite.toml` and its `FABRIC
 | `hackMessageChain` | `FABRIC_PROXY_HACK_MESSAGE_CHAIN` | `false` | Unsigned chat compatibility mode. Leave it off to keep chat signatures |
 | `disconnectMessage` | `FABRIC_PROXY_DISCONNECT_MESSAGE` | `This server requires you to connect with Velocity.` | Shown to players who connect directly |
 
+You can keep Floodgate installed on Fabric with either `hackEarlySend` setting. When Floodgate handles the login packet itself, Moonbase requests and verifies the player's profile during Fabric's normal login query phase.
+
 The Fabric jar includes [Vanilla Permissions](https://modrinth.com/mod/vanilla-permissions). Install a Fabric Permissions API provider such as LuckPerms on the backend to grant `minecraft.*` permissions for vanilla commands, selectors, and operator features.
 
 ## Applying changes
