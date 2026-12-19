@@ -219,6 +219,7 @@ public final class NetworkUtilities implements AutoCloseable {
         restrictions = config.commandRestrictions.settings();
         if (!settings.enabled || settings.settings().disabled("afk")) {
             afk.clear();
+            sentPreferences.clear();
         }
     }
 
@@ -236,10 +237,15 @@ public final class NetworkUtilities implements AutoCloseable {
         return (key, fallback, values) -> tell(player, key, fallback, values);
     }
 
+    private void recordInput(Player player) {
+        UUID id = player.getUniqueId();
+        if (afk.input(id, afkMessages(player))) syncPreferences(id);
+    }
+
     @Subscribe
     public void chatActivity(com.velocitypowered.api.event.player.PlayerChatEvent event) {
         Player player = event.getPlayer();
-        afk.input(player.getUniqueId(), afkMessages(player));
+        recordInput(player);
     }
 
     private void sample(ServerConnection connection, String value) {
@@ -260,10 +266,11 @@ public final class NetworkUtilities implements AutoCloseable {
         activity.sample(id, player, connection.getServerInfo().getName(), sample.stats());
         // Restore normal mining when an operator revokes permission, and restore tools on a later grant.
         syncPowerTools(player);
-        syncPreferences(id);
         if (!settings.settings().disabled("afk")) {
-            afk.sample(id, sample.idleMillis(), Gameplay.afkSeconds(states.preferences(id), settings.settings().afkSeconds()), afkMessages(player));
+            afk.sample(id, sample.idleMillis(), Gameplay.afkSeconds(states.preferences(id), settings.settings().afkSeconds()),
+                    afkMessages(player));
         }
+        syncPreferences(id);
     }
 
     public String teleportStatus(Player player) {
@@ -336,7 +343,7 @@ public final class NetworkUtilities implements AutoCloseable {
         }
         String root = root(event.getCommand());
         if (!root.equals("afk") && !root.equals("moonbase:afk")) {
-            afk.input(player.getUniqueId(), afkMessages(player));
+            recordInput(player);
         }
         if (COMMANDS.contains(root) && vanillaName(root) && !allowed(player, root, false)) {
             event.setResult(CommandExecuteEvent.CommandResult.forwardToServer());
@@ -393,7 +400,10 @@ public final class NetworkUtilities implements AutoCloseable {
                     });
                 }
             }
-            case "afk" -> afk.command(player.getUniqueId(), args, afkMessages(player));
+            case "afk" -> {
+                UUID id = player.getUniqueId();
+                if (afk.command(id, args, afkMessages(player))) syncPreferences(id);
+            }
             case "vanish" -> {
                 Boolean requested = UtilityCommands.toggleArgument(args);
                 if (args.length > 0 && requested == null) {
@@ -1118,10 +1128,12 @@ public final class NetworkUtilities implements AutoCloseable {
         // Omit unused trailing flags so older encodings retain their meaning.
         String flags = (states.enabled(id, "deaths") ? "1" : "0") + (states.enabled(id, "advancements") ? "1" : "0");
         boolean textMode = !supportsDialogs(player) || states.enabled(id, "textmode");
-        if (bright || confirm || coordinates || textMode) flags += bright ? "1" : "0";
-        if (confirm || coordinates || textMode) flags += confirm ? "1" : "0";
-        if (coordinates || textMode) flags += coordinates ? "1" : "0";
-        if (textMode) flags += "1";
+        boolean away = afk.away(id);
+        if (bright || confirm || coordinates || textMode || away) flags += bright ? "1" : "0";
+        if (confirm || coordinates || textMode || away) flags += confirm ? "1" : "0";
+        if (coordinates || textMode || away) flags += coordinates ? "1" : "0";
+        if (textMode || away) flags += textMode ? "1" : "0";
+        if (away) flags += "1";
         flags += Gameplay.read(states.preferences(id), key -> key.equals("coordinates")
                 ? allowed(player, "getpos") && !restrictions.hides("moonbase:getpos", List.of("moonbase"), player::hasPermission)
                 : access.hasPermission(player, Gameplay.permission(key), true),
@@ -1490,7 +1502,7 @@ public final class NetworkUtilities implements AutoCloseable {
             tell(player, "no-permission", "<red>You do not have permission to do that.</red>");
             return;
         }
-        afk.input(player.getUniqueId(), afkMessages(player));
+        recordInput(player);
         if (selection.chat()) {
             if (dialogHandler != null) dialogHandler.accept(player, selection);
         } else {

@@ -31,6 +31,7 @@ public final class MinecraftVanish {
     private static final String ADVANCEMENT = "chat.type.advancement.";
     /** Prefix of vanilla's death messages. */
     private static final String DEATH = "death.";
+    private static final Set<UUID> AFK = new HashSet<>();
     /** Concurrent because Plasmo Voice checks visibility from its network threads. */
     private static final Set<UUID> HIDDEN = ConcurrentHashMap.newKeySet();
     /**
@@ -302,13 +303,17 @@ public final class MinecraftVanish {
         return players.stream().filter(player -> !concealed(player.getUUID())).toList();
     }
 
-    /**
-     * Returns the players the sleep count should include: those others can see, or everyone when only vanished players
-     * are in the level, so a vanished player alone can still skip the night.
-     */
+    public static void afkChanged(ServerPlayer player, boolean away) {
+        if (away) AFK.add(player.getUUID());
+        else AFK.remove(player.getUUID());
+        player.level().updateSleepingPlayerList();
+    }
+
+    /** Keep the all-vanished fallback, but never include AFK players in either sleep check. */
     public static List<ServerPlayer> sleepers(List<ServerPlayer> players) {
         List<ServerPlayer> visible = unvanished(players);
-        return visible.isEmpty() ? players : visible;
+        List<ServerPlayer> eligible = visible.isEmpty() ? players : visible;
+        return AFK.isEmpty() ? eligible : eligible.stream().filter(player -> !AFK.contains(player.getUUID())).toList();
     }
 
     /** Marks the player whose tick or action is running, or clears the mark with null. */

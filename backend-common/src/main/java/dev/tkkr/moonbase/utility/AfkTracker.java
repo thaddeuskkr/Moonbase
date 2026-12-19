@@ -20,36 +20,49 @@ public final class AfkTracker {
         return state != null && state.away;
     }
 
-    public void forget(UUID id) {
-        sessions.remove(id);
+    public boolean forget(UUID id) {
+        State previous = sessions.remove(id);
+        return previous != null && previous.away;
+    }
+
+    /** Mirror Velocity's decision without running a second idle timer or repeating its feedback. */
+    boolean linked(UUID id, boolean away) {
+        if (!away) return forget(id);
+        return sessions.putIfAbsent(id, new State(0, true, false)) == null;
     }
 
     public void clear() {
         sessions.clear();
     }
 
-    public void command(UUID id, String[] args, ActivityCommands.Messages messages) {
+    /** Mutations return true only when sleep eligibility changes. */
+    public boolean command(UUID id, String[] args, ActivityCommands.Messages messages) {
         Boolean requested = UtilityCommands.toggleArgument(args);
         if (requested == null && args.length > 0) {
             messages.send("afk-usage", "<red>Usage: /afk [on|off]</red>");
-            return;
+            return false;
         }
+        boolean[] changed = {false};
         State next = sessions.compute(id, (key, previous) -> {
             boolean away = requested != null ? requested : previous == null || !previous.away;
+            changed[0] = away != (previous != null && previous.away);
             return new State(clock.millis(), away, away);
         });
         feedback(next.away, messages);
+        return changed[0];
     }
 
-    public void input(UUID id, ActivityCommands.Messages messages) {
+    public boolean input(UUID id, ActivityCommands.Messages messages) {
         State previous = sessions.put(id, new State(clock.millis(), false, false));
         if (previous != null && previous.away) {
             feedback(false, messages);
+            return true;
         }
+        return false;
     }
 
     /** Use elapsed time rather than a remote timestamp. Allow for delivery jitter around a manual /afk. */
-    public void sample(UUID id, long idleMillis, int timeoutSeconds, ActivityCommands.Messages messages) {
+    public boolean sample(UUID id, long idleMillis, int timeoutSeconds, ActivityCommands.Messages messages) {
         long now = clock.millis();
         boolean[] changed = {false};
         State next = sessions.compute(id, (key, previous) -> {
@@ -65,6 +78,7 @@ public final class AfkTracker {
         if (changed[0]) {
             feedback(next.away, messages);
         }
+        return changed[0];
     }
 
     private static void feedback(boolean away, ActivityCommands.Messages messages) {

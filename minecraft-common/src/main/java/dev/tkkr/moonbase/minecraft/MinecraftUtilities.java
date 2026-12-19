@@ -560,6 +560,11 @@ public final class MinecraftUtilities implements UtilityCommands.Platform<Server
     @Override public UUID id(ServerPlayer player) { return player.getUUID(); }
     @Override public String name(ServerPlayer player) { return player.getGameProfile().name(); }
     @Override
+    public void afkChanged(ServerPlayer player, boolean away) {
+        MinecraftVanish.afkChanged(player, away);
+    }
+
+    @Override
     public long idleMillis(ServerPlayer player) {
         return net.minecraft.util.Util.getMillis() - player.getLastActionTime();
     }

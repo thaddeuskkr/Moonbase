@@ -58,6 +58,7 @@ class UtilityCommandsFeedbackTest {
     private final List<String> brightness = new ArrayList<>();
     private final java.util.Set<Player> vanished = new java.util.HashSet<>();
     private int vanishChanges;
+    private final List<String> sleepChanges = new ArrayList<>();
     private long idleMillis;
     private final MutableClock clock = new MutableClock(Instant.ofEpochMilli(1_000_000));
 
@@ -116,6 +117,45 @@ class UtilityCommandsFeedbackTest {
         commands.execute(alice, "afk", new String[]{"on"});
         commands.disconnected(alice);
         assertTrue(!commands.away(alice.id()));
+    }
+
+    @Test
+    void manualAndAutomaticAfkRefreshSleepOnlyOnTransitions() throws Exception {
+        configure(utilities("afk-seconds", "30"));
+        var commands = commands();
+        idleMillis = 30_000;
+        commands.samplePlayers(null);
+        commands.samplePlayers(null);
+        assertEquals(List.of("Alice:true"), sleepChanges);
+        idleMillis = 0;
+        commands.samplePlayers(null);
+        commands.execute(alice, "afk", new String[]{"on"});
+        commands.execute(alice, "afk", new String[]{"on"});
+        commands.execute(alice, "afk", new String[]{"off"});
+        commands.execute(bob, "afk", new String[0]);
+        configure(utilities("disabled-commands", "afk"));
+        commands.samplePlayers(null);
+        assertEquals(List.of("Alice:true", "Alice:false", "Alice:true", "Alice:false", "Bob:true", "Bob:false"), sleepChanges);
+    }
+
+    @Test
+    void linkedSleepUsesProxyAfkAndKeepsTextModeIndependent() throws Exception {
+        var commands = linkedCommands();
+        assertEquals("", commands.teleportAction(alice, Type.PREFERENCES, "1101001"));
+        assertTrue(commands.away(alice.id()));
+        commands.execute(alice, "bed", new String[0]);
+        assertFalse(dialogs.isEmpty());
+        assertEquals("", commands.teleportAction(alice, Type.PREFERENCES, "1101011"));
+        commands.execute(alice, "bed", new String[0]);
+        assertTrue(clicks.contains("Alice: /moonbase:bed !confirm"));
+        assertNull(commands.teleportAction(alice, Type.PREFERENCES, "1101010"));
+        commands.samplePlayers((player, sample) -> {});
+        assertTrue(commands.away(alice.id()));
+        assertEquals("", commands.teleportAction(alice, Type.PREFERENCES, "11"));
+        assertEquals("", commands.teleportAction(alice, Type.PREFERENCES, "1100001"));
+        commands.disconnected(alice);
+        assertFalse(commands.away(alice.id()));
+        assertEquals(List.of("Alice:true", "Alice:false", "Alice:true", "Alice:false"), sleepChanges);
     }
 
     @Test
@@ -2236,6 +2276,10 @@ class UtilityCommandsFeedbackTest {
                     case "find" -> online.stream().filter(player -> args[0].equals(player.id())
                             || args[0] instanceof String name && name.equalsIgnoreCase(player.name())).findFirst().orElse(null);
                     case "players" -> List.copyOf(online);
+                    case "afkChanged" -> {
+                        sleepChanges.add(((Player) args[0]).name() + ":" + args[1]);
+                        yield null;
+                    }
                     case "idleMillis" -> args[0] == alice ? idleMillis : 0L;
                     case "gear" -> gear;
                     case "actionBar" -> { actionBars.add((String) args[1]); yield null; }

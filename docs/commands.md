@@ -84,7 +84,7 @@ Each player can have 100 friends, 100 incoming requests and 100 outgoing request
 
 **Gameplay.** Turn on **Private Death Coordinates** to receive your own location in chat when you die. This starts OFF and works independently of public death messages and `/back`. Turning **Power Tools** OFF pauses your bindings so you can mine normally. It shares the saved setting with `/powertooltoggle`.
 
-- **AFK Timeout** opens a slider from 1 to 60 minutes. Choose **Set Timeout** to save or **Use Server Default** to follow the server again. The **Automatic AFK Detection** switch takes precedence. Manual `/afk` still works with detection OFF. The timeout only marks you away.
+- **AFK Timeout** opens a slider from 1 to 60 minutes. Choose **Set Timeout** to save or **Use Server Default** to follow the server again. The **Automatic AFK Detection** switch takes precedence. Manual `/afk` still works with detection OFF. While AFK, you’re left out of the sleep percentage.
 - **Durability Warnings** start OFF. Turn them ON for a private warning when gear in either hand or worn armour reaches the selected percentage remaining. **Durability Threshold** lets you pick 1–50% or reset to 10%. A low item in the same slot won't repeat the warning every tick.
 - **Combat Timer** starts ON. PvP damage starts a countdown above the hotbar for both players. Each hit resets it. Wait for it to end before disconnecting or switching servers. Leaving early causes a normal death, even with the display OFF. If you enable coordinates, both appear together. Servers can disable combat logging or exempt individual players.
 - **Coordinates HUD** starts OFF. Turn it ON to show your block coordinates in the action bar. It shares that space with other action bar messages.
@@ -326,7 +326,7 @@ Shares follow player IDs through renames and home updates. A replacement after d
 
 | Command | Aliases | What it does |
 | --- | --- | --- |
-| `/afk [on\|off]` | — | Set or toggle away status. The server default is five minutes. Change your timeout under **Settings → Gameplay Settings**. Movement, interaction, chat, other commands, switching servers or reconnecting clear it. AFK time counts. |
+| `/afk [on\|off]` | — | Set or toggle away status. The server default is five minutes. Change your timeout under **Settings → Gameplay Settings**. Movement, interaction, chat, other commands, switching servers or reconnecting clear it. Manual and automatic AFK both exclude you from the sleep percentage. AFK time still counts toward playtime. |
 | `/profile [player]` | — | Open your card or a known player's. Online cards show AFK status and available counters from the current backend, refreshed about every three seconds. Offline cards use the most recent saved public counters. |
 | `/playtime [player] [server]` | — | Show lifetime and per-server time plus UTC day, week and month totals. A server filter requires the player first, even for yourself. Example `/playtime Alex survival`. |
 | `/playtimetop [server] [page]` | `/ptop` | Rank everyone and see your own rank. One number means a page. Substitute `-today`, `-week` or `-month` for the server to rank across the network, e.g. `/ptop -week 2`. |

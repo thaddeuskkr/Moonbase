@@ -212,6 +212,41 @@ class VanishTabListTest {
     }
 
     @Test
+    void afkPlayersNeitherRaiseTheThresholdNorSupplySleepers() {
+        var level = mock(ServerLevel.class);
+        var players = java.util.stream.Stream.generate(() -> mock(ServerPlayer.class)).limit(4).toList();
+        for (var player : players) {
+            when(player.getUUID()).thenReturn(UUID.randomUUID());
+            when(player.level()).thenReturn(level);
+        }
+        var away = players.getFirst();
+        when(away.isSleeping()).thenReturn(true);
+        when(away.isSleepingLongEnough()).thenReturn(true);
+        when(players.get(1).isSleeping()).thenReturn(true);
+        when(players.get(1).isSleepingLongEnough()).thenReturn(true);
+        var sleep = new net.minecraft.server.players.SleepStatus();
+        doAnswer(call -> {
+            sleep.update(players);
+            return null;
+        }).when(level).updateSleepingPlayerList();
+        try {
+            MinecraftVanish.afkChanged(away, true);
+            assertEquals(3, sleep.sleepersNeeded(100));
+            assertEquals(2, sleep.sleepersNeeded(50));
+            assertEquals(1, sleep.amountSleeping());
+            assertFalse(sleep.areEnoughDeepSleeping(50, players));
+            assertEquals(List.of(), MinecraftVanish.sleepers(List.of(away)));
+            MinecraftVanish.afkChanged(players.getLast(), true);
+            assertTrue(sleep.areEnoughDeepSleeping(50, players));
+        } finally {
+            MinecraftVanish.afkChanged(away, false);
+            MinecraftVanish.afkChanged(players.getLast(), false);
+        }
+        assertEquals(4, sleep.sleepersNeeded(100));
+        assertEquals(2, sleep.amountSleeping());
+    }
+
+    @Test
     void arrivingPlayerStaysHiddenUntilTheProxyAnswers() {
         var viewer = mock(ServerPlayer.class);
         var arriving = mock(ServerPlayer.class);

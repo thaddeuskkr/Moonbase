@@ -123,7 +123,7 @@ Edit the `utilities` section of `config.yml` on Velocity for a linked network or
 | `motd`, `rules` | a welcome line, none | MiniMessage lines for `/motd` and `/rules`. `<name>` is the player's name |
 | `motd-on-join` | `false` | Show the motd when a player joins the network or a standalone server |
 | `timezone` | `UTC` | Display zone for activity and mail. Use a zone ID such as `Asia/Singapore` or `America/New_York`. Daylight saving changes apply automatically. Playtime periods stay on UTC. |
-| `afk-seconds` | `300` | Default seconds of inactivity before automatic AFK, from 0 to 86400. Players can pick 1–60 minutes in Gameplay settings. Zero disables automatic detection and personal overrides, keeping manual `/afk` only. Add `afk` to `disabled-commands` to disable both. |
+| `afk-seconds` | `300` | Default seconds of inactivity before automatic AFK, from 0 to 86400. Players can pick 1–60 minutes in Gameplay settings. Zero disables automatic detection and personal overrides, keeping manual `/afk` only. Add `afk` to `disabled-commands` to disable both. The `players_sleeping_percentage` rule excludes manual and automatic AFK players. With four players, one AFK and a 50% rule, two of the three active players must sleep. |
 | `combat-log-seconds` | `15` | Each PvP hit that deals health damage resets both players’ timers. Set 1–3600 seconds, or 0 to disable. Leaving the backend during the countdown causes a normal death under that world's inventory and drop rules. This includes server switches, kicks and lost connections. Stopping the backend clears timers. |
 | `playtime-top-page-size` | `10` | Players on each `/playtimetop` page, from 1 to 50 |
 | `mail.max-messages` | `50` | Letters one mailbox holds, from 1 to 500 |

@@ -49,6 +49,7 @@ import org.bukkit.event.Listener;
 import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.inventory.InventoryDragEvent;
 import org.bukkit.event.player.PlayerAdvancementDoneEvent;
+import org.bukkit.event.player.PlayerChangedWorldEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
@@ -932,6 +933,28 @@ final class PaperUtilities implements UtilityCommands.Platform<Player>, Listener
     @Override
     public void mentionSound(Player player) {
         player.playSound(player.getLocation(), "block.note_block.pling", 1f, 1f);
+    }
+
+    @Override
+    public void afkChanged(Player player, boolean away) {
+        updateSleep(player.getWorld(), player.getUniqueId(), away);
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void changedWorld(PlayerChangedWorldEvent event) {
+        UUID id = event.getPlayer().getUniqueId();
+        if (commands.away(id)) {
+            updateSleep(event.getFrom(), id, false);
+            afkChanged(event.getPlayer(), true);
+        }
+    }
+
+    private void updateSleep(org.bukkit.World world, UUID id, boolean away) {
+        try {
+            PaperSleep.change(world, id, away);
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
+            plugin.getLogger().warning("Could not update the AFK sleep count in " + world.getName() + ": " + unavailable);
+        }
     }
 
     @Override

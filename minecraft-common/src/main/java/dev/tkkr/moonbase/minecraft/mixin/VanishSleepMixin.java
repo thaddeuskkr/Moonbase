@@ -11,10 +11,7 @@ import java.util.List;
 
 @Mixin(SleepStatus.class)
 abstract class VanishSleepMixin {
-    /**
-     * Counts only the players others can see, so the sleeping count shown to everyone leaves vanished players out,
-     * unless nobody else is in the level.
-     */
+    /** Apply the same AFK and vanish rules to the displayed count and the actual night skip. */
     @ModifyVariable(method = "update", at = @At("HEAD"), argsOnly = true)
     private List<ServerPlayer> moonbase$countVisible(List<ServerPlayer> players) {
         return MinecraftVanish.sleepers(players);

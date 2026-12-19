@@ -134,6 +134,8 @@ Keep the persisted `PRIVATE` value for hidden password groups. Use `GroupVisibil
 
 Poll the native idle duration and player counters on the game thread every three seconds. Linked backends send signed `PRESENCE` samples on each player's own connection. Velocity accepts only the current player and backend, adds proxy chat and command activity and expires the cached statistics after 15 seconds. Standalone servers decide AFK locally. Save the last public `PlayerStats` with the activity record. Only accept samples from the active session and backend, and keep hidden samples out of public snapshots. `TabAfk` provides `%moonbase_afk%` where TAB runs, leaving LuckPerms and TAB's own formatting intact.
 
+The seventh `PREFERENCES` flag carries Velocity's current AFK state. Upgrade linked jars together. Both manual and automatic changes refresh the level's sleep count. `VanishSleepMixin` and `PaperSleep` exclude AFK players from both `SleepStatus.update` and `areEnoughDeepSleeping`. Paper's sleeping-ignored flag adds a sleeper, so `PaperSleep` temporarily replaces the native tracker while a world has AFK players. Keep the compile-only signatures in `paper-platform/src/sleepApi` out of the jar.
+
 ## Personal settings
 
 `SettingsPanel` handles both authorities. Only accept explicit state changes after checking current permissions, membership or ignore ownership. Staff controls reuse session state. Personal notice overrides and per-group delivery preferences live in social storage. Existing DM, invite and teleport settings keep their own stores. Velocity sends `PREFERENCES` over the authenticated action link on player load, backend switch and settings changes. `MENU` asks the current backend for permitted travel controls. These actions require matching artifacts.
@@ -407,3 +409,7 @@ Two simulated clients on Velocity 4.4.1 with modern forwarding to Paper 26.3 bui
 ### Limbo vanish confirmation
 
 An offline-mode simulated client on Velocity 4.4.1 with modern forwarding reproduced the hidden-login disconnect on Paper 26.3 build 273 without Moonbase. After adding that server to `backend-link.limbo-servers` and reloading, login, both vanish toggles, `/moonbase network` and switches to linked Paper, back to limbo and back to linked Paper passed. The linked server retained its regular status even when listed. A rapid command after the network check returned unknown command. With 500 ms between commands, unvanish on linked Paper passed. This used an unlinked server as a stand-in and did not test a specific limbo implementation or authenticated login.
+
+### AFK and sleeping
+
+Four simulated offline-mode clients on Paper 26.3 build 273, standalone and behind Velocity 4.4.1 with modern forwarding, verified manual and automatic AFK, return and logout. At 50% one sleeper among three active players stayed in bed. The night skipped when another player went AFK. A proxy command restored the returning player's eligibility. Fabric 26.1 through 26.4 tests exercised both native sleep checks. The full build passed. No authenticated or graphical client was tested.

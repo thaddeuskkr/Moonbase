@@ -8,6 +8,11 @@ val paperSources = listOf(
     rootProject.file("placeholder-bridge/src/adventure/java")
 )
 
+// Paper supplies these internal types. Only compile against their sleep-related signatures.
+val sleepApi = sourceSets.create("sleepApi") {
+    java.setSrcDirs(listOf(rootProject.file("paper-platform/src/sleepApi/java")))
+}
+
 sourceSets {
     main {
         java.setSrcDirs(paperSources)
@@ -24,6 +29,7 @@ val paperApiVersion = "26.1.1.build.29-alpha"
 val pluginApiVersion = "26.1.1"
 
 dependencies {
+    compileOnly(sleepApi.output)
     compileOnly("io.papermc.paper:paper-api:$paperApiVersion")
     compileOnly("me.clip:placeholderapi:2.12.3") { isTransitive = false }
     testImplementation("io.papermc.paper:paper-api:$paperApiVersion")

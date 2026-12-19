@@ -133,6 +133,7 @@ public final class UtilityCommands<P> extends UtilityContext<P> {
         Position jump(P player);
         int ping(P player);
         long idleMillis(P player);
+        void afkChanged(P player, boolean away);
         PlayerStats stats(P player);
         int seaLevel(P player);
         int experienceLevel(P player);
@@ -394,8 +395,13 @@ public final class UtilityCommands<P> extends UtilityContext<P> {
                     setFullbright(player, on).toCompletableFuture().join();
                     toggled(player, command, on);
                 }
-                case "afk" -> afk.command(platform.id(player), args, (key, fallback, values) ->
-                        respond(player, key, fallback, values));
+                case "afk" -> {
+                    if (networked) return;
+                    UUID id = platform.id(player);
+                    if (afk.command(id, args, (key, fallback, values) -> respond(player, key, fallback, values))) {
+                        platform.afkChanged(player, away(id));
+                    }
+                }
                 case "ping" -> ping(player, first);
                 case "compass", "depth", "getpos" -> positionInfo(player, command, first);
                 case "itemdb" -> inventory.itemInfo(player, first);
@@ -649,12 +655,15 @@ public final class UtilityCommands<P> extends UtilityContext<P> {
                 }
                 case PREFERENCES -> {
                     String[] parts = value.split(":", -1);
-                    if (!parts[0].matches("[01]{2,3}|[01]{3,5}1")) return null;
+                    if (!parts[0].matches("[01]{2,3}|[01]{3,6}1")) return null;
                     Gameplay options = Gameplay.decode(parts);
                     if (options == null) return null;
-                    linkedPreferences.put(platform.id(player), parts[0]);
-                    linkedGameplay.put(platform.id(player), options);
+                    UUID id = platform.id(player);
+                    linkedPreferences.put(id, parts[0]);
+                    linkedGameplay.put(id, options);
                     if (networked) {
+                        boolean away = parts[0].length() >= 7 && parts[0].charAt(6) == '1';
+                        if (afk.linked(id, away)) platform.afkChanged(player, away);
                         refreshFullbright(player);
                         refreshGameplay(player);
                     }
@@ -676,7 +685,8 @@ public final class UtilityCommands<P> extends UtilityContext<P> {
 
     void confirm(P player, TravelDialogs.Confirmation confirmation) {
         UUID id = platform.id(player);
-        boolean textMode = networked ? linkedPreferences.getOrDefault(id, "").length() == 6
+        String flags = linkedPreferences.getOrDefault(id, "");
+        boolean textMode = networked ? flags.length() >= 6 && flags.charAt(5) == '1'
                 : localPreferences(id).getOrDefault("textmode", false);
         confirm(player, confirmation, textMode);
     }
@@ -806,7 +816,7 @@ public final class UtilityCommands<P> extends UtilityContext<P> {
         UtilitySettings current = utilities();
         boolean sample = settings.get().utilitiesEnabled() && (networked || !current.disabled("afk"));
         if (!sample) {
-            afk.clear();
+            clearAfk();
             if (!settings.get().utilitiesEnabled() && fullbright.isEmpty()) return;
         }
         for (P player : platform.players()) {
@@ -822,8 +832,10 @@ public final class UtilityCommands<P> extends UtilityContext<P> {
             if (networked) {
                 relay.accept(player, new PlayerStats.Sample(idle, platform.stats(player)));
             } else {
-                afk.sample(id, idle, Gameplay.afkSeconds(prefs, current.afkSeconds()),
-                        (key, fallback, values) -> respond(player, key, fallback, values));
+                if (afk.sample(id, idle, Gameplay.afkSeconds(prefs, current.afkSeconds()),
+                        (key, fallback, values) -> respond(player, key, fallback, values))) {
+                    platform.afkChanged(player, away(id));
+                }
             }
         }
     }
@@ -878,7 +890,7 @@ public final class UtilityCommands<P> extends UtilityContext<P> {
         combat.remove(id);
         gameplayEffects.forget(id);
         fullbright.remove(id);
-        afk.forget(id);
+        if (afk.forget(id)) platform.afkChanged(player, false);
         if (activity != null) {
             activity.sample(id, player, "local", platform.stats(player));
             activity.disconnect(id, player);
@@ -905,7 +917,15 @@ public final class UtilityCommands<P> extends UtilityContext<P> {
         }
     }
 
+    private void clearAfk() {
+        for (P player : platform.players()) {
+            if (afk.forget(platform.id(player))) platform.afkChanged(player, false);
+        }
+        afk.clear();
+    }
+
     public void close() {
+        clearAfk();
         combat.clear();
         gameplayEffects.clear();
         for (UUID id : fullbright) {
