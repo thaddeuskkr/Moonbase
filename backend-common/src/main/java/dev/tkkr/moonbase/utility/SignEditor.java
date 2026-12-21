@@ -95,7 +95,7 @@ public final class SignEditor<P> extends UtilityContext<P> {
         var page = new DialogPage("Edit Sign", 1, null).line("Choose a line to change on this side.");
         for (int i = 0; i < 4; i++) {
             String line = edit.target.lines.get(i);
-            String label = line.length() > 30 ? line.substring(0, 29) + "…" : line;
+            String label = TextLimit.ellipsize(line, 30);
             page.action("Line " + (i + 1) + " · " + (line.isEmpty() ? "Empty" : label), line, "sign line " + i);
         }
         return showDialog(player, page.json());

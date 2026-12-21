@@ -134,39 +134,37 @@ class ChatRouterTest {
     }
 
     @Test
-    void appliesSlidingWindowRateLimit() throws Exception {
-        ChatRouter router = router((sender, permission, bypassPermission, containsLink) ->
-                CompletableFuture.completedFuture(AccessDecision.allow("", "")), 1);
+    void slidingWindowExpiresIndividualAttemptsAtTheExactBoundary() {
+        var limiter = new SlidingWindowRateLimiter(2, Duration.ofSeconds(5));
+        assertTrue(limiter.tryAcquire(ALICE, NOW));
+        assertTrue(limiter.tryAcquire(BOB, NOW));
+        assertTrue(limiter.tryAcquire(ALICE, NOW.plusSeconds(2)));
+        assertFalse(limiter.tryAcquire(ALICE, NOW.plusSeconds(4)));
+        assertTrue(limiter.tryAcquire(ALICE, NOW.plusSeconds(5)));
+        assertFalse(limiter.tryAcquire(ALICE, NOW.plusSeconds(5)));
+        assertTrue(limiter.tryAcquire(ALICE, NOW.plusSeconds(7)));
 
-        assertInstanceOf(RouteDecision.Approved.class,
-                router.routeChannel(sender(), "global", "first").toCompletableFuture().join());
-        RouteDecision.Denied denied = assertInstanceOf(RouteDecision.Denied.class,
-                router.routeChannel(sender(), "global", "second").toCompletableFuture().join());
-        assertEquals(DenialReason.RATE_LIMITED, denied.reason());
+        assertTrue(limiter.tryAcquire(BOB, NOW.plusSeconds(10)));
+        assertTrue(limiter.tryAcquire(BOB, NOW.plusSeconds(9)));
+        assertFalse(limiter.tryAcquire(BOB, NOW.plusSeconds(14)));
+        assertTrue(limiter.tryAcquire(BOB, NOW.plusSeconds(15)));
     }
 
     @Test
-    void rateLimitBypassSkipsSlidingWindow() throws Exception {
-        ChatRouter router = router((sender, permission, bypassPermission, containsLink) ->
+    void rateLimitIsSharedAcrossRoutesAllowsBypassAndResetsAtDisconnect() throws Exception {
+        var router = router((sender, permission, bypass, link) ->
                 CompletableFuture.completedFuture(AccessDecision.allow("", "")), 1);
-        SenderContext bypassing = new SenderContext(
+        var bypassing = new SenderContext(
                 ALICE, "Alice", "survival", InetAddress.getLoopbackAddress(), Map.of(), true);
 
         assertInstanceOf(RouteDecision.Approved.class,
-                router.routeChannel(bypassing, "global", "first").toCompletableFuture().join());
+                router.routeLinkedDirect(sender(), BOB, "Bob", "first").toCompletableFuture().join());
+        var denied = assertInstanceOf(RouteDecision.Denied.class,
+                router.routeChannel(sender(), "global", "second").toCompletableFuture().join());
+        assertEquals(DenialReason.RATE_LIMITED, denied.reason());
         assertInstanceOf(RouteDecision.Approved.class,
-                router.routeChannel(bypassing, "global", "second").toCompletableFuture().join());
-    }
-
-    @Test
-    void clearsRateLimitStateWhenAPlayerLeaves() throws Exception {
-        ChatRouter router = router((sender, permission, bypassPermission, containsLink) ->
-                CompletableFuture.completedFuture(AccessDecision.allow("", "")), 1);
-
-        assertInstanceOf(RouteDecision.Approved.class,
-                router.routeChannel(sender(), "global", "first").toCompletableFuture().join());
+                router.routeChannel(bypassing, "global", "bypass").toCompletableFuture().join());
         router.remove(ALICE);
-
         assertInstanceOf(RouteDecision.Approved.class,
                 router.routeChannel(sender(), "global", "after reconnect").toCompletableFuture().join());
     }

@@ -1,5 +1,7 @@
 package dev.tkkr.moonbase.link;
 
+import dev.tkkr.moonbase.utility.TextLimit;
+
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
@@ -73,11 +75,7 @@ public final class BackendActions {
     }
 
     private byte[] notice(UUID player, Type type, String text) {
-        int limit = Math.min(2000, text.length());
-        if (limit > 0 && Character.isHighSurrogate(text.charAt(limit - 1))) {
-            limit--;
-        }
-        return encode(player, new Action(type, text.substring(0, limit)));
+        return encode(player, new Action(type, TextLimit.prefix(text, 2000)));
     }
 
     public byte[] encode(UUID carrier, Action action) {

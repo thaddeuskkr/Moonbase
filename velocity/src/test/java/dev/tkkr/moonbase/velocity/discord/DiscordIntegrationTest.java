@@ -11,9 +11,12 @@ import com.velocitypowered.api.proxy.server.RegisteredServer;
 import com.velocitypowered.api.proxy.server.ServerInfo;
 import dev.tkkr.moonbase.core.model.ApprovedMessage;
 import dev.tkkr.moonbase.core.model.ChannelScope;
+import dev.tkkr.moonbase.core.model.GroupVisibility;
 import dev.tkkr.moonbase.core.model.RouteKind;
 import dev.tkkr.moonbase.core.service.ChannelRegistry;
 import dev.tkkr.moonbase.core.service.MessageTransport;
+import dev.tkkr.moonbase.core.service.RequestAudience;
+import dev.tkkr.moonbase.velocity.state.PlayerStateService;
 import dev.tkkr.moonbase.velocity.service.NetworkMessageService;
 import dev.tkkr.moonbase.link.BackendSettings;
 import dev.tkkr.moonbase.velocity.link.ConfigAuthority;
@@ -518,14 +521,17 @@ class DiscordIntegrationTest {
         assertEquals("lobby (1)", filtered.getFields().getFirst().getName());
         assertEquals("No matching Minecraft servers.",
                 DiscordBot.roster(proxy, config, p -> false, "staff").getDescription());
+        var roster = DiscordBot.render(Map.of("a".repeat(238) + "🌙X", List.of()));
+        assertEquals("a".repeat(238) + "… (0)", roster.getFields().getFirst().getName());
         var large = DiscordBot.render(Map.of("lobby", java.util.Collections.nCopies(500, "Username")));
         assertTrue(large.getFields().getFirst().getValue().endsWith(" more"));
         var many = new java.util.TreeMap<String, List<String>>();
         for (int i = 0; i < 30; i++) {
             many.put("server" + i, List.of());
         }
-        assertEquals(25, DiscordBot.render(many).getFields().size());
-        assertNotNull(DiscordBot.render(many).getFooter());
+        var truncated = DiscordBot.render(many);
+        assertEquals(25, truncated.getFields().size());
+        assertNotNull(truncated.getFooter());
     }
 
     @Test
@@ -722,6 +728,7 @@ class DiscordIntegrationTest {
         assertTrue(reopened.notifications(alex.getUniqueId(), true));
         assertEquals("123", reopened.notifications(alex.getUniqueId()));
         reopened.unlink("123");
+        assertNull(reopened.minecraft("123"));
         assertNull(reopened.notifications(alex.getUniqueId()));
         assertNull(new DiscordState(file, clock).account(alex.getUniqueId()));
         String cancelled = reopened.issue(alex);
@@ -833,11 +840,16 @@ class DiscordIntegrationTest {
         var config = new ConfigLoader().load(directory);
         var repository = new dev.tkkr.moonbase.core.service.InMemorySocialRepository();
         var muted = new AtomicBoolean();
-        var router = new dev.tkkr.moonbase.core.service.ChatRouter(new ChannelRegistry(config.channelDefinitions()),
+        var channels = new ChannelRegistry(config.channelDefinitions());
+        var states = new PlayerStateService(repository, channels, config.defaultChannel, true);
+        repository.createGroup(recipient, "Shared", GroupVisibility.PUBLIC, null).toCompletableFuture().join();
+        states.activate(recipient);
+        states.load(recipient).toCompletableFuture().join();
+        var router = new dev.tkkr.moonbase.core.service.ChatRouter(channels,
                 (s, permission, bypass, link) -> java.util.concurrent.CompletableFuture.completedFuture(muted.get()
                         ? dev.tkkr.moonbase.core.model.AccessDecision.deny(dev.tkkr.moonbase.core.model.DenialReason.MUTED)
                         : dev.tkkr.moonbase.core.model.AccessDecision.allow("", "")),
-                repository, config.policy(), clock, "bypass");
+                states, config.policy(), clock, "bypass");
         var transport = new dev.tkkr.moonbase.core.service.LocalMessageTransport();
         var published = new java.util.ArrayList<ApprovedMessage>();
         transport.start(published::add);
@@ -869,14 +881,18 @@ class DiscordIntegrationTest {
         muted.set(true);
         assertFalse(messages.send(context, servers, sender, "123", "Bob", "muted", false));
         muted.set(false);
-        repository.setIgnoring(recipient, sender, true);
+        states.setIgnoring(recipient, sender, true).toCompletableFuture().join();
         assertFalse(messages.send(context, servers, sender, "123", "Bob", "ignored", false));
-        repository.setIgnoring(recipient, sender, false);
+        states.setIgnoring(recipient, sender, false).toCompletableFuture().join();
+        states.setAudience(recipient, "dmtoggle", RequestAudience.GROUP).toCompletableFuture().join();
+        assertFalse(messages.send(context, servers, sender, "123", "Bob", "unrelated", false));
+        repository.joinGroup(sender, "Shared", null, false, clock.instant()).toCompletableFuture().join();
         assertTrue(messages.send(context, servers, sender, "123", "Bob", "Hello :skull:", false));
         assertEquals(1, published.size());
         assertEquals("[Discord] Hello 💀", published.getFirst().content());
         assertEquals(Set.of(sender, recipient), published.getFirst().recipients());
         connected.set(false);
+        states.remove(recipient);
         assertFalse(messages.send(context, servers, sender, "123", "Bob", "offline", false));
         repository.setDirectMessagesEnabled(recipient, false);
         assertFalse(messages.send(context, servers, sender, "123", "Bob", "private", true));

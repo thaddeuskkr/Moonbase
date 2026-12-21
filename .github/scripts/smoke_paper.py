@@ -826,6 +826,8 @@ async def seats_refill_and_alerts(host, visitor):
 
 async def sign_edit(host):
     host.command("minecraft:clear @s")
+    # The refill test places a gold block between the player and the sign.
+    host.command("minecraft:setblock 11 71 10 air")
     host.command("minecraft:setblock 12 71 10 oak_sign[rotation=4]")
     host.command("minecraft:tp @s 10.5 71 10.5 90 0")
     await asyncio.sleep(0.4)

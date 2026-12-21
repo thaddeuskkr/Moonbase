@@ -2,6 +2,7 @@ package dev.tkkr.moonbase.velocity.discord;
 
 import com.velocitypowered.api.proxy.Player;
 import com.velocitypowered.api.proxy.ProxyServer;
+import dev.tkkr.moonbase.utility.TextLimit;
 import dev.tkkr.moonbase.velocity.config.DiscordSettings;
 import dev.tkkr.moonbase.velocity.delivery.VelocityDeliveryService;
 import net.dv8tion.jda.api.EmbedBuilder;
@@ -71,7 +72,7 @@ final class DiscordBot extends ListenerAdapter implements AutoCloseable {
             // Opening a DM is asynchronous. Unlinking, opting out or changing visibility cancels a pending send.
             if (!allowed.getAsBoolean()) return;
             try {
-                String body = text.length() > 1900 ? text.substring(0, 1900) + "…" : text;
+                String body = TextLimit.ellipsize(text, 1900);
                 channel.sendMessage(body).setAllowedMentions(Set.of()).setSuppressEmbeds(true).queue(null, failure);
             } catch (RuntimeException error) {
                 failure.accept(error);
@@ -257,10 +258,7 @@ final class DiscordBot extends ListenerAdapter implements AutoCloseable {
             return embed.setDescription("No matching Minecraft servers.").build();
         }
         for (var entry : roster.entrySet()) {
-            String server = entry.getKey();
-            if (server.length() > 240) {
-                server = server.substring(0, 239) + "…";
-            }
+            String server = TextLimit.ellipsize(entry.getKey(), 240);
             String label = server + " (" + entry.getValue().size() + ")";
             var names = new StringBuilder();
             int listed = 0;

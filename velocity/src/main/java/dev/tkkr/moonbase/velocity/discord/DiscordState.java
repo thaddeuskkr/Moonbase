@@ -30,6 +30,7 @@ final class DiscordState {
     private final Map<String, Challenge> challenges = new HashMap<>();
     private final Map<String, ArrayDeque<Long>> failures = new HashMap<>();
     private final Properties values = new Properties();
+    private final Map<String, UUID> players = new HashMap<>();
 
     DiscordState(Path file, Clock clock) throws IOException {
         this.file = file;
@@ -37,6 +38,9 @@ final class DiscordState {
         if (!Files.notExists(file)) {
             try (var in = Files.newInputStream(file)) {
                 values.load(in);
+            }
+            for (String key : values.stringPropertyNames()) {
+                if (key.startsWith("link.")) players.put(values.getProperty(key), UUID.fromString(key.substring(5)));
             }
         }
     }
@@ -92,6 +96,7 @@ final class DiscordState {
         }
         Player player = challenge.player();
         save("link." + player.getUniqueId(), account);
+        players.put(account, player.getUniqueId());
         failures.remove(account);
         challenges.remove(code);
         return player;
@@ -114,18 +119,15 @@ final class DiscordState {
     }
 
     synchronized UUID minecraft(String account) {
-        for (String key : values.stringPropertyNames()) {
-            if (key.startsWith("link.") && account.equals(values.getProperty(key))) {
-                return UUID.fromString(key.substring(5));
-            }
-        }
-        return null;
+        return players.get(account);
     }
 
     synchronized void unlink(UUID id) throws IOException {
         challenges.values().removeIf(c -> c.player().getUniqueId().equals(id));
-        if (account(id) != null) {
+        String account = account(id);
+        if (account != null) {
             save("link." + id, null);
+            players.remove(account);
         }
     }
 

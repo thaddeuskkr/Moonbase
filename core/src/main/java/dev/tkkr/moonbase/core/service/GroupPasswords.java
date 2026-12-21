@@ -20,13 +20,8 @@ public final class GroupPasswords {
     /** Shared across all private groups in one repository, including across player reconnects. */
     public static final class Attempts {
         private final SlidingWindowRateLimiter limiter = new SlidingWindowRateLimiter(5, Duration.ofMinutes(1));
-        private Instant nextCleanup = Instant.MIN;
 
-        public synchronized boolean allow(UUID player, Instant now) {
-            if (!now.isBefore(nextCleanup)) {
-                limiter.expire(now);
-                nextCleanup = now.plusSeconds(60);
-            }
+        public boolean allow(UUID player, Instant now) {
             return limiter.tryAcquire(player, now);
         }
     }

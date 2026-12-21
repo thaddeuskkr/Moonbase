@@ -25,6 +25,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Supplier;
 
 public final class PlayerStateService implements ChatStateProvider {
     private static final class FriendReads {
@@ -38,14 +39,35 @@ public final class PlayerStateService implements ChatStateProvider {
         void selecting(UUID player, Group target, CompletionStage<Void> saved);
     }
 
+    private record GroupSelection(UUID target, CompletionStage<Void> saved) {}
+
     private static final class Session {
         private long revision;
         private final Map<UUID, FriendReads> friendReads = new HashMap<>();
         private long membershipSequence;
         private long lastMembershipUpdate;
         private boolean loaded;
-        private boolean active = true;
-        private CompletableFuture<?> lastToggle = CompletableFuture.completedFuture(null);
+        private volatile boolean active = true;
+        private final Writes settings = new Writes();
+        private final Writes channels = new Writes();
+        private volatile GroupSelection selection;
+
+        // Reserve the next position before starting I/O. Never run callbacks under the queue lock.
+        private final class Writes {
+            private CompletableFuture<?> tail = CompletableFuture.completedFuture(null);
+
+            <T> CompletionStage<T> submit(Supplier<CompletionStage<T>> write) {
+                var start = new CompletableFuture<Void>();
+                var result = start.thenCompose(ignored -> active ? write.get() : PlayerStateService.<T>notReady());
+                CompletableFuture<?> previous;
+                synchronized (this) {
+                    previous = tail;
+                    tail = result;
+                }
+                previous.whenComplete((ignored, failure) -> start.complete(null));
+                return result.copy();
+            }
+        }
     }
 
     private final SocialRepository repository;
@@ -230,15 +252,7 @@ public final class PlayerStateService implements ChatStateProvider {
     }
 
     public CompletionStage<Void> setPreference(UUID id, String key, boolean enabled) {
-        Session session = loadedSession(id);
-        if (session == null) {
-            return notReady();
-        }
-        return setPreference(session, id, key, enabled);
-    }
-
-    private CompletionStage<Void> setPreference(Session session, UUID id, String key, boolean enabled) {
-        return savePreferences(session, id, Map.of(key, enabled), repository.setPreference(id, key, enabled));
+        return setPreferences(id, Map.of(key, enabled));
     }
 
     public Map<String, Boolean> preferences(UUID id) {
@@ -250,14 +264,12 @@ public final class PlayerStateService implements ChatStateProvider {
     }
 
     public CompletionStage<Void> setPreferences(UUID id, Map<String, Boolean> changes) {
-        Session session = loadedSession(id);
-        if (session == null) return notReady();
-        return savePreferences(session, id, changes, repository.setPreferences(id, changes));
+        var snapshot = Map.copyOf(changes);
+        return queueSetting(id, session -> savePreferences(session, id, snapshot));
     }
 
-    private CompletionStage<Void> savePreferences(Session session, UUID id, Map<String, Boolean> changes,
-                                                   CompletionStage<Void> write) {
-        return write.thenRun(() -> {
+    private CompletionStage<Void> savePreferences(Session session, UUID id, Map<String, Boolean> changes) {
+        return repository.setPreferences(id, changes).thenRun(() -> {
             updateSession(session, () -> preferences.computeIfPresent(id, (unused, old) -> Friendship.merge(old, changes)));
             sync.accept(id);
         });
@@ -466,11 +478,15 @@ public final class PlayerStateService implements ChatStateProvider {
         return ignoreCache.getOrDefault(ownerId, Set.of()).contains(ignoredId);
     }
 
+    public CompletionStage<Boolean> toggleIgnoring(UUID ownerId, UUID ignoredId) {
+        return queueSetting(ownerId, session -> saveIgnoring(session, ownerId, ignoredId, !isIgnoring(ownerId, ignoredId)));
+    }
+
     public CompletionStage<Boolean> setIgnoring(UUID ownerId, UUID ignoredId, boolean ignored) {
-        Session session = loadedSession(ownerId);
-        if (session == null) {
-            return notReady();
-        }
+        return queueSetting(ownerId, session -> saveIgnoring(session, ownerId, ignoredId, ignored));
+    }
+
+    private CompletionStage<Boolean> saveIgnoring(Session session, UUID ownerId, UUID ignoredId, boolean ignored) {
         return repository.setIgnoring(ownerId, ignoredId, ignored).thenApply(nothing -> {
             updateSession(session, () -> ignoreCache.compute(ownerId, (id, current) -> {
                 java.util.HashSet<UUID> updated = new java.util.HashSet<>(
@@ -536,8 +552,8 @@ public final class PlayerStateService implements ChatStateProvider {
         if (channels.find(channelId).isEmpty()) {
             return CompletableFuture.failedFuture(new IllegalArgumentException("Unknown channel " + channelId));
         }
-        return repository.setActiveChannel(playerId, channelId).thenRun(() ->
-                updateCachedChannel(session, playerId, channelId));
+        return session.channels.submit(() -> repository.setActiveChannel(playerId, channelId).thenRun(() ->
+                updateCachedChannel(session, playerId, channelId)));
     }
 
     public void onGroupSwitch(GroupSwitch listener) {
@@ -556,24 +572,33 @@ public final class PlayerStateService implements ChatStateProvider {
         if (!isGroupMember(playerId, group.id())) {
             return CompletableFuture.failedFuture(new IllegalArgumentException("Player is not in that group"));
         }
-        // Voice follows only an explicit default-group change. Chat channel changes also use this save.
-        boolean follow = !changeChannel && enabled(playerId, GroupVoice.AUTO_JOIN)
-                && group(playerId).filter(current -> current.id().equals(group.id())).isEmpty();
-        var saved = repository.selectGroup(playerId, group.id(), changeChannel).thenRun(() ->
-                updateMemberships(session, () -> {
-                    if (!isGroupMember(playerId, group.id())) {
-                        return;
-                    }
-                    groupCache.computeIfPresent(playerId, (id, all) -> all.stream()
-                            .map(m -> new GroupMembership(m.group(), id, m.role(), !m.group().id().equals(group.id())))
-                            .toList());
-                    cache.computeIfPresent(playerId, (id, previous) ->
-                            changeChannel || GroupChannels.groupId(previous.activeChannel()).isPresent()
-                                    ? new PlayerSettings(id, GroupChannels.id(group.id()), previous.directMessagesEnabled())
-                                    : previous);
-                }));
-        if (follow) groupSwitch.selecting(playerId, group, saved);
+        // Bind voice to the latest explicit choice immediately, even when the player switches back
+        // before the preceding save has updated the selected membership.
+        var previous = session.selection;
+        boolean switchingBack = previous != null && !previous.saved().toCompletableFuture().isDone()
+                && !previous.target().equals(group.id());
+        boolean selected = group(playerId).filter(current -> current.id().equals(group.id())).isPresent();
+        var saved = session.channels.submit(() -> repository.selectGroup(playerId, group.id(), changeChannel)
+                .thenRun(() -> selectCachedGroup(session, playerId, group.id(), changeChannel)));
+        session.selection = new GroupSelection(group.id(), saved);
+        if (!changeChannel && enabled(playerId, GroupVoice.AUTO_JOIN) && (!selected || switchingBack)) {
+            // If the first switch failed, selecting the original group again is a no-op for voice.
+            groupSwitch.selecting(playerId, group, selected ? previous.saved().thenCompose(v -> saved) : saved);
+        }
         return saved;
+    }
+
+    private void selectCachedGroup(Session session, UUID playerId, UUID groupId, boolean changeChannel) {
+        updateMemberships(session, () -> {
+            if (!isGroupMember(playerId, groupId)) return;
+            groupCache.computeIfPresent(playerId, (id, all) -> all.stream()
+                    .map(m -> new GroupMembership(m.group(), id, m.role(), !m.group().id().equals(groupId)))
+                    .toList());
+            cache.computeIfPresent(playerId, (id, previous) ->
+                    changeChannel || GroupChannels.groupId(previous.activeChannel()).isPresent()
+                            ? new PlayerSettings(id, GroupChannels.id(groupId), previous.directMessagesEnabled())
+                            : previous);
+        });
     }
 
     private void updateCachedChannel(Session session, UUID playerId, String channelId) {
@@ -586,40 +611,21 @@ public final class PlayerStateService implements ChatStateProvider {
     }
 
     public CompletionStage<Boolean> directMessages(UUID playerId, Boolean requested) {
-        return queueToggle(playerId, session -> directMessages(playerId, session, requested));
+        return queueSetting(playerId, session -> directMessages(playerId, session, requested));
     }
 
     public CompletionStage<Boolean> fullbright(UUID id, Boolean requested) {
-        return queueToggle(id, session -> {
+        return queueSetting(id, session -> {
             boolean on = requested == null ? !enabled(id, "fullbright") : requested;
-            return setPreference(session, id, "fullbright", on).thenApply(ignored -> on);
+            return savePreferences(session, id, Map.of("fullbright", on)).thenApply(ignored -> on);
         });
     }
 
     // Read the previous value only after earlier writes for this login have settled.
-    private CompletionStage<Boolean> queueToggle(UUID playerId,
-            java.util.function.Function<Session, CompletionStage<Boolean>> change) {
+    private <T> CompletionStage<T> queueSetting(UUID playerId,
+            java.util.function.Function<Session, CompletionStage<T>> change) {
         Session session = loadedSession(playerId);
-        if (session == null) {
-            return notReady();
-        }
-        CompletableFuture<Boolean> toggled = new CompletableFuture<>();
-        CompletableFuture<?> previous;
-        synchronized (session) {
-            previous = session.lastToggle;
-            session.lastToggle = toggled;
-        }
-        previous.handle((ignored, failure) -> null)
-                .thenCompose(ignored -> loadedSession(playerId) == session
-                        ? change.apply(session) : PlayerStateService.<Boolean>notReady())
-                .whenComplete((enabled, failure) -> {
-                    if (failure == null) {
-                        toggled.complete(enabled);
-                    } else {
-                        toggled.completeExceptionally(failure);
-                    }
-                });
-        return toggled;
+        return session == null ? notReady() : session.settings.submit(() -> change.apply(session));
     }
 
     private CompletionStage<Boolean> directMessages(UUID playerId, Session session, Boolean requested) {
@@ -647,11 +653,17 @@ public final class PlayerStateService implements ChatStateProvider {
         Session recipientSession = sessions.get(recipientId);
         if (recipientSession != null) {
             if (!isLoaded(recipientId)) return notReady();
-            return allows(recipientId, senderId, "dmtoggle").thenCompose(allowed -> {
+            // Linked Discord senders can be offline. Their groups are absent from the online cache.
+            var mode = RequestAudience.read(preferences(recipientId), "dmtoggle");
+            var audience = (mode == RequestAudience.GROUP || mode == RequestAudience.BOTH) && !sessions.containsKey(senderId)
+                    ? RequestAudience.accepts(repository, recipientId, senderId, "dmtoggle")
+                    : allows(recipientId, senderId, "dmtoggle");
+            return audience.thenCompose(allowed -> {
                 synchronized (recipientSession) {
                     if (!recipientSession.active) return notReady();
                     var direct = new DirectState(cache.get(recipientId), isIgnoring(recipientId, senderId));
-                    return CompletableFuture.completedFuture(direct.withAudience(allowed));
+                    return CompletableFuture.completedFuture(direct.withAudience(allowed
+                            && RequestAudience.read(preferences(recipientId), "dmtoggle") == mode));
                 }
             });
         }

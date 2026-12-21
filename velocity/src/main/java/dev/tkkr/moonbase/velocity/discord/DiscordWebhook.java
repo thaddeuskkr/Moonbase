@@ -2,6 +2,7 @@ package dev.tkkr.moonbase.velocity.discord;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.tkkr.moonbase.core.model.ApprovedMessage;
+import dev.tkkr.moonbase.utility.TextLimit;
 import dev.tkkr.moonbase.velocity.config.DiscordSettings;
 import org.slf4j.Logger;
 
@@ -95,11 +96,7 @@ final class DiscordWebhook implements AutoCloseable {
                     case "message" -> content;
                     default -> throw new IllegalStateException("Unknown webhook placeholder");
                 }));
-        if (result.length() <= limit) {
-            return result;
-        }
-        int end = limit - 1;
-        return result.substring(0, Character.isHighSurrogate(result.charAt(end - 1)) ? end - 1 : end) + "…";
+        return TextLimit.ellipsize(result, limit);
     }
 
     private void drain() {

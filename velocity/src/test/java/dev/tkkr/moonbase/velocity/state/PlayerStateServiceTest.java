@@ -2,8 +2,10 @@ package dev.tkkr.moonbase.velocity.state;
 
 import dev.tkkr.moonbase.core.service.Friendship;
 import dev.tkkr.moonbase.core.service.RequestAudience;
+import dev.tkkr.moonbase.core.service.SocialRepository;
 import dev.tkkr.moonbase.core.model.ChannelDefinition;
 import dev.tkkr.moonbase.core.model.ChannelScope;
+import dev.tkkr.moonbase.core.model.GroupAction;
 import dev.tkkr.moonbase.core.model.GroupMembership;
 import dev.tkkr.moonbase.core.model.GroupVisibility;
 import dev.tkkr.moonbase.core.model.PlayerSettings;
@@ -23,9 +25,6 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.CompletionStage;
-import java.util.concurrent.atomic.AtomicInteger;
-
-import dev.tkkr.moonbase.core.service.SocialRepository;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -86,7 +85,7 @@ class PlayerStateServiceTest {
         var directions = states.teleportFilter(owner, List.of(sender)).toCompletableFuture().join();
         assertTrue(directions.test(sender, "visits"), "inactive memberships count");
         assertFalse(directions.test(sender, "summons"));
-        db.manage(owner, shared.id(), dev.tkkr.moonbase.core.model.GroupAction.LEAVE, owner, null)
+        db.manage(owner, shared.id(), GroupAction.LEAVE, owner, null)
                 .toCompletableFuture().join();
         assertFalse(states.allows(owner, sender, "dmtoggle").toCompletableFuture().join());
         db.friendship(sender, owner, Friendship.REQUEST).toCompletableFuture().join();
@@ -107,6 +106,29 @@ class PlayerStateServiceTest {
         assertTrue(states.directState(owner, sender, "global").toCompletableFuture().join().settings().directMessagesEnabled());
         db.friendship(sender, owner, Friendship.REMOVE).toCompletableFuture().join();
         assertFalse(states.directState(owner, sender, "global").toCompletableFuture().join().settings().directMessagesEnabled());
+    }
+
+    @Test
+    void offlineLinkedSenderUsesStoredGroupsForAnOnlineRecipientsAudience() {
+        for (boolean shared : List.of(false, true)) {
+            var db = new InMemorySocialRepository();
+            var states = new PlayerStateService(db, channels(channel("global")), "global", shared);
+            UUID recipient = UUID.randomUUID(), sender = UUID.randomUUID();
+            db.createGroup(sender, "Other", GroupVisibility.PUBLIC, null).toCompletableFuture().join();
+            var group = db.createGroup(recipient, "Shared", GroupVisibility.PUBLIC, null).toCompletableFuture().join();
+            states.activate(recipient);
+            states.load(recipient).toCompletableFuture().join();
+            for (var mode : List.of(RequestAudience.GROUP, RequestAudience.BOTH)) {
+                states.setAudience(recipient, "dmtoggle", mode).toCompletableFuture().join();
+                db.joinGroup(sender, "Shared", null, false, Instant.now()).toCompletableFuture().join();
+                assertTrue(states.directState(recipient, sender, "global").toCompletableFuture().join()
+                        .settings().directMessagesEnabled());
+                db.manage(sender, group.id(), GroupAction.LEAVE, sender, null)
+                        .toCompletableFuture().join();
+                assertFalse(states.directState(recipient, sender, "global").toCompletableFuture().join()
+                        .settings().directMessagesEnabled());
+            }
+        }
     }
 
     private static PlayerStateService delayedFriendCheck(UUID recipient, String key, CompletableFuture<Boolean> first) {
@@ -199,21 +221,12 @@ class PlayerStateServiceTest {
     @Test
     void failedPersistenceDoesNotChangeTheCachedActiveChannel() {
         UUID playerId = UUID.randomUUID();
-        InMemorySocialRepository delegate = new InMemorySocialRepository("global");
-        SocialRepository repository = (SocialRepository) java.lang.reflect.Proxy.newProxyInstance(
-                SocialRepository.class.getClassLoader(),
-                new Class<?>[]{SocialRepository.class},
-                (proxy, method, arguments) -> {
-                    if (method.getName().equals("setActiveChannel")) {
-                        return CompletableFuture.failedFuture(
-                                new IllegalStateException("database unavailable"));
-                    }
-                    try {
-                        return method.invoke(delegate, arguments);
-                    } catch (java.lang.reflect.InvocationTargetException error) {
-                        throw error.getCause();
-                    }
-                });
+        var repository = new InMemorySocialRepository("global") {
+            @Override
+            public CompletionStage<Void> setActiveChannel(UUID id, String channel) {
+                return CompletableFuture.failedFuture(new IllegalStateException("database unavailable"));
+            }
+        };
         PlayerStateService states = new PlayerStateService(repository,
                 channels(channel("global"), channel("local")), "global");
         states.activate(playerId);
@@ -226,13 +239,44 @@ class PlayerStateServiceTest {
     }
 
     @Test
+    void laterPreferenceAndChannelChoicesSurviveSlowEarlierWrites() {
+        var first = new CompletableFuture<Void>();
+        var db = new InMemorySocialRepository() {
+            @Override
+            public CompletionStage<Void> setPreferences(UUID id, Map<String, Boolean> changes) {
+                return changes.containsValue(true) ? first.thenCompose(v -> super.setPreferences(id, changes))
+                        : super.setPreferences(id, changes);
+            }
+
+            @Override
+            public CompletionStage<Void> selectGroup(UUID id, UUID group, boolean changeChannel) {
+                return first.thenCompose(v -> super.selectGroup(id, group, changeChannel));
+            }
+        };
+        var id = UUID.randomUUID();
+        var group = db.createGroup(id, "Builders", GroupVisibility.PUBLIC, null).toCompletableFuture().join();
+        var states = new PlayerStateService(db, channels(channel("global"), channel("local")), "global");
+        states.activate(id);
+        states.load(id).toCompletableFuture().join();
+        var writes = List.of(states.setPreference(id, "voiceautojoin", true),
+                states.setPreferences(id, Map.of("voiceautojoin", false)),
+                states.setActiveGroup(id, group), states.setActiveChannel(id, "local"));
+        first.complete(null);
+        writes.forEach(write -> write.toCompletableFuture().join());
+        assertFalse(states.enabled(id, "voiceautojoin"));
+        assertEquals("local", states.activeChannel(id));
+        assertFalse(db.preferences(id).toCompletableFuture().join().get("voiceautojoin"));
+        assertEquals("local", db.settings(id, "global").toCompletableFuture().join().activeChannel());
+    }
+
+    @Test
     void fullbrightStartsOffSerializesChangesAndRestoresOnLogin() {
         UUID player = UUID.randomUUID();
         var firstWrite = new CompletableFuture<Void>();
         var repository = new InMemorySocialRepository() {
             @Override
-            public CompletionStage<Void> setPreference(UUID id, String key, boolean enabled) {
-                return firstWrite.thenCompose(ignored -> super.setPreference(id, key, enabled));
+            public CompletionStage<Void> setPreferences(UUID id, Map<String, Boolean> changes) {
+                return firstWrite.thenCompose(ignored -> super.setPreferences(id, changes));
             }
         };
         var states = new PlayerStateService(repository, channels(channel("global")), "global");
@@ -279,6 +323,28 @@ class PlayerStateServiceTest {
     }
 
     @Test
+    void ignoreTogglesReadTheLastSuccessfulWrite() {
+        var first = new CompletableFuture<Void>();
+        var db = new InMemorySocialRepository() {
+            @Override
+            public CompletionStage<Void> setIgnoring(UUID id, UUID target, boolean ignored) {
+                return first.thenCompose(v -> super.setIgnoring(id, target, ignored));
+            }
+        };
+        var states = new PlayerStateService(db, channels(channel("global")), "global");
+        UUID player = UUID.randomUUID(), target = UUID.randomUUID();
+        states.activate(player);
+        states.load(player).toCompletableFuture().join();
+        var on = states.toggleIgnoring(player, target);
+        var off = states.toggleIgnoring(player, target);
+        first.complete(null);
+        assertTrue(on.toCompletableFuture().join());
+        assertFalse(off.toCompletableFuture().join());
+        assertFalse(db.isIgnoring(player, target).toCompletableFuture().join());
+        assertFalse(states.isIgnoring(player, target));
+    }
+
+    @Test
     void finishingAnOldChannelCommandDoesNotReplaceAReconnectedPlayersCache() {
         UUID playerId = UUID.randomUUID();
         var firstReply = new CompletableFuture<Void>();
@@ -293,42 +359,39 @@ class PlayerStateServiceTest {
         states.activate(playerId);
         states.load(playerId).toCompletableFuture().join();
         var oldCommand = states.setActiveChannel(playerId, "local").toCompletableFuture();
+        var queued = states.setActiveChannel(playerId, "local").toCompletableFuture();
         states.activate(playerId);
         states.load(playerId).toCompletableFuture().join();
         states.setActiveChannel(playerId, "global").toCompletableFuture().join();
 
         firstReply.complete(null);
         oldCommand.join();
+        assertThrows(CompletionException.class, queued::join);
         assertEquals("global", states.activeChannel(playerId));
+        assertEquals("global", repository.settings(playerId, "global").toCompletableFuture().join().activeChannel());
     }
 
     @Test
     void loadedPlayersUseCachedStateForDirectAndGroupChatRouting() {
         UUID playerId = UUID.randomUUID();
         UUID otherPlayer = UUID.randomUUID();
-        InMemorySocialRepository delegate = new InMemorySocialRepository("global");
-        var group = delegate.createGroup(
+        var repository = new InMemorySocialRepository("global") {
+            int reads;
+
+            @Override
+            public CompletionStage<PlayerSocialState> loadPlayerState(UUID id, String channel) {
+                reads++;
+                return super.loadPlayerState(id, channel);
+            }
+        };
+        var group = repository.createGroup(
                 playerId, "Builders", GroupVisibility.PUBLIC, null).toCompletableFuture().join();
-        delegate.setIgnoring(playerId, otherPlayer, true).toCompletableFuture().join();
-        AtomicInteger chatStateReads = new AtomicInteger();
-        SocialRepository repository = (SocialRepository) java.lang.reflect.Proxy.newProxyInstance(
-                SocialRepository.class.getClassLoader(),
-                new Class<?>[]{SocialRepository.class},
-                (proxy, method, arguments) -> {
-                    if (method.getName().equals("loadPlayerState")) {
-                        chatStateReads.incrementAndGet();
-                    }
-                    try {
-                        return method.invoke(delegate, arguments);
-                    } catch (java.lang.reflect.InvocationTargetException error) {
-                        throw error.getCause();
-                    }
-                });
+        repository.setIgnoring(playerId, otherPlayer, true).toCompletableFuture().join();
         PlayerStateService states = new PlayerStateService(
                 repository, channels(channel("global")), "global");
         states.activate(playerId);
         states.load(playerId).toCompletableFuture().join();
-        int readsAfterLogin = chatStateReads.get();
+        int readsAfterLogin = repository.reads;
 
         var direct = states.directState(playerId, otherPlayer, "global")
                 .toCompletableFuture().join();
@@ -338,7 +401,7 @@ class PlayerStateServiceTest {
         assertEquals(group.id(), cachedGroup.group().id());
         assertTrue(cachedGroup.members().contains(playerId));
         assertEquals(1, readsAfterLogin);
-        assertEquals(readsAfterLogin, chatStateReads.get());
+        assertEquals(readsAfterLogin, repository.reads);
     }
 
     @Test
@@ -366,6 +429,38 @@ class PlayerStateServiceTest {
         states.setPreference(player, "voiceautojoin", false).toCompletableFuture().join();
         states.selectGroup(player, second, false).toCompletableFuture().join();
         assertEquals(List.of(second.id()), switches);
+    }
+
+    @Test
+    void switchingBackDuringASaveSupersedesThePendingVoiceTarget() {
+        var delayed = new CompletableFuture<Void>();
+        var db = new InMemorySocialRepository() {
+            @Override
+            public CompletionStage<Void> selectGroup(UUID id, UUID group, boolean changeChannel) {
+                return delayed.thenCompose(v -> super.selectGroup(id, group, changeChannel));
+            }
+        };
+        var id = UUID.randomUUID();
+        var first = db.createGroup(id, "First", GroupVisibility.PUBLIC, null).toCompletableFuture().join();
+        var second = db.createGroup(id, "Second", GroupVisibility.PUBLIC, null).toCompletableFuture().join();
+        var states = new PlayerStateService(db, channels(channel("global")), "global");
+        states.activate(id);
+        states.load(id).toCompletableFuture().join();
+        var targets = new java.util.ArrayList<UUID>();
+        var committed = new java.util.ArrayList<UUID>();
+        states.onGroupSwitch((player, group, saved) -> {
+            targets.add(group.id());
+            saved.thenRun(() -> committed.add(group.id()));
+        });
+        var away = states.selectGroup(id, second, false);
+        var back = states.selectGroup(id, first, false);
+        assertEquals(List.of(second.id(), first.id()), targets);
+        assertTrue(committed.isEmpty());
+        delayed.complete(null);
+        away.toCompletableFuture().join();
+        back.toCompletableFuture().join();
+        assertTrue(committed.contains(first.id()));
+        assertEquals(first, states.group(id).orElseThrow());
     }
 
     @Test
@@ -417,7 +512,7 @@ class PlayerStateServiceTest {
         repository.delay = true;
         var earlier = states.publicGroup(member).toCompletableFuture();
         repository.delay = false;
-        repository.manage(member, group.id(), dev.tkkr.moonbase.core.model.GroupAction.LEAVE, member, null)
+        repository.manage(member, group.id(), GroupAction.LEAVE, member, null)
                 .toCompletableFuture().join();
         assertTrue(states.memberships(member).toCompletableFuture().join().isEmpty());
         delayed.complete(original);
@@ -443,7 +538,7 @@ class PlayerStateServiceTest {
         states.load(member).toCompletableFuture().join();
         assertTrue(states.publicGroup(member).toCompletableFuture().join().isPresent());
         repository.manage(member, states.group(owner).orElseThrow().id(),
-                dev.tkkr.moonbase.core.model.GroupAction.LEAVE, member, null).toCompletableFuture().join();
+                GroupAction.LEAVE, member, null).toCompletableFuture().join();
         assertTrue(states.publicGroup(member).toCompletableFuture().join().isEmpty());
         assertTrue(states.groupState(member).toCompletableFuture().join().isEmpty());
         assertTrue(states.groups(member).isEmpty());
@@ -455,7 +550,7 @@ class PlayerStateServiceTest {
     void disconnectPreventsALateLoginLoadFromRepopulatingState() {
         UUID playerId = UUID.randomUUID();
         CompletableFuture<PlayerSocialState> pending = new CompletableFuture<>();
-        SocialRepository repository = repositoryWithLoad(pending);
+        SocialRepository repository = repositoryWithLoads(pending);
         PlayerStateService states = new PlayerStateService(
                 repository, channels(channel("global")), "global");
 
@@ -474,9 +569,7 @@ class PlayerStateServiceTest {
         UUID playerId = UUID.randomUUID();
         CompletableFuture<PlayerSocialState> first = new CompletableFuture<>();
         CompletableFuture<PlayerSocialState> second = new CompletableFuture<>();
-        AtomicInteger loads = new AtomicInteger();
-        SocialRepository repository = repositoryWithLoadSelector(() ->
-                loads.getAndIncrement() == 0 ? first : second);
+        SocialRepository repository = repositoryWithLoads(first, second);
         PlayerStateService states = new PlayerStateService(
                 repository, channels(channel("global")), "global");
 
@@ -495,11 +588,9 @@ class PlayerStateServiceTest {
     @Test
     void failedLoadCanBeRetriedWithoutUsingDefaults() {
         UUID playerId = UUID.randomUUID();
-        AtomicInteger loads = new AtomicInteger();
-        SocialRepository repository = repositoryWithLoadSelector(() ->
-                loads.getAndIncrement() == 0
-                        ? CompletableFuture.failedFuture(new IllegalStateException("offline"))
-                        : CompletableFuture.completedFuture(emptyState(playerId)));
+        SocialRepository repository = repositoryWithLoads(
+                CompletableFuture.failedFuture(new IllegalStateException("offline")),
+                CompletableFuture.completedFuture(emptyState(playerId)));
         PlayerStateService states = new PlayerStateService(
                 repository, channels(channel("global")), "global");
 
@@ -510,32 +601,17 @@ class PlayerStateServiceTest {
 
         states.load(playerId).toCompletableFuture().join();
         assertTrue(states.isLoaded(playerId));
-        assertEquals(2, loads.get());
     }
 
-    private static SocialRepository repositoryWithLoad(
-            CompletableFuture<PlayerSocialState> load
-    ) {
-        return repositoryWithLoadSelector(() -> load);
-    }
-
-    private static SocialRepository repositoryWithLoadSelector(
-            java.util.function.Supplier<CompletableFuture<PlayerSocialState>> loads
-    ) {
-        InMemorySocialRepository delegate = new InMemorySocialRepository("global");
-        return (SocialRepository) java.lang.reflect.Proxy.newProxyInstance(
-                SocialRepository.class.getClassLoader(),
-                new Class<?>[]{SocialRepository.class},
-                (proxy, method, arguments) -> {
-                    if (method.getName().equals("loadPlayerState")) {
-                        return loads.get();
-                    }
-                    try {
-                        return method.invoke(delegate, arguments);
-                    } catch (java.lang.reflect.InvocationTargetException error) {
-                        throw error.getCause();
-                    }
-                });
+    @SafeVarargs
+    private static SocialRepository repositoryWithLoads(CompletableFuture<PlayerSocialState>... loads) {
+        var pending = List.of(loads).iterator();
+        return new InMemorySocialRepository("global") {
+            @Override
+            public CompletionStage<PlayerSocialState> loadPlayerState(UUID id, String channel) {
+                return pending.next();
+            }
+        };
     }
 
     private static PlayerSocialState emptyState(UUID playerId) {

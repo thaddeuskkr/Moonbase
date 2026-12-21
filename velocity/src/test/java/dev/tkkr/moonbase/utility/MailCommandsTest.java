@@ -75,6 +75,8 @@ class MailCommandsTest {
     void limitsCooldownsAndRecipientsAreChecked() throws Exception {
         var store = store();
         var mail = commands(store);
+        mail.execute(sender("Alice"), new String[]{"send", "a".repeat(63) + "🌙", "hi"});
+        assertEquals(List.of("Alice mail-unknown-player player=" + "a".repeat(63)), take());
         mail.execute(sender("Alice"), new String[]{"send", "carol", "hi"});
         mail.execute(sender("Alice"), new String[]{"send", "alice", "hi"});
         mail.execute(sender("Alice"), new String[]{"send", "bob", "one"});

@@ -39,8 +39,7 @@ public final class IgnoreCommand implements SimpleCommand {
             player.sendMessage(responses.message(ResponseKey.IGNORE_UNAVAILABLE));
             return;
         }
-        boolean ignored = !states.isIgnoring(player.getUniqueId(), target.getUniqueId());
-        states.setIgnoring(player.getUniqueId(), target.getUniqueId(), ignored).whenComplete((saved, error) -> {
+        states.toggleIgnoring(player.getUniqueId(), target.getUniqueId()).whenComplete((saved, error) -> {
             if (error != null) {
                 player.sendMessage(responses.message(ResponseKey.IGNORE_FAILED));
             } else {

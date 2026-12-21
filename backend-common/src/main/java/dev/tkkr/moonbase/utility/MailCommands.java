@@ -197,7 +197,7 @@ public final class MailCommands {
     private CompletionStage<Void> send(Sender sender, String name, Recipient friend, String text) {
         if (name.length() > 64) {
             sender.send("mail-unknown-player", "<red>No player named <player> has played here before.</red>",
-                    Map.of("player", name.substring(0, 64)));
+                    Map.of("player", TextLimit.prefix(name, 64)));
             return done();
         }
         int seconds = limits.get().sendCooldownSeconds();
