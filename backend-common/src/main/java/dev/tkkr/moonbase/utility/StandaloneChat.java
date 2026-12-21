@@ -149,7 +149,7 @@ public final class StandaloneChat<P> {
 
     private boolean autoJoin(P player) {
         UUID id = platform.id(player);
-        return done(state.preferences(id)).getOrDefault(GroupVoice.AUTO_JOIN, false)
+        return receives(id, GroupVoice.AUTO_JOIN)
                 && platform.find(id) == player && !platform.vanished(player)
                 && link.settings().utilitiesEnabled() && link.settings().available("group")
                 && platform.allowed(player, PREFIX + "group")
@@ -429,7 +429,7 @@ public final class StandaloneChat<P> {
                     case "tpauto", "tptoggle" -> utilities.teleportPreference(sender, key);
                     case "socialspy" -> spies.contains(id);
                     case "vanish" -> platform.vanished(sender);
-                    case GroupVoice.AUTO_JOIN, "tpconfirm", "deathcoords", "coordinates", "direction", "biome", "clock", "refill", "sitting", "durability" -> done(state.preferences(id)).getOrDefault(key, false);
+                    case "tpconfirm", "deathcoords", "coordinates", "direction", "biome", "clock", "refill", "sitting", "durability" -> done(state.preferences(id)).getOrDefault(key, false);
                     case "powertooltoggle" -> utilities.powerToolsEnabled(id);
                     default -> receives(id, key);
                 };

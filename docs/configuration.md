@@ -459,6 +459,8 @@ Use `rabbitmq` to carry chat between proxies. Shared records and message deliver
 
 **Group voice.** Install [Plasmo Voice](https://modrinth.com/plugin/plasmo-voice) and [pv-addon-groups 2.0.0-beta.2](https://modrinth.com/plugin/pv-addon-groups/version/2LpCfVDd) together on a supported standalone server. For cross-server voice, install both on Velocity and only Plasmo Voice on each linked backend. Follow the [Plasmo Voice proxy setup](https://plasmovoice.com/docs/server/proxy/) for UDP ports and its separate forwarding secret. Players need the Plasmo Voice client mod and access to `/group` (`moonbase.command.group`). The older 1.x Groups add-on lacks the required API.
 
+Players automatically join their selected group’s voice channel at login and when they switch their default group, unless they opt out with `/moonbase settings voiceautojoin off`.
+
 Each Moonbase group gets a voice channel automatically. Plasmo can remove an empty channel, and Moonbase recreates it on demand. Moonbase protects every room with a separate random password, even for public text groups. Only current members can join through Moonbase. The Plasmo browser can still show generic room labels and participant counts. Use Moonbase's group commands to invite members and join voice. Native Plasmo invitations can still display a notification, but they grant no access. Voice spans the backends of one Velocity proxy. Separate proxies do not share audio, even with shared storage.
 
 **AFK prefixes in TAB.** Install TAB on Velocity for a linked network, or on the standalone server. In TAB's `groups.yml`, add `%moonbase_afk%` before the existing prefix in each group that sets one. For example, this keeps LuckPerms ranks and adds a grey `[AFK]` only while away.

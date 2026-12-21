@@ -213,7 +213,7 @@ class GroupVoiceTest {
                     case "canOpen" -> args[0].equals("chat");
                     case "available" -> args[0].equals(GroupVoice.AUTO_JOIN) && allowed.get();
                     case "preferences" -> storage.preferences(player).toCompletableFuture().join();
-                    case "enabled" -> storage.preferences(player).toCompletableFuture().join().getOrDefault(args[0], false);
+                    case "enabled" -> storage.preferences(player).toCompletableFuture().join().getOrDefault(args[0], true);
                     case "set" -> storage.setPreference(player, (String) args[0], (boolean) args[1]);
                     case "channels" -> Map.of();
                     case "show" -> {
@@ -225,15 +225,15 @@ class GroupVoiceTest {
         var menu = new SettingsDialogs(player, storage, controls, DialogSettings.DEFAULTS);
         menu.open(new String[]{"chat"}, null).toCompletableFuture().join();
         assertTrue(pages.getLast().contains("Auto-Join Group Voice"));
-        assertTrue(pages.getLast().contains("settings ui chat voiceautojoin on"));
-        menu.open(new String[]{"chat", "voiceautojoin", "on"}, null).toCompletableFuture().join();
         assertTrue(pages.getLast().contains("settings ui chat voiceautojoin off"));
+        menu.open(new String[]{"chat", "voiceautojoin", "off"}, null).toCompletableFuture().join();
+        assertTrue(pages.getLast().contains("settings ui chat voiceautojoin on"));
         allowed.set(false);
-        menu.open(new String[]{"chat", "voiceautojoin", "off"}, null).toCompletableFuture().join();
-        assertTrue(controls.enabled(GroupVoice.AUTO_JOIN));
-        allowed.set(true);
-        menu.open(new String[]{"chat", "voiceautojoin", "off"}, null).toCompletableFuture().join();
+        menu.open(new String[]{"chat", "voiceautojoin", "on"}, null).toCompletableFuture().join();
         assertFalse(controls.enabled(GroupVoice.AUTO_JOIN));
+        allowed.set(true);
+        menu.open(new String[]{"chat", "voiceautojoin", "on"}, null).toCompletableFuture().join();
+        assertTrue(controls.enabled(GroupVoice.AUTO_JOIN));
     }
 
     @Test

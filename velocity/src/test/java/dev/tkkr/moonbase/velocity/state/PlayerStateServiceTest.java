@@ -34,10 +34,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class PlayerStateServiceTest {
     @Test
-    void groupVoiceOnlyAutoJoinsAfterOptInAndRemembersTheChoice() {
+    void groupVoiceAutoJoinsByDefaultAndRemembersExplicitChoices() {
         var states = new PlayerStateService(new InMemorySocialRepository(), channels(channel("global")), "global");
         UUID id = UUID.randomUUID();
-        for (boolean expected : List.of(false, true, false)) {
+        for (boolean expected : List.of(true, false, true)) {
             states.activate(id);
             states.load(id).toCompletableFuture().join();
             assertEquals(expected, states.enabled(id, "voiceautojoin"));
@@ -353,7 +353,8 @@ class PlayerStateServiceTest {
         states.activate(player);
         states.load(player).toCompletableFuture().join();
         states.selectGroup(player, second, false).toCompletableFuture().join();
-        states.setPreference(player, "voiceautojoin", true).toCompletableFuture().join();
+        assertEquals(List.of(second.id()), switches);
+        switches.clear();
         states.setActiveGroup(player, second).toCompletableFuture().join();
         states.setActiveGroup(player, first).toCompletableFuture().join();
         states.selectGroup(player, first, false).toCompletableFuture().join();
@@ -361,6 +362,9 @@ class PlayerStateServiceTest {
         states.selectGroup(player, second, false).toCompletableFuture().join();
         states.setActiveGroup(player, first).toCompletableFuture().join();
         states.setActiveChannel(player, "global").toCompletableFuture().join();
+        assertEquals(List.of(second.id()), switches);
+        states.setPreference(player, "voiceautojoin", false).toCompletableFuture().join();
+        states.selectGroup(player, second, false).toCompletableFuture().join();
         assertEquals(List.of(second.id()), switches);
     }
 

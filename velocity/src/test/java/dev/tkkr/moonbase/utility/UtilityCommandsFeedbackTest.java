@@ -1203,6 +1203,20 @@ class UtilityCommandsFeedbackTest {
     }
 
     @Test
+    void standaloneVoiceAutoJoinDefaultsOnAndPreservesAnOptOut() throws Exception {
+        try (var link = BackendLink.start(settings.get(), MoonbaseLog.NONE)) {
+            var commands = commands();
+            var chat = chat(link, commands);
+            assertTrue(chat.receives(alice.id(), GroupVoice.AUTO_JOIN));
+            commands.social.setPreference(alice.id(), GroupVoice.AUTO_JOIN, false).toCompletableFuture().join();
+            chat.close();
+            var reopened = chat(link, commands());
+            assertFalse(reopened.receives(alice.id(), GroupVoice.AUTO_JOIN));
+            assertTrue(reopened.receives(bob.id(), GroupVoice.AUTO_JOIN));
+        }
+    }
+
+    @Test
     void commandsCoverEveryFormAndSaveExplicitAudiencesAndGameplayValues() throws Exception {
         var syntax = CommandSyntax.branches("settings");
         SettingsPanel.FORMS.values().forEach(form -> assertTrue(syntax.keySet().containsAll(form)));

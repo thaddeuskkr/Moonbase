@@ -222,7 +222,7 @@ public final class PlayerStateService implements ChatStateProvider {
 
     public boolean enabled(UUID id, String key) {
         boolean defaultOn = switch (key) {
-            case Friendship.JOIN_ALERTS, Friendship.LEAVE_ALERTS, "textmode", GroupVoice.AUTO_JOIN,
+            case Friendship.JOIN_ALERTS, Friendship.LEAVE_ALERTS, "textmode",
                     "fullbright", "tpconfirm", "deathcoords", "coordinates", "direction", "biome", "clock", "refill", "sitting", "durability" -> false;
             default -> !preferencesOff.contains(key);
         };

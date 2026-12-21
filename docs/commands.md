@@ -152,7 +152,7 @@ Use lower-case options. For example, `/moonbase settings visits friends` allows 
 | Syntax | Accepted values and effect |
 | --- | --- |
 | `/moonbase settings <dmtoggle\|invites\|visits\|summons> <anyone\|friends\|group\|both\|off\|on>` | Choose who may send private messages and mail, group invitations, visit requests or summons. `both` allows friends **or** anyone in a shared group. |
-| `/moonbase settings voiceautojoin <on\|off>` | Join voice at login and when you change your default group. Off by default. Requires access to `/group` and the [Plasmo Voice integration](configuration.md#optional-integrations). |
+| `/moonbase settings voiceautojoin <on\|off>` | Join voice at login and when you change your default group. On by default. Requires access to `/group` and the [Plasmo Voice integration](configuration.md#optional-integrations). |
 | `/moonbase settings timeout <minutes\|reset>` | Set the automatic AFK timeout to 1–60 minutes or restore the server default. |
 | `/moonbase settings threshold <percent\|reset>` | Set the durability warning to 1–50 percent remaining or restore 10 percent. |
 | `/moonbase settings personaltime <server\|dawn\|noon\|sunset\|midnight>` | Choose the time you see. |
@@ -288,7 +288,7 @@ On standalone servers, `/group status` also opens the overview and `/group chat`
 
 In **Groups**, **Join Group Voice** connects you immediately to the starred group. Open a different group's details to join its voice channel without switching text groups. The button appears when the voice integration is available and you are visible. You can also use the voice buttons in `/group` or the commands above. Leaving the group, being kicked or banned, disbanding, vanishing or disconnecting ends voice access. With MariaDB, each proxy rechecks occupied channels every five seconds for membership changes made elsewhere.
 
-**Auto-Join Group Voice** is off by default. Enable it under **Settings → Chat Settings** or with `/moonbase settings voiceautojoin on`. Moonbase joins your starred group’s voice channel at login. When you change your default group with **Select Group** or `/group switch <name>`, Moonbase moves you to its voice channel as soon as Plasmo Voice is connected.
+**Auto-Join Group Voice** is on by default. Turn it off under **Settings → Chat Settings** or with `/moonbase settings voiceautojoin off`. Moonbase joins your starred group’s voice channel at login. When you change your default group with **Select Group** or `/group switch <name>`, Moonbase moves you to its voice channel as soon as Plasmo Voice is connected.
 
 Use `/group voice leave` to stay out until you change your default group or log in again. Turn auto-join off to keep voice independent of chat. Switching between global, local and group chat leaves voice alone, even when you use `/channel <group>` to chat in a different group. Joining a group, sending a one-off message and switching servers also leave voice alone. Moonbase skips automatic joins while you are vanished and leaves unrelated Plasmo rooms alone.
 
