@@ -4,6 +4,7 @@ public enum ResponseKey {
     GENERAL_NO_PERMISSION("general.no-permission"),
 
     DISCORD_PLAYER_ONLY("discord.player-only"),
+    DISCORD_NOTIFICATIONS("discord.notifications"),
     DISCORD_USAGE("discord.usage"),
     DISCORD_CODE("discord.code"),
     DISCORD_NOT_LINKED("discord.not-linked"),

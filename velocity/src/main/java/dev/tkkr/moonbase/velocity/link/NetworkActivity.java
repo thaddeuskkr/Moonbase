@@ -114,8 +114,15 @@ public final class NetworkActivity implements AutoCloseable {
         if (slot == null) {
             return List.of();
         } else if (slot.kind() == CommandSyntax.Kind.PLAYER || slot.kind() == CommandSyntax.Kind.TARGET) {
-            values = proxy.getAllPlayers().stream().filter(other -> canSee.test(player, other)).map(Player::getUsername)
-                    .sorted(String.CASE_INSENSITIVE_ORDER);
+            String canonical = UtilityCommands.canonical(command);
+            boolean others = slot.kind() == CommandSyntax.Kind.TARGET || canonical.equals("playtime");
+            if (others && !access.hasPermission(player, "moonbase.command." + canonical + ".others")) {
+                values = canonical.equals("playtime") ? java.util.stream.Stream.of(player.getUsername())
+                        : java.util.stream.Stream.empty();
+            } else {
+                values = proxy.getAllPlayers().stream().filter(other -> canSee.test(player, other))
+                        .map(Player::getUsername).sorted(String.CASE_INSENSITIVE_ORDER);
+            }
         } else if (slot.name().startsWith("server")) {
             values = proxy.getAllServers().stream().map(server -> server.getServerInfo().getName()).sorted();
             if (UtilityCommands.canonical(command).equals("playtimetop")) {

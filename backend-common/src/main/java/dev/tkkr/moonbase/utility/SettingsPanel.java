@@ -16,17 +16,18 @@ import java.util.stream.Stream;
 /** Both authorities validate the same explicit, idempotent button commands, including clicks from older panels. */
 public final class SettingsPanel {
     public static final List<String> NOTICES = List.of("highlights", "sounds", "joins", "leaves", "deaths", "advancements");
-    public static final List<String> FRIEND_SETTINGS = List.of(Friendship.REQUESTS, Friendship.REQUEST_ALERTS, Friendship.ACCEPT_ALERTS);
+    public static final List<String> FRIEND_SETTINGS = List.of(Friendship.REQUESTS, Friendship.REQUEST_ALERTS,
+            Friendship.ACCEPT_ALERTS, Friendship.JOIN_ALERTS, Friendship.LEAVE_ALERTS);
     static final Map<String, List<String>> CYCLES = Map.of(
             "personaltime", List.of("Server", "Dawn", "Noon", "Sunset", "Midnight"),
             "personalweather", List.of("Server", "Clear", "Rain"));
 
     static final Map<String, List<String>> FORMS = Map.of(
-            "chat", List.of("dmtoggle", "invites", "highlights", "sounds"),
+            "chat", List.of("dmtoggle", "invites", GroupVoice.AUTO_JOIN, "highlights", "sounds"),
             "notices", List.of("joins", "leaves", "deaths", "advancements"),
             "friends-settings", FRIEND_SETTINGS,
             "teleport-settings", List.of("tptoggle", "visits", "summons", "tpauto", "tpconfirm"),
-            "gameplay", List.of("fullbright", "autoafk", "deathcoords", "powertooltoggle", "combattimer", "coordinates", "durability"));
+            "gameplay", List.of("fullbright", "autoafk", "deathcoords", "powertooltoggle", "combattimer", "coordinates", "direction", "biome", "clock", "refill", "sitting", "durability"));
     private static final List<String> PERSONAL = Stream.of("chat", "friends-settings", "teleport-settings", "gameplay")
             .flatMap(key -> FORMS.get(key).stream()).filter(key -> !NOTICES.contains(key)).toList();
     public static final List<String> DIAGNOSTICS = List.of("doctor", "network", "debug");
@@ -35,7 +36,10 @@ public final class SettingsPanel {
             Map.entry(Friendship.REQUESTS, "Allow Friend Requests"),
             Map.entry(Friendship.REQUEST_ALERTS, "Friend Request Alerts"),
             Map.entry(Friendship.ACCEPT_ALERTS, "Friend Acceptance Alerts"),
+            Map.entry(Friendship.JOIN_ALERTS, "Friend Join Alerts"),
+            Map.entry(Friendship.LEAVE_ALERTS, "Friend Leave Alerts"),
             Map.entry("dmtoggle", "Private Messages"), Map.entry("invites", "Group Invitations"),
+            Map.entry(GroupVoice.AUTO_JOIN, "Auto-Join Group Voice"),
             Map.entry("highlights", "Mention Highlights"), Map.entry("sounds", "Mention Sounds"),
             Map.entry("joins", "Join Messages"), Map.entry("leaves", "Leave Messages"),
             Map.entry("deaths", "Death Messages"), Map.entry("advancements", "Advancements"),
@@ -43,7 +47,10 @@ public final class SettingsPanel {
             Map.entry("textmode", "Use Chat for Settings and Travel Confirmations"),
             Map.entry("fullbright", "Night Vision (Fullbright)"), Map.entry("autoafk", "Automatic AFK Detection"),
             Map.entry("combattimer", "Combat Timer"),
-            Map.entry("coordinates", "Coordinates HUD"), Map.entry("durability", "Durability Warnings"),
+            Map.entry("coordinates", "Coordinates HUD"),
+            Map.entry("direction", "Direction HUD"), Map.entry("biome", "Biome HUD"),
+            Map.entry("clock", "Time HUD"), Map.entry("refill", "Hotbar Refill"),
+            Map.entry("sitting", "Click to Sit"), Map.entry("durability", "Durability Warnings"),
             Map.entry("deathcoords", "Private Death Coordinates"), Map.entry("powertooltoggle", "Power Tools"),
             Map.entry("visits", "Teleport Requests"), Map.entry("summons", "Teleport-Here Requests"),
             Map.entry("tpconfirm", "Confirm before Teleporting"),
@@ -97,10 +104,19 @@ public final class SettingsPanel {
         this.out = out;
     }
 
+    public static void friendPresence(Dashboard.Output out, String player, boolean joined) {
+        if (joined) {
+            out.send("friend-join", "<green>Your friend <player> joined the game.</green>", Map.of("player", player));
+        } else {
+            out.send("friend-leave", "<yellow>Your friend <player> left the game.</yellow>", Map.of("player", player));
+        }
+    }
+
     public static void friendNotice(Dashboard.Output out, String player, Friendship action,
                                     java.util.function.Predicate<String> enabled) {
         if (action == Friendship.REQUEST && enabled.test(Friendship.REQUEST_ALERTS)) {
-            out.send("friend-request", "<yellow><player> sent a friend request. Use /moonbase settings friends received.</yellow>", Map.of("player", player));
+            out.send("friend-request", "<yellow><player> sent a friend request.</yellow> "
+                    + ClickArguments.run("/friends requests", "[View requests]", "green"), Map.of("player", player));
         } else if (action == Friendship.ACCEPT && enabled.test(Friendship.ACCEPT_ALERTS)) {
             out.send("friend-accepted", "<green><player> accepted your friend request.</green>", Map.of("player", player));
         }
@@ -112,12 +128,82 @@ public final class SettingsPanel {
 
     public static String command(String key) {
         return switch (key) {
-            case "invites" -> "group";
+            case "invites", GroupVoice.AUTO_JOIN -> "group";
             case "visits", "summons", "tpconfirm" -> "tptoggle";
             case "autoafk" -> "afk";
             case "deathcoords", "coordinates" -> "getpos";
             default -> key;
         };
+    }
+
+    private SocialCommands social() {
+        return new SocialCommands(id, repository, controls, out);
+    }
+
+    public CompletionStage<Void> friends(String[] args) {
+        return social().friends(args);
+    }
+
+    public CompletionStage<List<String>> friendTargets(String action) {
+        return social().friendTargets(action);
+    }
+
+    public static boolean offersArgument(String key, java.util.function.Predicate<String> permission,
+                                         java.util.function.Predicate<String> available) {
+        if (key.equals("text") || key.equals("textmode")) return permission.test(DialogSettings.PERMISSION);
+        if (!DialogSettings.permitted(textSection(key), permission)) return false;
+        if (FORMS.containsKey(key) || FRIEND_SETTINGS.contains(key)) return true;
+        return switch (key) {
+            case "notifications", "channels" -> true;
+            case "groups", "invite" -> available.test("group");
+            case "teleport" -> available.test("tpa") || available.test("tpahere");
+            case "threshold" -> available.test("durability");
+            case "timeout" -> available.test("autoafk");
+            case "trusted" -> available.test("tpauto");
+            case "ignored" -> available.test("ignore");
+            default -> available.test(key);
+        };
+    }
+
+    /** Complete only the caller's own lists, with the same access checks as the text controls. */
+    public CompletionStage<List<String>> suggestions(List<String> typed) {
+        var empty = CompletableFuture.completedFuture(List.<String>of());
+        if (typed.isEmpty()) return empty;
+        String key = typed.getFirst();
+        if (!controls.canOpen(textSection(key))) return empty;
+        if (key.equals("channels") && typed.size() == 1) {
+            return CompletableFuture.completedFuture(List.copyOf(controls.channels(false).keySet()));
+        }
+        if ((key.equals("groups") || key.equals("invite")) && controls.available("group")) {
+            if (typed.size() == 1) {
+                return repository.memberships(id).thenApply(all ->
+                        controls.canOpen(textSection(key)) && controls.available("group")
+                                ? all.stream().map(m -> m.group().name()).toList() : List.of());
+            }
+            if (key.equals("invite") && typed.size() == 3 && typed.getLast().equals("send")) {
+                return social().inviteTargets(typed.get(1));
+            }
+        }
+        if (typed.size() != 2) return empty;
+        if (key.equals("trusted") && controls.available("tpauto")) {
+            var trusted = controls.trusted();
+            if (typed.getLast().equals("add")) {
+                return CompletableFuture.completedFuture(controls.onlinePlayers().stream()
+                        .filter(other -> !other.equals(id) && !trusted.contains(other))
+                        .map(controls::onlineName).filter(java.util.Objects::nonNull).toList());
+            }
+            if (typed.getLast().equals("remove")) return storedNames(key, "tpauto", trusted);
+        }
+        if (key.equals("ignored") && typed.getLast().equals("remove") && controls.available("ignore")) {
+            return repository.ignoredPlayers(id).thenCompose(ids -> storedNames(key, "ignore", ids));
+        }
+        return empty;
+    }
+
+    private CompletionStage<List<String>> storedNames(String key, String command, java.util.Set<UUID> ids) {
+        return repository.playerNames(ids).thenApply(names ->
+                controls.canOpen(textSection(key)) && controls.available(command)
+                        ? PlayerPicker.stored(ids, names).stream().map(PlayerPicker.Entry::name).toList() : List.of());
     }
 
     public CompletionStage<Void> open(boolean staff, String[] args, DialogSettings menu, String input) {
@@ -141,8 +227,8 @@ public final class SettingsPanel {
                 return controls.set("textmode", args[1].equals("on")).thenCompose(v -> show(false));
             }
             if (!controls.canOpen(textSection(key))) return denied();
-            if (List.of("friends", "teleport", "invite").contains(key)) {
-                return new SocialCommands(id, repository, controls, out).open(args);
+            if (key.equals("teleport") || key.equals("invite")) {
+                return social().open(args);
             }
             if (FORMS.containsKey(key) && !key.equals("notices") && args.length == 1) return show(false, key);
             if (key.equals("timeout") || key.equals("threshold") || CYCLES.containsKey(key)) {
@@ -254,11 +340,11 @@ public final class SettingsPanel {
 
     // The text panel's "groups" command manages incoming chat, not group membership.
     private static String textSection(String key) {
-        if (FRIEND_SETTINGS.contains(key) || key.equals("friends") || key.equals("friends-settings")) return "friends";
+        if (FRIEND_SETTINGS.contains(key) || key.equals("friends-settings")) return "friends";
         return switch (key) {
             case "invite" -> "groups";
             case "teleport", "teleport-settings", "tptoggle", "tpauto", "visits", "summons", "tpconfirm", "trusted" -> "teleport";
-            case "gameplay", "timeout", "threshold", "personaltime", "personalweather", "fullbright", "autoafk", "deathcoords", "powertooltoggle", "combattimer", "coordinates", "durability" -> "gameplay";
+            case "gameplay", "timeout", "threshold", "personaltime", "personalweather", "fullbright", "autoafk", "deathcoords", "powertooltoggle", "combattimer", "coordinates", "direction", "biome", "clock", "refill", "sitting", "durability" -> "gameplay";
             default -> "chat";
         };
     }
@@ -371,8 +457,6 @@ public final class SettingsPanel {
             }
         }
         if (!staff) {
-            if ((all || section.equals("friends-settings")) && controls.canOpen("friends"))
-                SettingsChat.action(out, "/moonbase settings friends", "Friends · /moonbase settings friends");
             if ((all || section.equals("teleport-settings")) && controls.canOpen("teleport")) {
                 if (controls.available("tpa") || controls.available("tpahere"))
                     SettingsChat.action(out, "/moonbase settings teleport", "Teleport · /moonbase settings teleport");

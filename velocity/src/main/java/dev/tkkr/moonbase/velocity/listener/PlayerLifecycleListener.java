@@ -7,6 +7,8 @@ import com.velocitypowered.api.event.connection.LoginEvent;
 import com.velocitypowered.api.event.player.ServerPostConnectEvent;
 import com.velocitypowered.api.proxy.Player;
 import com.velocitypowered.api.proxy.ProxyServer;
+import dev.tkkr.moonbase.core.model.Group;
+import dev.tkkr.moonbase.utility.GroupVoice;
 import dev.tkkr.moonbase.velocity.Permissions;
 import dev.tkkr.moonbase.velocity.service.AsyncFailures;
 import dev.tkkr.moonbase.velocity.service.VelocityChatService;
@@ -20,6 +22,7 @@ import org.slf4j.Logger;
 
 import java.time.Duration;
 import java.util.UUID;
+import java.util.function.BooleanSupplier;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.ThreadLocalRandom;
@@ -42,10 +45,29 @@ public final class PlayerLifecycleListener {
     private final NetworkMessageService networkMessages;
     private final ResponseService responses;
     private final java.util.function.Predicate<Player> hidden;
-    private java.util.function.Consumer<UUID> voiceDisconnect = ignored -> {};
+    private GroupVoice voice;
+    private java.util.function.Predicate<Player> voiceAllowed;
 
-    public void onVoiceDisconnect(java.util.function.Consumer<UUID> disconnect) {
-        voiceDisconnect = disconnect;
+    public void groupVoice(GroupVoice voice, java.util.function.Predicate<Player> allowed) {
+        this.voice = voice;
+        this.voiceAllowed = allowed;
+        states.onGroupSwitch((id, group, saved) -> proxy.getPlayer(id).ifPresent(player ->
+                voice.switchGroup(id, group, saved, eligibleForVoice(player, group), this::scheduleVoice,
+                        responses.dashboard(player::sendMessage))));
+    }
+
+    private BooleanSupplier eligibleForVoice(Player player, Group group) {
+        UUID id = player.getUniqueId();
+        var connection = player.getCurrentServer().orElse(null);
+        return () -> player.isActive() && proxy.getPlayer(id).orElse(null) == player
+                && connection != null && player.getCurrentServer().orElse(null) == connection
+                && !hidden.test(player) && voiceAllowed.test(player)
+                && states.enabled(id, GroupVoice.AUTO_JOIN)
+                && states.group(id).filter(current -> current.id().equals(group.id())).isPresent();
+    }
+
+    private void scheduleVoice(Runnable task) {
+        proxy.getScheduler().buildTask(plugin, task).delay(Duration.ofMillis(50)).schedule();
     }
 
     private final AtomicLong nextGeneration = new AtomicLong();
@@ -149,6 +171,11 @@ public final class PlayerLifecycleListener {
         if (hidden.test(player)) {
             return;
         }
+        UUID id = player.getUniqueId();
+        if (voice != null && states.enabled(id, GroupVoice.AUTO_JOIN)) {
+            states.group(id).ifPresent(group -> voice.login(id, group, eligibleForVoice(player, group),
+                    this::scheduleVoice, responses.dashboard(player::sendMessage)));
+        }
         networkMessages.playerJoined(player, serverId).exceptionally(error -> {
             logger.warn("Could not publish join message for {}: {}",
                     player.getUsername(), AsyncFailures.unwrap(error).toString());
@@ -243,7 +270,7 @@ public final class PlayerLifecycleListener {
         if (currentPlayer != null && currentPlayer != player) {
             return;
         }
-        voiceDisconnect.accept(playerId);
+        if (voice != null) voice.disconnect(playerId);
         ConnectedPlayer connected = connectedPlayers.get(playerId);
         if (connected != null && connected.player() == player
                 && connectedPlayers.remove(playerId, connected)) {

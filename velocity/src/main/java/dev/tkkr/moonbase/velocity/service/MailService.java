@@ -5,10 +5,12 @@ import com.velocitypowered.api.event.Subscribe;
 import com.velocitypowered.api.event.player.ServerPostConnectEvent;
 import com.velocitypowered.api.proxy.Player;
 import com.velocitypowered.api.proxy.ProxyServer;
+import dev.tkkr.moonbase.core.model.SenderContext;
 import dev.tkkr.moonbase.utility.ClickArguments;
 import dev.tkkr.moonbase.utility.MailCommands;
 import dev.tkkr.moonbase.utility.MailStore;
 import dev.tkkr.moonbase.utility.UtilitySettings;
+import dev.tkkr.moonbase.velocity.delivery.VelocityDeliveryService.PrivateNotice;
 import dev.tkkr.moonbase.velocity.storage.ActivityStore;
 import net.kyori.adventure.text.minimessage.tag.resolver.TagResolver;
 import org.slf4j.Logger;
@@ -20,6 +22,8 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BooleanSupplier;
 import java.util.stream.Stream;
 
 /**
@@ -46,6 +50,42 @@ public final class MailService implements AutoCloseable {
         this.utilities = utilities;
         commands = new MailCommands(store, Clock.systemUTC(), () -> this.utilities.mail(),
                 () -> this.utilities.timezone(), logger::warn);
+    }
+
+    private volatile PrivateNotice notice = (id, sender, text) -> {};
+
+    public void onDelivery(PrivateNotice listener) {
+        notice = listener;
+    }
+
+    public CompletionStage<Boolean> fromDiscord(SenderContext sender,
+                                                MailCommands.Recipient target, String text,
+                                                BooleanSupplier current) {
+        var sent = new AtomicBoolean();
+        return commands.send(new MailCommands.Sender() {
+            public UUID id() { return sender.playerId(); }
+            public String name() { return sender.playerName(); }
+            public void send(String key, String fallback, Map<String, String> values) {}
+            public boolean allowed(String permission) { return false; }
+            public CompletionStage<MailCommands.Recipient> find(String name) {
+                return CompletableFuture.completedFuture(target);
+            }
+            public CompletionStage<Boolean> authorize(MailCommands.Recipient recipient, String body) {
+                return chat.fromDiscord(sender, recipient, body, true, current);
+            }
+            public void delivered(MailCommands.Recipient recipient) {
+                sent.set(true);
+                received(recipient, id(), name());
+            }
+        }, target, text).thenApply(ignored -> sent.get());
+    }
+
+    private void received(MailCommands.Recipient recipient, UUID sender, String name) {
+        proxy.getPlayer(recipient.id()).ifPresent(online -> online.sendMessage(responses.backend("mail-received",
+                "<yellow>You have new mail from <player>. Use "
+                + ClickArguments.run("/mail read", "green") + " to read it.</yellow>",
+                ResponseService.text("player", name))));
+        notice.send(recipient.id(), sender, "New Minecraft mail from " + name + ". Use /mail read in game.");
     }
 
     public void reconfigure(UtilitySettings utilities) {
@@ -146,10 +186,7 @@ public final class MailService implements AutoCloseable {
 
             @Override
             public void delivered(MailCommands.Recipient recipient) {
-                proxy.getPlayer(recipient.id()).ifPresent(online -> online.sendMessage(responses.backend("mail-received",
-                        "<yellow>You have new mail from <player>. Use "
-                        + ClickArguments.run("/mail read", "green") + " to read it.</yellow>",
-                        ResponseService.text("player", player.getUsername()))));
+                received(recipient, player.getUniqueId(), player.getUsername());
             }
         };
     }

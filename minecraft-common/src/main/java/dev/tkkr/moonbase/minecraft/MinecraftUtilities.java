@@ -4,6 +4,7 @@ import com.mojang.brigadier.CommandDispatcher;
 import dev.tkkr.moonbase.link.MoonbaseLog;
 import dev.tkkr.moonbase.link.BackendLink;
 import dev.tkkr.moonbase.link.BackendActions;
+import dev.tkkr.moonbase.utility.Alert;
 import dev.tkkr.moonbase.utility.Gameplay;
 import dev.tkkr.moonbase.utility.UtilityCommands;
 import dev.tkkr.moonbase.utility.PlayerStats;
@@ -23,7 +24,9 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.network.protocol.game.ClientboundRemoveMobEffectPacket;
 import net.minecraft.network.protocol.game.ClientboundUpdateMobEffectPacket;
+import net.minecraft.server.level.ServerBossEvent;
 import net.minecraft.stats.Stats;
+import net.minecraft.world.BossEvent;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.EquipmentSlot;
@@ -38,6 +41,7 @@ import net.minecraft.world.item.enchantment.Enchantment;
 import net.minecraft.world.item.enchantment.EnchantmentHelper;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.GameType;
+import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.Component;
@@ -75,10 +79,15 @@ import java.util.UUID;
 
 public final class MinecraftUtilities implements UtilityCommands.Platform<ServerPlayer>, AutoCloseable {
     private static MinecraftUtilities runtime;
+
+    public static dev.tkkr.moonbase.utility.SignEditor<ServerPlayer> signs() {
+        return runtime == null ? null : runtime.commands.signs;
+    }
     private Runnable unregisterTab = () -> { };
     /** Whether parse contexts carry the command source, as Moonbase's command mixins arrange on Forge and NeoForge. */
     private static volatile boolean sourceContexts;
     private java.util.function.Function<Class<?>, java.util.Collection<String>> modsOf;
+    private java.util.function.BiPredicate<ServerPlayer, BlockHitResult> mayUseBlock;
     private final MinecraftServer server;
     private final BackendLink link;
     private java.util.function.BiConsumer<ServerPlayer, byte[]> sendAction;
@@ -113,6 +122,7 @@ public final class MinecraftUtilities implements UtilityCommands.Platform<Server
             checkpoints.scheduleWithFixedDelay(() -> server.execute(() -> {
                 if (runtime == this) {
                     announcer.tick();
+                    chat.tickAlert();
                 }
             }), 1, 1, java.util.concurrent.TimeUnit.SECONDS);
         }
@@ -126,7 +136,8 @@ public final class MinecraftUtilities implements UtilityCommands.Platform<Server
     public static void start(MinecraftServer server, org.slf4j.Logger logger, String platform,
                              java.util.function.Function<String, String> modVersion,
                              java.util.function.Function<Class<?>, java.util.Collection<String>> modsOf,
-                             java.util.function.BiConsumer<ServerPlayer, byte[]> sendAction) {
+                             java.util.function.BiConsumer<ServerPlayer, byte[]> sendAction,
+                             java.util.function.BiPredicate<ServerPlayer, BlockHitResult> mayUseBlock) {
         Path directory = Path.of("config", "moonbase");
         sourceContexts = !platform.equals("fabric");
         BackendLink link = null;
@@ -138,6 +149,7 @@ public final class MinecraftUtilities implements UtilityCommands.Platform<Server
             runtime = new MinecraftUtilities(server, directory, link, logger::warn);
             runtime.modsOf = modsOf;
             runtime.sendAction = sendAction;
+            runtime.mayUseBlock = mayUseBlock;
             PlasmoVoiceVanish.start(logger);
             if (!link.networked() && modVersion.apply("tab") != null) {
                 // TAB also initializes in the server-starting event. Its listener may follow Moonbase's.
@@ -188,6 +200,11 @@ public final class MinecraftUtilities implements UtilityCommands.Platform<Server
                 player.getX(), player.getY(), player.getZ(), 1f, 1f, System.nanoTime()));
     }
 
+    static Set<UUID> friendPresence(UUID subject, String name, boolean joined) {
+        var game = runtime;
+        return game == null || game.chat == null ? Set.of() : game.chat.friendPresence(subject, name, joined);
+    }
+
     public static boolean receives(ServerPlayer player, String key) {
         var game = runtime;
         if (game == null) {
@@ -232,11 +249,16 @@ public final class MinecraftUtilities implements UtilityCommands.Platform<Server
         }
     }
 
+    public static boolean combatBlocked(ServerPlayer player) {
+        return runtime != null && runtime.commands.combatBlocked(player);
+    }
+
     public static void combatHit(ServerPlayer attacker, ServerPlayer victim) {
         if (runtime != null && attacker.isAlive()) runtime.commands.combatHit(attacker, victim);
     }
 
     public static void combatLogout(ServerPlayer player) {
+        if (player.getVehicle() instanceof Seat seat) seat.discard();
         if (runtime != null && runtime.server.isRunning() && !runtime.server.isStopped() && player.isAlive()) {
             runtime.commands.combatLogout(player);
         }
@@ -253,6 +275,7 @@ public final class MinecraftUtilities implements UtilityCommands.Platform<Server
             SignedInput.disconnect(player.getUUID());
             if (runtime != null) {
                 runtime.commands.disconnected(player);
+                if (runtime.bar != null) runtime.bar.removePlayer(player);
                 if (runtime.chat != null) {
                     runtime.chat.disconnected(player);
                 }
@@ -282,11 +305,17 @@ public final class MinecraftUtilities implements UtilityCommands.Platform<Server
                                 com.mojang.brigadier.arguments.ArgumentType<String> greedy,
                                 boolean linked) {
         var arguments = arguments(greedy);
-        VanillaOverrides.namespace(dispatcher);
+        VanillaOverrides.namespace(dispatcher, linked, wrap);
         for (String name : UtilityCommands.backendCommands(linked)) {
             registerCommand(dispatcher, wrap, arguments, name, "moonbase:" + name);
             if (dispatcher.getRoot().getChild(name) == null) {
                 registerCommand(dispatcher, wrap, arguments, name, name);
+            } else if (!linked && VanillaOverrides.CHAT.contains(name)) {
+                VanillaOverrides.replace(dispatcher, name, wrap, arguments, MinecraftUtilities::chatAvailable,
+                        values(name), (player, command, args) -> {
+                            runtime.chat.execute(player, command, args, UtilityCommands.COMMANDS);
+                            return 1;
+                        });
             } else if (VanillaOverrides.NAMES.contains(name)) {
                 VanillaOverrides.replace(dispatcher, name, wrap, arguments, MinecraftUtilities::overrides,
                         values(name),
@@ -348,8 +377,12 @@ public final class MinecraftUtilities implements UtilityCommands.Platform<Server
                         && runtime.link.settings().aliases().get(name).map(current -> current.permission() == null
                         || runtime.allowed(player, current.permission())).orElse(false)))
                 .executes(executor);
-        dev.tkkr.moonbase.utility.CommandAliases.attach(literal, alias,
-                arguments.word(null), arguments.greedy(), executor);
+        dev.tkkr.moonbase.utility.CommandAliases.attach(literal, alias, arguments, executor, (source, prefix) -> {
+            MinecraftUtilities game = runtime;
+            return game != null && source.getEntity() instanceof ServerPlayer player
+                    ? game.players().stream().filter(other -> game.canSee(player, other)).map(game::name).toList()
+                    : List.of();
+        });
         dispatcher.register(literal);
     }
 
@@ -386,19 +419,28 @@ public final class MinecraftUtilities implements UtilityCommands.Platform<Server
                 && game.allowed(player, "moonbase.command." + UtilityCommands.canonical(name));
     }
 
+    private static boolean chatAvailable(ServerPlayer player, String name) {
+        MinecraftUtilities game = runtime;
+        return game != null && game.chat != null && game.link.settings().available(name) && game.chat.canRun(player, name);
+    }
+
     private static void registerCommand(CommandDispatcher<CommandSourceStack> dispatcher,
                                         java.util.function.UnaryOperator<java.util.function.Predicate<CommandSourceStack>> wrap,
                                         CommandTree.Arguments<CommandSourceStack> arguments, String name, String label) {
         var literal = Commands.literal(label)
                 .requires(wrap.apply(source -> source.getEntity() instanceof ServerPlayer player && runtime != null
-                        && runtime.link.settings().available(name) && runtime.allowed(player, ChatCommandNames.COMMANDS.contains(name) ? StandaloneChat.permission(name)
-                        : "moonbase.command." + UtilityCommands.canonical(name))))
+                        && runtime.link.settings().available(name) && (ChatCommandNames.COMMANDS.contains(name)
+                        ? chatAvailable(player, name)
+                        : runtime.allowed(player, "moonbase.command." + UtilityCommands.canonical(name)))))
                 .executes(context -> execute(context.getSource(), name, new String[0]));
         if (name.equals("moonbase")) {
             CommandTree.attachSubcommands(literal, CommandSyntax.subcommands(name), arguments,
-                    child -> StandaloneChat.restrictedChild(child) ? wrap.apply(source -> source.getEntity() instanceof ServerPlayer player
-                            && runtime != null && runtime.chat != null && runtime.chat.childAvailable(player, child)) : null,
-                    values(name), (context, args) -> execute(context.getSource(), name, args));
+                    child -> child.equals("help") ? null : wrap.apply(source -> source.getEntity() instanceof ServerPlayer player
+                            && runtime != null && runtime.chat != null && runtime.chat.childAvailable(player, child)),
+                    values(name), (context, args) -> execute(context.getSource(), name, args),
+                    (child, branch) -> !child.equals("settings") ? null : wrap.apply(source ->
+                            source.getEntity() instanceof ServerPlayer player && runtime != null && runtime.chat != null
+                                    && runtime.chat.offersSetting(player, branch)));
         } else {
             CommandTree.attach(literal, name, arguments, null, values(name),
                     (context, args) -> execute(context.getSource(), name, args));
@@ -409,10 +451,10 @@ public final class MinecraftUtilities implements UtilityCommands.Platform<Server
     /** Suggests values for {@code alias}'s arguments, adding registry entries for item, enchantment, and world slots. */
     private static CommandTree.Values<CommandSourceStack> values(String alias) {
         return (source, typed, partial) -> source.getEntity() instanceof ServerPlayer player
-                ? suggestions(player, alias, typed) : List.of();
+                ? suggestions(player, alias, typed, partial) : List.of();
     }
 
-    private static List<String> suggestions(ServerPlayer player, String alias, List<String> typed) {
+    private static List<String> suggestions(ServerPlayer player, String alias, List<String> typed, String partial) {
         MinecraftUtilities game = runtime;
         if (game == null) {
             return List.of();
@@ -421,22 +463,15 @@ public final class MinecraftUtilities implements UtilityCommands.Platform<Server
         if (slot == null) {
             return List.of();
         }
-        var values = new java.util.ArrayList<>(game.commands.suggestions(player, alias, typed));
+        var values = game.commands.suggestions(player, alias, typed, partial, slot);
         switch (slot.kind()) {
             case ITEM -> BuiltInRegistries.ITEM.keySet().stream().filter(id -> !id.getPath().equals("air"))
                     .map(Identifier::toString).sorted().forEach(values::add);
             case ENCHANTMENT -> game.server.registryAccess().lookupOrThrow(Registries.ENCHANTMENT).keySet().stream()
                     .map(Identifier::toString).sorted().forEach(values::add);
             case WORLD -> game.server.getAllLevels().forEach(level -> values.add(level.dimension().identifier().toString()));
-            case GROUP_PLAYER -> {
-                if (game.chat != null) values.addAll(game.chat.groupTargets(player, typed.getLast()));
-            }
-            case GROUP, CHANNEL -> {
-                if (game.chat != null) {
-                    values.addAll(game.chat.groupSuggestions(player, slot.name()));
-                }
-            }
             default -> {
+                if (game.chat != null) values.addAll(game.chat.suggestions(player, alias, typed, slot));
             }
         }
         return values;
@@ -545,6 +580,10 @@ public final class MinecraftUtilities implements UtilityCommands.Platform<Server
         }, game.chat, action -> game.sendAction.accept(player, SignedInput.dialogClick(player, action)));
     }
 
+    @Override public dev.tkkr.moonbase.utility.SignEditor.Target signTarget(ServerPlayer player) {
+        return MinecraftSigns.target(player, mayUseBlock);
+    }
+
     @Override public void closeDialog(ServerPlayer player) {
         player.connection.send(net.minecraft.network.protocol.common.ClientboundClearDialogPacket.INSTANCE);
     }
@@ -581,6 +620,11 @@ public final class MinecraftUtilities implements UtilityCommands.Platform<Server
     @Override public int ping(ServerPlayer player) { return player.connection.latency(); }
     @Override public int seaLevel(ServerPlayer player) { return player.level().getSeaLevel(); }
     @Override public int experienceLevel(ServerPlayer player) { return player.experienceLevel; }
+    @Override public String biome(ServerPlayer player) {
+        return player.level().getBiome(player.blockPosition()).unwrapKey()
+                .map(key -> key.identifier().getPath()).orElse("");
+    }
+
     @Override public long time(ServerPlayer player) { return player.level().getDefaultClockTime(); }
     @Override public ServerPlayer find(String name) { return server.getPlayerList().getPlayerByName(name); }
     @Override public ServerPlayer find(UUID id) { return server.getPlayerList().getPlayer(id); }
@@ -1149,6 +1193,11 @@ public final class MinecraftUtilities implements UtilityCommands.Platform<Server
         return item instanceof BlockItem ? BuiltInRegistries.ITEM.getKey(item).toString() : null;
     }
 
+    @Override
+    public void unsafeLanding(ServerPlayer player, String code) {
+        sendAction.accept(player, SignedInput.unsafeLanding(player, code));
+    }
+
     public static boolean usePowerTool(ServerPlayer player) {
         MinecraftUtilities game = runtime;
         return game != null && !player.isSpectator() && player.isAlive() && game.commands.usePowerTool(player,
@@ -1159,6 +1208,59 @@ public final class MinecraftUtilities implements UtilityCommands.Platform<Server
     private boolean runPowerTool(ServerPlayer player, String command) {
         // Vanilla strips one slash. Preserve roots such as /wand from a binding of //wand.
         return !refuseCommand(player, command) && command(player, "/" + command);
+    }
+
+    private ServerBossEvent bar;
+
+    @Override public void alert(Alert.Frame frame) {
+        if (frame == null) {
+            if (bar != null) bar.removeAllPlayers();
+            bar = null;
+            return;
+        }
+        var colour = BossEvent.BossBarColor.valueOf(frame.colour().toUpperCase(java.util.Locale.ROOT));
+        if (bar == null) {
+            bar = new ServerBossEvent(UUID.randomUUID(), Component.literal(frame.title()),
+                    colour, BossEvent.BossBarOverlay.PROGRESS);
+        }
+        bar.setName(Component.literal(frame.title()));
+        bar.setColor(colour);
+        bar.setProgress(frame.progress());
+        // A respawn replaces the ServerPlayer instance without a disconnect.
+        for (ServerPlayer viewer : java.util.List.copyOf(bar.getPlayers())) {
+            if (find(viewer.getUUID()) != viewer) bar.removePlayer(viewer);
+        }
+        for (ServerPlayer player : players()) bar.addPlayer(player);
+    }
+
+    @Override public boolean sit(ServerPlayer player) {
+        return Seat.sit(player, null);
+    }
+
+    public static boolean sit(ServerPlayer player, BlockPos block) {
+        return runtime != null && runtime.commands.gameplayEnabled(player, "sitting")
+                && Seat.sit(player, block);
+    }
+
+    public static ItemStack refillCandidate(ServerPlayer player, ItemStack stack) {
+        return runtime != null && stack.getCount() == 1 && stack.isStackable() && !player.isCreative()
+                && stack == player.getMainHandItem() && runtime.commands.gameplayEnabled(player, "refill")
+                ? stack.copy() : ItemStack.EMPTY;
+    }
+
+    public static void refill(ServerPlayer player, ItemStack match) {
+        if (match.isEmpty() || !player.isAlive() || !player.getMainHandItem().isEmpty()) return;
+        var inventory = player.getInventory();
+        for (int i = 9; i < 36; i++) {
+            var stack = inventory.getItem(i);
+            if (ItemStack.isSameItemSameComponents(stack, match)) {
+                inventory.setItem(i, ItemStack.EMPTY);
+                inventory.setItem(inventory.getSelectedSlot(), stack);
+                inventory.setChanged();
+                player.inventoryMenu.broadcastChanges();
+                return;
+            }
+        }
     }
 
     public static boolean isUnlimited(ServerPlayer player, ItemStack stack) {
@@ -1223,6 +1325,9 @@ public final class MinecraftUtilities implements UtilityCommands.Platform<Server
     public void close() {
         unregisterTab.run();
         checkpoints.shutdown();
+        for (ServerPlayer player : players()) {
+            if (player.getVehicle() instanceof Seat seat) seat.discard();
+        }
         players().forEach(commands::disconnected);
         if (chat != null) {
             chat.close();

@@ -378,6 +378,12 @@ public final class AppConfig {
             channelNames.add(channel.id());
             channelNames.addAll(channel.aliases());
         });
+        for (String name : channelNames) {
+            if (dev.tkkr.moonbase.utility.CommandAliases.RESERVED.contains(name)
+                    && !Set.of("local", "global", "l", "g").contains(name)) {
+                throw new IllegalArgumentException("Configured channel conflicts with /" + name);
+            }
+        }
         // Leave /discord available for a configured invite alias when the bot is disabled.
         if (discord.botEnabled && !channelNames.add("discord")) {
             throw new IllegalArgumentException("Configured channel conflicts with /discord");

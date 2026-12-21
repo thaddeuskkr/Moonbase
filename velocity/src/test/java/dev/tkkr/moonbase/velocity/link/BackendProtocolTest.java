@@ -28,6 +28,21 @@ class BackendProtocolTest {
     }
 
     @Test
+    void unsafeLandingNoticesAndConfirmationsAreBoundToTheTravelerAndDirection() {
+        BackendActions bridge = new BackendActions(secret);
+        UUID id = UUID.randomUUID();
+        byte[] warning = bridge.encode(id, new Action(Type.UNSAFE_LANDING, "4821"));
+        assertNull(bridge.decode(id, warning, false));
+        assertNull(bridge.decode(UUID.randomUUID(), warning, true));
+        assertEquals("4821", bridge.decode(id, warning, true).value());
+        assertNull(bridge.decode(id, warning, true));
+        byte[] retry = bridge.encode(id, new Action(Type.CONFIRM_LANDING, "4821"));
+        assertNull(bridge.decode(id, retry, true));
+        assertNull(bridge.decode(UUID.randomUUID(), retry, false));
+        assertEquals(Type.CONFIRM_LANDING, bridge.decode(id, retry, false).type());
+    }
+
+    @Test
     void powerToolClicksAreAuthenticatedOneWayAndConsumedOnce() {
         BackendActions bridge = new BackendActions(secret);
         UUID id = UUID.randomUUID();

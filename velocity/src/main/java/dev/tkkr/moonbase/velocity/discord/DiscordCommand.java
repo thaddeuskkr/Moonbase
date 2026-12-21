@@ -21,18 +21,23 @@ import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BiConsumer;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 
 /** Registration, role configuration and dispatch all use the same command name. */
 public enum DiscordCommand {
     LIST("list", "List online Minecraft players by server"),
     PROFILE("profile", "View a Minecraft player on this Discord server's linked backends"),
     PLAYTIME("playtime", "Show playtime on this Discord server's linked backends"),
+    SEEN("seen", "Show when a Minecraft player was last seen on a linked server"),
+    WHISPER("whisper", "Send a private Minecraft message from your linked account"),
+    MAIL("mail", "Send Minecraft mail from your linked account"),
     STATUS("status", "Check Minecraft server availability and player counts"),
     LINK("link", "Link your account using a private code from /discord link in Minecraft"),
     UNLINK("unlink", "Disconnect your own Minecraft account");
 
     record Context(ProxyServer proxy, Predicate<Player> hidden, NetworkUtilities network, ActivityStore activity,
-                   DiscordState state, DiscordStatus monitor, BiConsumer<Player, String> linked) {}
+                   DiscordState state, DiscordStatus monitor, BiConsumer<Player, String> linked,
+                   Supplier<DiscordMessages> messaging) {}
 
     final String key;
     private final String description;
@@ -55,7 +60,10 @@ public enum DiscordCommand {
         var command = Commands.slash(key, description);
         return switch (this) {
             case LIST -> command.addOption(OptionType.STRING, "server", "Limit the list to one backend");
-            case PROFILE, PLAYTIME -> command.addOption(OptionType.STRING, "player", "Leave blank for your linked account");
+            case WHISPER, MAIL -> command
+                    .addOption(OptionType.STRING, "player", "Minecraft player name", true)
+                    .addOption(OptionType.STRING, "message", "Private message", true);
+            case PROFILE, PLAYTIME, SEEN -> command.addOption(OptionType.STRING, "player", "Leave blank for your linked account");
             case LINK -> command.addOption(OptionType.STRING, "code", "Private code from /discord link in Minecraft", true);
             case STATUS, UNLINK -> command;
         };
@@ -82,7 +90,21 @@ public enum DiscordCommand {
                         player -> context.network() != null && context.network().away(player));
             }
             case STATUS -> context.monitor().embed(servers);
-            case PROFILE, PLAYTIME -> activity(interaction, servers, context);
+            case PROFILE, PLAYTIME, SEEN -> activity(interaction, servers, context);
+            case WHISPER, MAIL -> {
+                var service = context.messaging().get();
+                if (context.state() == null || service == null) yield unavailable();
+                String account = interaction.getUser().getId();
+                var id = context.state().minecraft(account);
+                if (id == null) yield error("Link required", "Use /discord link in Minecraft first.");
+                var player = interaction.getOption("player");
+                var message = interaction.getOption("message");
+                if (player == null || message == null) yield unavailable();
+                boolean sent = service.send(context, servers, id, account, player.getAsString().strip(),
+                        message.getAsString(), this == MAIL);
+                yield sent ? success(this == MAIL ? "Mail sent" : "Whisper sent", "Sent to Minecraft.")
+                        : error("Not sent", "Check the player name, linked servers, permissions and message limits.");
+            }
             case LINK, UNLINK -> account(interaction, servers, context);
         };
     }
@@ -101,10 +123,14 @@ public enum DiscordCommand {
             return error("Already linked", "Use `/unlink` before connecting another Minecraft account.");
         }
         var code = interaction.getOption("code");
-        Player player = code == null ? null : state.link(code.getAsString().strip().toLowerCase(Locale.ROOT), id,
+        Player player = code == null ? null : state.link(code.getAsString(), id,
                 candidate -> !context.hidden().test(candidate) && present(candidate, servers));
         if (player == null) {
-            return error("Could not link", "Run `/discord link` again in Minecraft and stay online on a linked server.");
+            if (state.limited(id)) {
+                return error("Too many attempts", "Wait a minute before trying `/link` again.");
+            }
+            return error("Could not link", "Check your code and stay online and visible on a linked server. "
+                    + "Use `/discord link` in Minecraft for a new code.");
         }
         context.linked().accept(player, id);
         return success("Account linked", "Connected to `" + player.getUsername().replace('`', ' ') + "`. Try `/profile`.");
@@ -138,6 +164,15 @@ public enum DiscordCommand {
     }
 
     MessageEmbed describe(PlayerActivity.View view, Set<String> servers, Player player, NetworkUtilities network) {
+        if (this == SEEN) {
+            if (player != null) {
+                String server = player.getCurrentServer().map(c -> c.getServerInfo().getName()).orElse("");
+                return servers.contains(server.toLowerCase(Locale.ROOT)) ? success(view.name(), "Online on " + server) : unknown();
+            }
+            if (view.online() || view.lastSeen() == null || !servers.contains(view.server().toLowerCase(Locale.ROOT))) return unknown();
+            long epoch = view.lastSeen().getEpochSecond();
+            return success(view.name(), "Last seen on " + view.server() + " <t:" + epoch + ":R> (<t:" + epoch + ":f>).");
+        }
         var times = view.serverTotals().entrySet().stream()
                 .filter(entry -> servers.contains(entry.getKey().toLowerCase(Locale.ROOT)))
                 .toList();

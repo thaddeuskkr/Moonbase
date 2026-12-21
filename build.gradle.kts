@@ -75,7 +75,7 @@ subprojects {
             options.encoding = "UTF-8"
             options.release.set(25)
         }
-        if (name !in setOf("core", "yaml")) {
+        if (name !in setOf("core", "yaml", "format")) {
             dependencies.add("compileOnly", "maven.modrinth:tab-was-taken:HlsRTW5F")
             // The installed voice plugins supply these classes, including on standalone servers.
             listOf(
@@ -89,17 +89,19 @@ subprojects {
                 dependencies.add("compileOnly", dependencies.create(module) { isTransitive = false })
             }
         }
-        if (name !in setOf("core", "velocity", "yaml")) {
-            val parser = configurations.create("embeddedYaml") {
-                isCanBeConsumed = false
+        if (name !in setOf("core", "velocity", "yaml", "format")) {
+            val embedded = configurations.create("embeddedBackend") { isCanBeConsumed = false }
+            val modules = if (name == "paper-platform") listOf(":yaml") else listOf(":yaml", ":format")
+            for (module in modules) {
+                dependencies.add(embedded.name, dependencies.project(mapOf("path" to module, "configuration" to "embedded")))
             }
-            dependencies.add(parser.name, dependencies.project(mapOf("path" to ":yaml", "configuration" to "embedded")))
-            dependencies.add("implementation", files(parser))
+            dependencies.add("implementation", files(embedded))
             tasks.named<Jar>("jar") {
                 from(backendVersion) { into("dev/tkkr/moonbase/link") }
-                dependsOn(parser)
-                from(parser.elements.map { files -> files.map { zipTree(it) } }) {
-                    include("dev/tkkr/moonbase/**", "META-INF/licenses/SnakeYAML*")
+                dependsOn(embedded)
+                from(embedded.elements.map { files -> files.map { zipTree(it) } }) {
+                    include("dev/tkkr/moonbase/**", "META-INF/licenses/SnakeYAML*",
+                            "META-INF/licenses/Adventure*", "META-INF/licenses/Examination*")
                 }
             }
         }
@@ -113,7 +115,7 @@ subprojects {
     }
 }
 
-val releaseProjects = subprojects.filter { it.name !in setOf("core", "yaml") }
+val releaseProjects = subprojects.filter { it.name !in setOf("core", "yaml", "format") }
 tasks.register<Sync>("releaseArtifacts") {
     group = "build"
     description = "Stages the selected Moonbase runtime jars in build/releases."

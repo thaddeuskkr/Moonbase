@@ -6,7 +6,10 @@ import su.plo.voice.api.addon.InjectPlasmoVoice;
 import su.plo.voice.api.addon.ServerAddonsLoader;
 import su.plo.voice.api.addon.annotation.Addon;
 import su.plo.voice.api.addon.annotation.Dependency;
+import su.plo.voice.api.event.EventPriority;
+import su.plo.voice.api.event.EventSubscribe;
 import su.plo.voice.api.server.PlasmoBaseVoiceServer;
+import su.plo.voice.api.server.event.connection.UdpClientConnectedEvent;
 import su.plo.voice.api.server.player.VoicePlayer;
 import su.plo.voice.groups.api.Group;
 import su.plo.voice.groups.api.GroupsApi;
@@ -84,10 +87,27 @@ public final class PlasmoGroups implements AddonInitializer, GroupVoice.Channels
         rooms.put(group, success.getGroup());
     }
 
+    @EventSubscribe(priority = EventPriority.HIGHEST)
+    public void onConnected(UdpClientConnectedEvent event) {
+        owner.connected(event.getConnection().getPlayer().getInstance().getUuid());
+    }
+
     @Override
-    public Dashboard join(UUID id, UUID group) {
+    public boolean connected(UUID id) {
+        return voice.getPlayerManager().getPlayerById(id).filter(VoicePlayer::hasVoiceChat).isPresent();
+    }
+
+    @Override
+    public Dashboard join(UUID id, UUID group, GroupVoice.Action action) {
         VoicePlayer player = voice.getPlayerManager().getPlayerById(id).orElse(null);
         if (player == null || !player.hasVoiceChat() || player.isVoiceDisabled()) return Dashboard.VOICE_CONNECT;
+        if (action.automatic()) {
+            Group current = api.getPlayerGroup(id);
+            // Only a deliberate group switch can move an existing Moonbase participant.
+            if (current != null && (action == GroupVoice.Action.LOGIN || !managed.containsKey(current.getId()))) {
+                return Dashboard.VOICE_ALREADY;
+            }
+        }
         create(group); // Plasmo removes nonpersistent rooms when the last participant leaves.
         Group room = rooms.get(group);
         joining.set(new Admission(room, player));

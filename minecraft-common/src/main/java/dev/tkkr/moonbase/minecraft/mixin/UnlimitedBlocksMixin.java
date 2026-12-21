@@ -9,12 +9,47 @@ import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.context.UseOnContext;
+import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.Unique;
+import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.phys.BlockHitResult;
 import org.spongepowered.asm.mixin.injection.Redirect;
 
 @Mixin(ServerPlayerGameMode.class)
 abstract class UnlimitedBlocksMixin {
+    @Shadow @Final protected ServerPlayer player;
+    @Unique private ItemStack moonbase$lastItem = ItemStack.EMPTY;
+
+    @Inject(method = "useItemOn", at = @At("HEAD"), cancellable = true)
+    private void moonbase$onBlock(ServerPlayer player, Level level, ItemStack stack, InteractionHand hand,
+                                  BlockHitResult hit, CallbackInfoReturnable<InteractionResult> callback) {
+        if (hand == InteractionHand.MAIN_HAND && stack.isEmpty() && MinecraftUtilities.sit(player, hit.getBlockPos())) {
+            callback.setReturnValue(InteractionResult.SUCCESS);
+            return;
+        }
+        moonbase$lastItem = MinecraftUtilities.refillCandidate(player, stack);
+    }
+
+    @Inject(method = "useItem", at = @At("HEAD"))
+    private void moonbase$beforeUse(ServerPlayer player, Level level, ItemStack stack, InteractionHand hand,
+                                    CallbackInfoReturnable<InteractionResult> callback) {
+        moonbase$lastItem = MinecraftUtilities.refillCandidate(player, stack);
+    }
+
+    @Inject(method = {"useItem", "useItemOn"}, at = @At("RETURN"))
+    private void moonbase$afterUse(CallbackInfoReturnable<InteractionResult> callback) {
+        var match = moonbase$lastItem;
+        moonbase$lastItem = ItemStack.EMPTY;
+        if (!match.isEmpty() && callback.getReturnValue().consumesAction()) {
+            MinecraftUtilities.refill(player, match);
+        }
+    }
+
     @Redirect(method = "useItemOn", at = @At(value = "INVOKE", target =
             "Lnet/minecraft/world/item/ItemStack;useOn(Lnet/minecraft/world/item/context/UseOnContext;)Lnet/minecraft/world/InteractionResult;"))
     private InteractionResult moonbase$refill(ItemStack stack, UseOnContext context) {

@@ -2,6 +2,7 @@ package dev.tkkr.moonbase.utility;
 
 import dev.tkkr.moonbase.core.service.RequestAudience;
 import dev.tkkr.moonbase.core.service.SocialRepository;
+import dev.tkkr.moonbase.link.BackendActions;
 import dev.tkkr.moonbase.link.BackendActions.Type;
 import dev.tkkr.moonbase.utility.TeleportRequests.Request;
 import dev.tkkr.moonbase.utility.UtilityCommands.Position;
@@ -21,7 +22,9 @@ import static dev.tkkr.moonbase.utility.UtilityCommands.toggleFallback;
 
 /** Teleport requests, movement, saved positions and the warmup protocol shared by all backends. */
 final class TeleportCommands<P> extends UtilityContext<P> {
+    private final UtilityCommands<P> commands;
     private final TeleportRequests requests;
+    private final LandingConfirmations<P> confirmations;
     private final PlayerActivity activity;
     private final LogoutPositions logout;
     private final java.util.function.Consumer<String> logger;
@@ -39,28 +42,32 @@ final class TeleportCommands<P> extends UtilityContext<P> {
     private record Warmup(String token, Position start, long deadline, Runnable complete) {
     }
 
-    TeleportCommands(UtilityContext<P> context, Path directory, PlayerActivity activity,
+    TeleportCommands(UtilityCommands<P> context, Path directory, PlayerActivity activity,
                      java.util.function.Consumer<String> logger,
                      SocialRepository social) throws IOException {
         super(context);
+        commands = context;
         this.social = social;
         this.activity = activity;
         logout = new LogoutPositions(directory.resolve("logout-positions"));
         preferences = networked ? null : new TeleportPreferences(directory.resolve("teleport-preferences.properties"));
         this.logger = logger;
         this.requests = new TeleportRequests(clock);
+        confirmations = new LandingConfirmations<>(clock);
     }
 
     void disconnect(P player) {
         UUID id = platform.id(player);
         savePosition(player, platform.concealed(player));
         requests.disconnect(id);
+        confirmations.clear(id, player);
         warmups.remove(id);
         previous.remove(id);
     }
 
     public UUID recordPrevious(P player, Position position) {
         UUID token = UUID.randomUUID();
+        confirmations.clear(platform.id(player), player);
         previous.put(platform.id(player), new Previous(token, position));
         return token;
     }
@@ -70,7 +77,7 @@ final class TeleportCommands<P> extends UtilityContext<P> {
     }
 
     public UUID teleport(P player, Position destination) {
-        if (destination == null) {
+        if (destination == null || commands.combatBlocked(player)) {
             return null;
         }
         Position original = platform.position(player);
@@ -122,16 +129,24 @@ final class TeleportCommands<P> extends UtilityContext<P> {
                     P target = platform.find(UUID.fromString(value));
                     token = target == null ? null : teleport(player, platform.position(target));
                 }
+                case CONFIRM_LANDING -> {
+                    confirmLanding(player, value);
+                    return "";
+                }
                 case TELEPORT_SAFE -> {
-                    P target = platform.find(UUID.fromString(value));
+                    String[] args = value.split(" ", 2);
+                    P target = platform.find(UUID.fromString(args[0]));
                     if (target == null) {
                         return null;
                     }
                     Position destination = platform.position(target);
-                    Landing landing = landing(player, destination);
+                    Position confirmed = args.length == 2 && !args[1].equals("check") ? Position.decode(args[1]) : null;
+                    if (confirmed != null && !confirmed.sameSpot(destination)) return null;
+                    Landing landing = confirmed == null ? landing(player, destination) : new Landing(destination, false);
                     if (landing == null) {
+                        if (args.length == 2) return BackendActions.UNSAFE + " " + destination.encode();
                         respond(player, LANDING_UNSAFE.key(), LANDING_UNSAFE.fallback());
-                        return dev.tkkr.moonbase.link.BackendActions.UNSAFE;
+                        return BackendActions.UNSAFE;
                     }
                     token = teleport(player, landing.position());
                     if (token != null) {
@@ -143,8 +158,10 @@ final class TeleportCommands<P> extends UtilityContext<P> {
                     // moving player's game mode and flight, decides; this only spares them a pointless server switch.
                     Position here = platform.position(player);
                     var teleport = utilities().teleport();
-                    return !teleport.safeLanding() || platform.safe(player, here, false)
-                            || platform.nearestSafe(player, here, teleport.safeLandingRadius()) != null ? "" : null;
+                    if (!value.isEmpty() && !value.equals("check")) return Position.decode(value).sameSpot(here) ? "" : null;
+                    if (!teleport.safeLanding() || platform.safe(player, here, false)
+                            || platform.nearestSafe(player, here, teleport.safeLandingRadius()) != null) return "";
+                    return value.isEmpty() ? null : BackendActions.UNSAFE + " " + here.encode();
                 }
                 case TELEPORT_POSITION -> token = teleport(player, Position.decode(value));
                 case TELEPORT_COORDINATES -> {
@@ -172,7 +189,7 @@ final class TeleportCommands<P> extends UtilityContext<P> {
                 case TRAVEL_CHECK -> {
                     Warmup warmup = warmups.get(platform.id(player));
                     if (warmup == null || warmup.complete() != null || !warmup.token().equals(value)
-                            || cancelled(player, warmup)) {
+                            || cancelled(player, warmup) || commands.combatBlocked(player)) {
                         return null;
                     }
                     warmups.remove(platform.id(player), warmup);
@@ -431,30 +448,70 @@ final class TeleportCommands<P> extends UtilityContext<P> {
      * again when it ends. {@code unsafe} runs after the player hears there is nowhere safe to land.
      */
     void travel(P player, Supplier<Position> destination, Feedback missing, Feedback arrived, Runnable unsafe) {
-        if (!cooledDown(player)) {
-            return;
-        }
+        travel(player, destination, missing, arrived, unsafe, null);
+    }
+
+    private void travel(P player, Supplier<Position> destination, Feedback missing, Feedback arrived,
+                        Runnable unsafe, Position confirmed) {
+        if (!cooledDown(player)) return;
         Position planned = destination.get();
-        if (planned == null) {
-            respond(player, missing.key(), missing.fallback(), missing.values());
-            return;
-        }
+        if (!available(player, planned, missing, confirmed)) return;
         int delay = warmupSeconds(player);
-        if (delay > 0 && unsafe != null && landing(player, planned) == null) {
-            respond(player, LANDING_UNSAFE.key(), LANDING_UNSAFE.fallback());
-            unsafe.run();
+        boolean check = unsafe != null && confirmed == null;
+        if (delay > 0 && check && landing(player, planned) == null) {
+            warn(player, planned, destination, missing, arrived, unsafe);
             return;
         }
         Runnable go = () -> {
-            if (move(player, delay == 0 ? planned : destination.get(), missing, arrived, unsafe, true)) {
+            Position current = delay == 0 ? planned : destination.get();
+            if (!available(player, current, missing, confirmed)) return;
+            Landing landing = check ? landing(player, current) : new Landing(current, false);
+            if (landing == null) {
+                warn(player, current, destination, missing, arrived, unsafe);
+            } else if (move(player, current, arrived, landing)) {
                 startCooldown(player);
             }
         };
-        if (delay == 0) {
-            go.run();
-        } else {
-            warmup(player, delay, go);
+        if (delay == 0) go.run();
+        else warmup(player, delay, go);
+    }
+
+    private boolean available(P player, Position current, Feedback missing, Position confirmed) {
+        if (confirmed != null && (!confirmed.sameSpot(current) || !canConfirm(player))) {
+            expired(player);
+            return false;
         }
+        if (current != null) return true;
+        respond(player, missing.key(), missing.fallback(), missing.values());
+        return false;
+    }
+
+    private boolean canConfirm(P player) {
+        // On linked servers only Velocity owns the command and its permission.
+        return settings.get().utilitiesEnabled() && !utilities().disabled("tpunsafe")
+                && (networked || allowed(player, "tpunsafe") && !settings.get().commands().hides("moonbase:tpunsafe",
+                List.of("moonbase"), node -> platform.allowed(player, node)));
+    }
+
+    private void warn(P player, Position spot, Supplier<Position> destination, Feedback missing,
+                      Feedback arrived, Runnable unsafe) {
+        boolean offer = canConfirm(player);
+        if (!networked || !offer) respond(player, LANDING_UNSAFE.key(), LANDING_UNSAFE.fallback());
+        if (offer) {
+            String code = confirmations.offer(platform.id(player), player,
+                    () -> travel(player, destination, missing, arrived, unsafe, spot));
+            if (networked) platform.unsafeLanding(player, code);
+            else respond(player, "landing-override", LandingConfirmations.PROMPT, LandingConfirmations.values(code));
+        }
+        unsafe.run();
+    }
+
+    void confirmLanding(P player, String code) {
+        if (!canConfirm(player) || !confirmations.confirm(platform.id(player), player, code)) expired(player);
+    }
+
+    private void expired(P player) {
+        respond(player, "landing-expired", LandingConfirmations.EXPIRED);
     }
 
     /** The {@code unsafe} action for a player's own trip, who hears about it themselves. */
@@ -496,6 +553,7 @@ final class TeleportCommands<P> extends UtilityContext<P> {
 
     /** Tells the player and returns false while their teleport cooldown is running. */
     private boolean cooledDown(P player) {
+        if (commands.combatBlocked(player)) return false;
         Long until = cooldowns.get(platform.id(player));
         long remaining = until == null ? 0 : until - clock.millis();
         if (remaining <= 0 || platform.allowed(player, "moonbase.bypass.teleport_cooldown")) {
@@ -584,28 +642,36 @@ final class TeleportCommands<P> extends UtilityContext<P> {
 
     /** Teleports the player and reports the destination, or the {@code missing} feedback when there is none. */
     boolean move(P player, Position position, Feedback missing, Feedback arrived) {
-        return move(player, position, missing, arrived, null, true);
+        return available(player, position, missing, null) && move(player, position, arrived, new Landing(position, false));
     }
 
-    /**
-     * Teleports the player like {@link #move(Object, Position, Feedback, Feedback)}, applying the safe-landing check
-     * when {@code unsafe} is not null. When there is nowhere safe to land, the player hears so if {@code tell} is
-     * set, and then {@code unsafe} runs. Leave {@code tell} unset when someone else is moving the player.
-     */
-    boolean move(P player, Position position, Feedback missing, Feedback arrived, Runnable unsafe,
-                         boolean tell) {
-        if (position == null) {
-            respond(player, missing.key(), missing.fallback(), missing.values());
-            return false;
-        }
-        Landing landing = unsafe == null ? new Landing(position, false) : landing(player, position);
+    /** A staff warp is immediate. Only the traveler can retry it as a personal trip. */
+    boolean warpOther(P player, Supplier<Position> destination, Feedback missing, Feedback arrived, Runnable unsafe) {
+        Position position = destination.get();
+        if (!available(player, position, missing, null)) return false;
+        Landing landing = landing(player, position);
         if (landing == null) {
-            if (tell) {
-                respond(player, LANDING_UNSAFE.key(), LANDING_UNSAFE.fallback());
-            }
-            unsafe.run();
+            warn(player, position, destination, missing, arrived, unsafe);
             return false;
         }
+        return move(player, position, arrived, landing);
+    }
+
+    /** Velocity already completed the warmup and rechecked membership on this connection. */
+    String groupLanding(P player, Position position, Feedback missing, Feedback arrived, String check) {
+        Position confirmed = check.isEmpty() || check.equals("check") ? null : Position.decode(check);
+        if (!available(player, position, missing, confirmed)) return "refused";
+        Landing landing = confirmed == null ? landing(player, position) : new Landing(position, false);
+        if (landing == null) {
+            if (!check.isEmpty()) return BackendActions.UNSAFE + " " + position.encode();
+            respond(player, LANDING_UNSAFE.key(), LANDING_UNSAFE.fallback());
+            return "refused";
+        }
+        return move(player, position, arrived, landing) ? "" : "refused";
+    }
+
+    private boolean move(P player, Position position, Feedback arrived, Landing landing) {
+        if (commands.combatBlocked(player)) return false;
         if (teleport(player, landing.position()) != null) {
             respond(player, arrived.key(), arrived.fallback(), with(arrived.values(), place(landing.position())));
             landed(player, position, landing);

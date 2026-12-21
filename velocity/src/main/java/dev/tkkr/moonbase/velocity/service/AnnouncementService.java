@@ -4,6 +4,9 @@ import com.velocitypowered.api.proxy.Player;
 import com.velocitypowered.api.proxy.ProxyServer;
 import com.velocitypowered.api.proxy.ServerConnection;
 import com.velocitypowered.api.scheduler.ScheduledTask;
+import dev.tkkr.moonbase.core.model.ApprovedMessage;
+import dev.tkkr.moonbase.utility.AdventureAlert;
+import dev.tkkr.moonbase.utility.Alert;
 import dev.tkkr.moonbase.utility.Announcements;
 import dev.tkkr.moonbase.utility.Announcer;
 import net.kyori.adventure.text.minimessage.MiniMessage;
@@ -32,6 +35,31 @@ public final class AnnouncementService implements AutoCloseable {
     private final ScheduledTask task;
     private volatile Announcements settings;
     private Instant due;
+    private final AdventureAlert<Player> bar = new AdventureAlert<>();
+    private Alert alert;
+    private long started;
+    private boolean closed;
+
+    public synchronized void alert(ApprovedMessage message, ResponseService responses) {
+        if (closed || message.createdAt().toEpochMilli() < started) return;
+        var next = Alert.parse(message.content().split(" ", 5), true);
+        if (next == null) return;
+        started = message.createdAt().toEpochMilli();
+        alert = next;
+        tickAlert();
+        if (next.sends("chat")) {
+            var line = responses.backend("alert-chat", "<gold><message></gold>",
+                    ResponseService.text("message", next.title(next.seconds())));
+            proxy.getAllPlayers().forEach(player -> player.sendMessage(line));
+        }
+    }
+
+    private void tickAlert() {
+        if (alert == null) return;
+        var frame = alert.frame(clock.millis() - started);
+        bar.update(frame, proxy.getAllPlayers());
+        if (frame == null) alert = null;
+    }
 
     public AnnouncementService(ProxyServer proxy, Object plugin, Logger logger, BiPredicate<Player, Player> canSee,
                                Announcements settings) {
@@ -51,6 +79,7 @@ public final class AnnouncementService implements AutoCloseable {
 
     private synchronized void tick() {
         try {
+            tickAlert();
             Announcements current = settings;
             Instant now = clock.instant();
             if (!current.enabled() || current.messages().isEmpty()) {
@@ -104,7 +133,10 @@ public final class AnnouncementService implements AutoCloseable {
     }
 
     @Override
-    public void close() {
+    public synchronized void close() {
+        closed = true;
+        alert = null;
+        bar.update(null, java.util.List.of());
         task.cancel();
     }
 }

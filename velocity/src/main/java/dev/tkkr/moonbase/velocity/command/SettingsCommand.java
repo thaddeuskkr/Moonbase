@@ -8,6 +8,7 @@ import dev.tkkr.moonbase.core.service.Friendship;
 import dev.tkkr.moonbase.core.service.SocialRepository;
 import dev.tkkr.moonbase.link.BackendActions.Type;
 import dev.tkkr.moonbase.utility.Gameplay;
+import dev.tkkr.moonbase.utility.GroupVoice;
 import dev.tkkr.moonbase.utility.TeleportMenu;
 import dev.tkkr.moonbase.utility.PlayerActivity;
 import dev.tkkr.moonbase.utility.SettingsPanel;
@@ -63,6 +64,11 @@ record SettingsCommand(boolean staff, ProxyServer proxy, Supplier<NetworkUtiliti
                 : access.hasPermission(player, DialogSettings.PERMISSION, true);
     }
 
+    boolean offersArgument(Player player, String key) {
+        return SettingsPanel.offersArgument(key, node -> access.hasPermission(player, node, true),
+                option -> offers(player, option));
+    }
+
     boolean offers(Player player, String key) {
         if (SettingsPanel.NOTICES.contains(key)) {
             return switch (key) {
@@ -74,8 +80,13 @@ record SettingsCommand(boolean staff, ProxyServer proxy, Supplier<NetworkUtiliti
         }
         if (key.equals("combattimer")) return network.get() != null && config.utilities.enabled
                 && config.utilities.settings().combatLogSeconds() > 0 && !access.hasPermission(player, Gameplay.COMBAT_BYPASS);
-        if (Gameplay.PERMISSIONS.contains(key)) return access.hasPermission(player, Gameplay.permission(key), true);
+        if (Gameplay.PERMISSIONS.contains(key)) {
+            return network.get() != null && config.utilities.enabled && access.hasPermission(player, Gameplay.permission(key), true)
+                    && (!key.equals("sitting") || !config.utilities.settings().disabled("sit")
+                    && !config.commandRestrictions.settings().hides("moonbase:sit", List.of("moonbase"), player::hasPermission));
+        }
         if (key.equals("autoafk") && config.utilities.settings().afkSeconds() == 0) return false;
+        if (key.equals(GroupVoice.AUTO_JOIN) && !groupCommand.voiceAvailable()) return false;
         String command = SettingsPanel.command(key);
         if (config.commandRestrictions.settings().hides("moonbase:" + command, List.of("moonbase"), player::hasPermission)) {
             return false;
@@ -91,6 +102,17 @@ record SettingsCommand(boolean staff, ProxyServer proxy, Supplier<NetworkUtiliti
     }
 
     @Override
+    public CompletableFuture<List<String>> suggestAsync(Invocation invocation) {
+        String[] args = invocation.arguments();
+        if (staff || args.length < 2 || !(invocation.source() instanceof Player player)
+                || !available(player) || !states.isLoaded(player.getUniqueId())) {
+            return CompletableFuture.completedFuture(List.of());
+        }
+        return panel(player).suggestions(java.util.Arrays.asList(args).subList(0, args.length - 1))
+                .exceptionally(error -> List.of()).toCompletableFuture();
+    }
+
+    @Override
     public void execute(Invocation invocation) {
         if (!(invocation.source() instanceof Player player)) {
             return;
@@ -99,11 +121,26 @@ record SettingsCommand(boolean staff, ProxyServer proxy, Supplier<NetworkUtiliti
     }
 
     void open(Player player, String[] args, String input) {
-        UUID id = player.getUniqueId();
-        if (!states.isLoaded(id)) {
+        run(player, panel -> {
+            var utilities = network.get();
+            return panel.open(staff, args, utilities != null && utilities.supportsDialogs(player)
+                    ? config.utilities.settings().menu() : DialogSettings.DISABLED, input);
+        });
+    }
+
+    void run(Player player, java.util.function.Function<SettingsPanel, CompletionStage<Void>> action) {
+        if (!states.isLoaded(player.getUniqueId())) {
             player.sendMessage(responses.denial(DenialReason.NOT_READY));
             return;
         }
+        action.apply(panel(player)).exceptionally(error -> {
+            player.sendMessage(responses.denial(DenialReason.STORAGE_UNAVAILABLE));
+            return null;
+        });
+    }
+
+    SettingsPanel panel(Player player) {
+        UUID id = player.getUniqueId();
         var connection = player.getCurrentServer().orElse(null);
         var utilities = network.get();
         var controls = new SettingsPanel.Controls() {
@@ -260,11 +297,6 @@ record SettingsCommand(boolean staff, ProxyServer proxy, Supplier<NetworkUtiliti
                 return states.activeDisplayName(id);
             }
         };
-        new SettingsPanel(id, repository, controls, responses.dashboard(player::sendMessage))
-                .open(staff, args, utilities != null && utilities.supportsDialogs(player)
-                        ? config.utilities.settings().menu() : DialogSettings.DISABLED, input).exceptionally(error -> {
-                    player.sendMessage(responses.denial(DenialReason.STORAGE_UNAVAILABLE));
-                    return null;
-                });
+        return new SettingsPanel(id, repository, controls, responses.dashboard(player::sendMessage));
     }
 }

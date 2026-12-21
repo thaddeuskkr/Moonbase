@@ -91,7 +91,7 @@ class MoonbaseCommandTest {
         messages.clear();
         root.execute(invocation(source, "moonbase", "help", "discord"));
         assertEquals("Moonbase » /discord", plain(messages).getFirst());
-        assertEquals("Moonbase » Usage: /discord [link|unlink]", plain(messages).get(2));
+        assertEquals("Moonbase » Usage: /discord [link|unlink|notifications <on|off>]", plain(messages).get(2));
     }
 
     @Test

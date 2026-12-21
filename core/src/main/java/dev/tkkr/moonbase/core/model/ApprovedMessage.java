@@ -37,6 +37,7 @@ public record ApprovedMessage(
     private static final String LEAVE_MARKER = "moonbase:leave";
     private static final String GLOBAL_JOIN_MARKER = "moonbase:global_join";
     private static final String GLOBAL_LEAVE_MARKER = "moonbase:global_leave";
+    private static final String LOCAL_PRESENCE_COPY = "moonbase:local_presence_copy";
     private static final String SERVER_SWITCH_MARKER = "moonbase:server_switch";
     private static final String COORDINATES_MARKER_PREFIX = "moonbase:coords:";
 
@@ -144,6 +145,14 @@ public record ApprovedMessage(
         return Optional.empty();
     }
 
+    public ApprovedMessage withContent(String text) {
+        if (content.equals(text)) return this;
+        return new ApprovedMessage(
+                messageId, createdAt, routeKind, routeId, routeDisplayName, channelId, channelScope,
+                senderId, senderName, senderServerId, senderPrefix, senderSuffix, text,
+                formatting, itemLink, recipients);
+    }
+
     public ApprovedMessage withFormatting(Set<String> replacement) {
         return new ApprovedMessage(
                 messageId, createdAt, routeKind, routeId, routeDisplayName, channelId, channelScope,
@@ -189,6 +198,15 @@ public record ApprovedMessage(
 
     public boolean hasGlobalLeaveMarker() {
         return formatting.contains(GLOBAL_LEAVE_MARKER);
+    }
+
+    /** Distinguishes the local copy of a network login or logout from a move between servers. */
+    public ApprovedMessage asLocalPresenceCopy() {
+        return withMarker(LOCAL_PRESENCE_COPY);
+    }
+
+    public boolean hasLocalPresenceCopyMarker() {
+        return formatting.contains(LOCAL_PRESENCE_COPY);
     }
 
     public ApprovedMessage asServerSwitchMessage() {

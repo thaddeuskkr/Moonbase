@@ -11,10 +11,10 @@ import java.util.Set;
 
 public final class UtilityDefaults {
     private static final Set<String> PLAYER_COMMANDS = Set.of(
-            "tpa", "tpahere", "tpaccept", "tpdeny", "tpacancel", "tpcancel", "tpauto", "tptoggle",
+            "tpa", "tpahere", "tpaccept", "tpunsafe", "tpdeny", "tpacancel", "tpcancel", "tpauto", "tptoggle",
             "sharehome", "unsharehome", "sharedhomes", "sharedhome",
             "home", "sethome", "delhome", "renamehome", "homes", "warp", "warps", "spawn", "back", "bed",
-            "rules", "motd", "help", "near", "afk", "profile", "playtime", "playtimetop", "seen", "ping", "list", "getpos", "depth", "compass",
+            "rules", "motd", "help", "near", "afk", "profile", "playtime", "playtimetop", "seen", "ping", "list", "getpos", "depth", "compass", "sit", "nethercoords",
             "warpinfo", "itemdb", "suicide");
 
     private UtilityDefaults() {

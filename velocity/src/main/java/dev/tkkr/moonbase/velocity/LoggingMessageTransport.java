@@ -54,6 +54,7 @@ final class LoggingMessageTransport implements MessageTransport {
             case CHANNEL -> "channel:" + message.channelId();
             case GROUP -> "group:" + message.routeDisplayName();
             case DIRECT -> "direct:" + message.routeDisplayName();
+            case ALERT -> "alert";
             case BROADCAST -> "broadcast";
             case SERVER_BROADCAST -> "broadcast:" + message.routeId();
             case CHAT_CLEAR -> throw new IllegalStateException("Chat clear was filtered above");

@@ -12,6 +12,7 @@ import com.velocitypowered.api.command.CommandManager;
 import com.velocitypowered.api.command.CommandMeta;
 import com.velocitypowered.api.command.CommandSource;
 import com.velocitypowered.api.command.SimpleCommand;
+import dev.tkkr.moonbase.utility.ChatTokens;
 import dev.tkkr.moonbase.utility.CommandSyntax;
 import dev.tkkr.moonbase.utility.CommandTree;
 
@@ -30,7 +31,7 @@ import java.util.function.Predicate;
  * may hold more than a plain word ends the chain and reads the rest of the line.
  */
 public final class SyntaxCommands {
-    private static final CommandTree.Arguments<CommandSource> ARGUMENTS = new CommandTree.Arguments<>() {
+    static final CommandTree.Arguments<CommandSource> ARGUMENTS = new CommandTree.Arguments<>() {
         @Override
         public ArgumentType<?> word(CommandSyntax.Slot slot) {
             return slot.plainWord() ? StringArgumentType.word() : null;
@@ -94,7 +95,9 @@ public final class SyntaxCommands {
                 values(label, command, text, typed -> {
                     String syntax = typed.isEmpty() ? null : subcommands.get(typed.getFirst());
                     return syntax == null ? null : CommandSyntax.slot(syntax, typed.subList(1, typed.size()));
-                }), executor(label, command));
+                }), executor(label, command), (name, branch) ->
+                        name.equals("settings") && command instanceof MoonbaseCommand root
+                                ? source -> root.offersSetting(source, branch) : null);
         return new BrigadierCommand(literal);
     }
 
@@ -141,8 +144,9 @@ public final class SyntaxCommands {
                 List<String> extra = new ArrayList<>();
                 if (slot.kind() == CommandSyntax.Kind.CHOICE) {
                     extra.addAll(slot.choices());
-                } else if (slot.kind() == CommandSyntax.Kind.TEXT && text != null) {
-                    extra.addAll(text.apply(source, partial));
+                } else if (slot.kind() == CommandSyntax.Kind.TEXT) {
+                    if (slot.chat()) extra.addAll(ChatTokens.suggestions(partial));
+                    if (text != null) extra.addAll(text.apply(source, partial));
                 }
                 if (extra.isEmpty()) {
                     return own;

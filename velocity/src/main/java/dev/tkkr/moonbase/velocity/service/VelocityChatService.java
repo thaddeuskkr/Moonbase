@@ -10,6 +10,8 @@ import dev.tkkr.moonbase.core.model.SenderContext;
 import dev.tkkr.moonbase.core.service.ChatRouter;
 import dev.tkkr.moonbase.core.service.GroupChannels;
 import dev.tkkr.moonbase.core.service.MessageTransport;
+import dev.tkkr.moonbase.utility.ChatTokens;
+import dev.tkkr.moonbase.utility.MailCommands;
 import dev.tkkr.moonbase.velocity.state.ConversationTracker;
 import dev.tkkr.moonbase.velocity.Permissions;
 import dev.tkkr.moonbase.velocity.config.ResponseKey;
@@ -20,6 +22,7 @@ import java.time.Duration;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.CompletionStage;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Function;
 
@@ -127,6 +130,18 @@ public final class VelocityChatService {
         });
     }
 
+    public CompletionStage<Boolean> fromDiscord(SenderContext sender, MailCommands.Recipient target,
+                                                String text, boolean mail, BooleanSupplier current) {
+        return router.routeLinkedDirect(sender, target.id(), target.name(), text).thenCompose(decision -> {
+            if (!(decision instanceof RouteDecision.Approved approved) || !current.getAsBoolean()) {
+                return CompletableFuture.completedFuture(false);
+            }
+            if (mail) return CompletableFuture.completedFuture(true);
+            var message = approved.message().withContent("[Discord] " + ChatTokens.expand(text, -1));
+            return transport.publish(message).thenApply(ignored -> true);
+        });
+    }
+
     public CompletionStage<Void> reply(Player sender, String content) {
         UUID recipientId = conversations.partner(sender.getUniqueId()).orElse(null);
         if (recipientId == null) {
@@ -212,7 +227,8 @@ public final class VelocityChatService {
         RouteDecision.Approved approved = (RouteDecision.Approved) decision;
         var styles = new java.util.HashSet<>(formatting.allowed(sender));
         styles.addAll(approved.message().formatting());
-        var prepared = approved.message().withFormatting(styles);
+        var prepared = approved.message().withFormatting(styles).withContent(
+                ChatTokens.expand(approved.message().content(), sender.getPing()));
         if (action) {
             prepared = prepared.asAction();
         }

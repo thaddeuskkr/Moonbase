@@ -210,6 +210,7 @@ public final class RabbitMessageTransport implements MessageTransport {
                     case CHANNEL -> "chat.channel." + message.channelId();
                     case GROUP -> "chat.group." + message.routeId();
                     case DIRECT -> "chat.direct." + message.routeId();
+                    case ALERT -> "network.alert";
                     case BROADCAST -> "network.broadcast";
                     case SERVER_BROADCAST -> "network.server_broadcast";
                     case CHAT_CLEAR -> "network.chat_clear." + message.channelId();

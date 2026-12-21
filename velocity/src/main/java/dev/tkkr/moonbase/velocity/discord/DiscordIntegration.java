@@ -19,6 +19,7 @@ import java.io.IOException;
 import java.net.URI;
 import java.nio.file.Path;
 import java.time.Clock;
+import java.util.UUID;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -41,6 +42,25 @@ public final class DiscordIntegration implements AutoCloseable {
     private final ResponseService responses;
     private final ActivityStore activity;
     private final NetworkUtilities network;
+    private volatile DiscordMessages messaging;
+
+    public void messaging(DiscordMessages messaging) {
+        this.messaging = messaging;
+    }
+
+    public void notifyPlayer(UUID id, UUID sender, String text) {
+        var current = bot;
+        if (closed || current == null || state == null) return;
+        String account = state.notifications(id);
+        if (account == null) return;
+        try {
+            current.notifyPlayer(id, account, text,
+                    () -> sender == null || proxy.getPlayer(sender).filter(hidden).isEmpty());
+        } catch (RuntimeException error) {
+            logger.debug("Unable to queue private Discord notification ({})", error.getClass().getSimpleName());
+        }
+    }
+
     private ScheduledExecutorService worker;
     private volatile DiscordBot bot;
     private Map<String, DiscordWebhook> webhooks = Map.of();
@@ -84,7 +104,9 @@ public final class DiscordIntegration implements AutoCloseable {
         String[] args = invocation.arguments();
         boolean link = args.length == 1 && args[0].equalsIgnoreCase("link");
         boolean unlink = args.length == 1 && args[0].equalsIgnoreCase("unlink");
-        if (args.length != 0 && !link && !unlink) {
+        boolean notices = args.length == 2 && args[0].equalsIgnoreCase("notifications")
+                && (args[1].equalsIgnoreCase("on") || args[1].equalsIgnoreCase("off"));
+        if (args.length != 0 && !link && !unlink && !notices) {
             player.sendMessage(responses.message(ResponseKey.DISCORD_USAGE));
             return;
         }
@@ -98,6 +120,13 @@ public final class DiscordIntegration implements AutoCloseable {
                 return;
             }
             try {
+                if (notices) {
+                    boolean on = args[1].equalsIgnoreCase("on");
+                    player.sendMessage(state.notifications(player.getUniqueId(), on)
+                            ? responses.message(ResponseKey.DISCORD_NOTIFICATIONS, ResponseService.text("state", on ? "ON" : "OFF"))
+                            : responses.message(ResponseKey.DISCORD_NOT_LINKED));
+                    return;
+                }
                 if (unlink) {
                     state.unlink(player.getUniqueId());
                     player.sendMessage(responses.message(ResponseKey.DISCORD_UNLINKED));
@@ -153,7 +182,7 @@ public final class DiscordIntegration implements AutoCloseable {
                     logger.warn("Cannot read discord.properties. Linking and status messages are unavailable.");
                 }
             }
-            var context = new DiscordCommand.Context(proxy, hidden, network, activity, state, monitor, this::linked);
+            var context = new DiscordCommand.Context(proxy, hidden, network, activity, state, monitor, this::linked, () -> closed ? null : messaging);
             bot = new DiscordBot(delivery, logger, next, context);
         }
         if (worker == null && (next.botEnabled || next.webhooks().values().stream().anyMatch(DiscordSettings.Outbound::lifecycle))) {
@@ -271,8 +300,8 @@ public final class DiscordIntegration implements AutoCloseable {
                 if (message.routeKind() == RouteKind.CHANNEL && sender != null
                         && route.forwards(message.senderServerId(), message.channelId())) {
                     webhook.offer(message, sender.isOnlineMode(), config);
-                } else if (message.routeKind() == RouteKind.BROADCAST && route.broadcasts()
-                        && message.channelId().equals("broadcast")) {
+                } else if (route.broadcasts() && (message.routeKind() == RouteKind.ALERT
+                        || message.routeKind() == RouteKind.BROADCAST && message.channelId().equals("broadcast"))) {
                     webhook.broadcast(message, config, "");
                 } else if (message.routeKind() == RouteKind.SERVER_BROADCAST && route.serverBroadcasts()) {
                     String matched = servers.stream().filter(server -> route.servers().contains(server.toLowerCase(Locale.ROOT)))

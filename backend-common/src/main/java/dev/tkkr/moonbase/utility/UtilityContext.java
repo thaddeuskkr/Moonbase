@@ -81,6 +81,11 @@ abstract class UtilityContext<P> {
                 "pitch", String.format(Locale.ROOT, "%.1f", position.pitch()));
     }
 
+    boolean accessible(P player, String command) {
+        return settings.get().utilitiesEnabled() && allowed(player, command) && !utilities().disabled(command)
+                && !settings.get().commands().blocks(command, List.of("moonbase"), node -> platform.allowed(player, node));
+    }
+
     boolean offers(P player, String command) {
         var restrictions = settings.get().commands();
         java.util.function.Predicate<String> permitted = permission -> platform.allowed(player, permission);

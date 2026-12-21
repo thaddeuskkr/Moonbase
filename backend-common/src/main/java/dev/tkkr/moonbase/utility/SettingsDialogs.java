@@ -62,7 +62,8 @@ final class SettingsDialogs {
     }
 
     CompletionStage<Void> open(String[] args, String input) {
-        if (args.length == 0) return show(DialogPage.hub(menu, this::available));
+        // The pause menu has its own Friends shortcut. The settings command only offers friend preferences.
+        if (args.length == 0) return show(DialogPage.hub(menu, key -> !key.equals("friends") && available(key)));
         String key = args[0];
         if (key.equals("settings")) {
             if (args.length != 1) return unavailable();
@@ -179,13 +180,14 @@ final class SettingsDialogs {
             case Friendship.ACCEPT_ALERTS -> "emerald";
             case "dmtoggle" -> "feather";
             case "invites" -> "name_tag";
+            case GroupVoice.AUTO_JOIN -> "goat_horn";
             case "highlights" -> "glow_ink_sac";
             case "sounds" -> "goat_horn";
             case "notices" -> "paper";
             case "channels" -> "oak_sign";
             case "ignored" -> "barrier";
-            case "joins" -> "oak_door";
-            case "leaves" -> "iron_door";
+            case "joins", Friendship.JOIN_ALERTS -> "oak_door";
+            case "leaves", Friendship.LEAVE_ALERTS -> "iron_door";
             case "deaths" -> "bone";
             case "advancements" -> "golden_apple";
             case "tptoggle" -> "ender_eye";
@@ -198,6 +200,11 @@ final class SettingsDialogs {
             case "deathcoords" -> "recovery_compass_16";
             case "powertooltoggle" -> "diamond_axe";
             case "combattimer" -> "iron_sword";
+            case "direction" -> "compass_16";
+            case "biome" -> "wheat";
+            case "clock" -> "clock_00";
+            case "refill" -> "hopper";
+            case "sitting" -> "saddle";
             case "coordinates" -> "map";
             case "durability" -> "iron_pickaxe";
             case "personaltime" -> "clock_32";
@@ -213,11 +220,14 @@ final class SettingsDialogs {
             case Friendship.ACCEPT_ALERTS -> "Show a chat alert when someone accepts your request.";
             case "dmtoggle" -> "Choose who can message you privately.";
             case "invites" -> "Choose who can invite you to groups.";
+            case GroupVoice.AUTO_JOIN -> "Join voice at login and when you change your default group. Changing chat channels keeps you in the same voice room.";
             case "highlights" -> "Highlight your name in chat.";
             case "sounds" -> "Play a sound when someone mentions you.";
             case "notices" -> "Choose which server events appear in chat.";
             case "channels" -> "Choose which chats you receive.";
             case "ignored" -> "See who you ignore and unblock players.";
+            case Friendship.JOIN_ALERTS -> "See when friends join, even with general join messages off.";
+            case Friendship.LEAVE_ALERTS -> "See when friends leave, even with general leave messages off.";
             case "joins" -> "See when players join.";
             case "leaves" -> "See when players leave.";
             case "deaths" -> "See how players died.";
@@ -232,6 +242,11 @@ final class SettingsDialogs {
             case "deathcoords" -> "Show your death location only to you.";
             case "powertooltoggle" -> "Enable the commands bound to your items.";
             case "combattimer" -> "Show the PvP countdown above the hotbar. Leaving during combat causes death even with this OFF.";
+            case "direction" -> "Show your compass direction above the hotbar.";
+            case "biome" -> "Show your current biome above the hotbar.";
+            case "clock" -> "Show the world's 24-hour clock above the hotbar.";
+            case "refill" -> "Move a matching stack from your inventory when you use up a hotbar stack.";
+            case "sitting" -> "Right-click a lower slab or stair with both hands empty to sit. Sneak to stand.";
             case "coordinates" -> "Show your block coordinates above the hotbar.";
             case "durability" -> "Warn before your gear breaks.";
             case "personaltime" -> "Change the time of day just for you.";

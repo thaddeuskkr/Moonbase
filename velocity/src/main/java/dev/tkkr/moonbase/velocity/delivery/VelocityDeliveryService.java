@@ -1,6 +1,7 @@
 package dev.tkkr.moonbase.velocity.delivery;
 
 import dev.tkkr.moonbase.utility.MentionMatcher;
+import dev.tkkr.moonbase.utility.SettingsPanel;
 
 import com.velocitypowered.api.event.Subscribe;
 import com.velocitypowered.api.event.connection.DisconnectEvent;
@@ -16,10 +17,12 @@ import dev.tkkr.moonbase.core.model.Coordinates;
 import dev.tkkr.moonbase.core.model.ItemLink;
 import dev.tkkr.moonbase.core.model.RouteKind;
 import dev.tkkr.moonbase.core.service.ChannelRegistry;
+import dev.tkkr.moonbase.core.service.Friendship;
 import dev.tkkr.moonbase.velocity.Permissions;
 import dev.tkkr.moonbase.velocity.config.AppConfig;
 import dev.tkkr.moonbase.velocity.config.DiscordSettings;
 import dev.tkkr.moonbase.velocity.service.PlayerFormattingService;
+import dev.tkkr.moonbase.velocity.service.ResponseService;
 import dev.tkkr.moonbase.velocity.state.ConversationTracker;
 import dev.tkkr.moonbase.velocity.state.PlayerStateService;
 import dev.tkkr.moonbase.velocity.state.SocialSpyService;
@@ -42,9 +45,11 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.BiPredicate;
+import java.util.function.Consumer;
 import java.util.regex.Pattern;
 
 public final class VelocityDeliveryService {
@@ -72,6 +77,7 @@ public final class VelocityDeliveryService {
     private volatile AppConfig.Coordinates coordinates;
     private final PlayerFormattingService playerFormatting;
     private final PlayerStateService states;
+    private final ResponseService responses;
     private final SocialSpyService spies;
     private final ConversationTracker conversations = new ConversationTracker();
     private final MiniMessage miniMessage = MiniMessage.miniMessage();
@@ -94,9 +100,11 @@ public final class VelocityDeliveryService {
             PlayerStateService states,
             SocialSpyService spies,
             int clearLines,
-            Duration maxDeliveryAge
+            Duration maxDeliveryAge,
+            ResponseService responses
     ) {
         this.proxy = proxy;
+        this.responses = responses;
         this.channels = channels;
         this.hasPermission = hasPermission;
         this.formats = formats;
@@ -137,6 +145,23 @@ public final class VelocityDeliveryService {
         this.maxDeliveryAge = maxDeliveryAge;
     }
 
+    @FunctionalInterface
+    public interface PrivateNotice {
+        // Presence announcements already represent the public join or leave and have no private sender.
+        void send(UUID recipient, UUID sender, String text);
+    }
+
+    private volatile PrivateNotice notice = (id, sender, text) -> {};
+    private volatile Consumer<ApprovedMessage> alerts = message -> {};
+
+    public void onAlert(Consumer<ApprovedMessage> listener) {
+        alerts = listener;
+    }
+
+    public void onPrivateNotice(PrivateNotice listener) {
+        notice = listener;
+    }
+
     public void deliverDiscord(DiscordSettings.Talkback route, String name, String text) {
         var channel = channels.find(route.channel()).orElse(null);
         String template = formats.discordFormat(route.channel());
@@ -163,12 +188,20 @@ public final class VelocityDeliveryService {
         if (!recentIds.first(message.messageId())) {
             return;
         }
+        if (message.routeKind() == RouteKind.ALERT) {
+            alerts.accept(message);
+            return;
+        }
         PreparedMessage prepared = prepare(message);
         boolean globalChannel = message.channelScope() == ChannelScope.GLOBAL && !isLifecycleMessage(message)
                 && (message.routeKind() == RouteKind.CHANNEL || message.routeKind() == RouteKind.CHAT_CLEAR);
         Map<String, Component> rendered = globalChannel ? new ConcurrentHashMap<>() : new HashMap<>();
         if (isAddressed(message)) {
             deliverAddressed(message, prepared, rendered);
+            return;
+        }
+        if (message.hasGlobalJoinMarker() || message.hasGlobalLeaveMarker() || message.hasLocalPresenceCopyMarker()) {
+            deliverPresence(message, prepared, rendered, expires);
             return;
         }
         for (Player player : proxy.getAllPlayers()) {
@@ -179,6 +212,40 @@ public final class VelocityDeliveryService {
                 deliverTo(player, message, prepared, rendered);
             }
         }
+    }
+
+    private void deliverPresence(ApprovedMessage message, PreparedMessage prepared, Map<String, Component> rendered,
+                                 Instant expires) {
+        boolean joined = message.hasGlobalJoinMarker() || message.hasJoinMarker();
+        String key = joined ? Friendship.JOIN_ALERTS : Friendship.LEAVE_ALERTS;
+        boolean localEnabled = joined ? notifications.localJoin : notifications.localLeave;
+        List<Player> interested = new ArrayList<>();
+        for (Player viewer : proxy.getAllPlayers()) {
+            if (viewer.getUniqueId().equals(message.senderId())) continue;
+            // Pick exactly one of the two copies even when general announcements are muted.
+            boolean local = localEnabled && isOnServer(viewer, message.senderServerId())
+                    && !viewer.hasPermission(Permissions.BYPASS_GLOBAL_PLAYER_NOTIFICATIONS);
+            if (local != message.hasLocalPresenceCopyMarker()) continue;
+            if (states.enabled(viewer.getUniqueId(), key)) {
+                interested.add(viewer);
+            } else {
+                deliverTo(viewer, message, prepared, rendered);
+            }
+        }
+        if (interested.isEmpty()) return;
+        states.presenceFriends(message.senderId()).exceptionally(error -> Set.of()).thenAccept(friends -> {
+            if (expires.isBefore(clock.instant())) return;
+            for (Player viewer : interested) {
+                UUID id = viewer.getUniqueId();
+                if (!viewer.isActive() || !states.isLoaded(id)) continue;
+                if (friends.contains(id) && states.enabled(id, key) && !states.isIgnoring(id, message.senderId())) {
+                    SettingsPanel.friendPresence(responses.dashboard(viewer::sendMessage), message.senderName(), joined);
+                    notice.send(id, null, message.senderName() + (joined ? " joined Minecraft." : " left Minecraft."));
+                } else {
+                    deliverTo(viewer, message, prepared, rendered);
+                }
+            }
+        });
     }
 
     private void deliverTo(Player player, ApprovedMessage message, PreparedMessage prepared, Map<String, Component> rendered) {
@@ -247,6 +314,9 @@ public final class VelocityDeliveryService {
             player.sendMessage(render(message, player, prepared, rendered));
             if (message.routeKind() == RouteKind.DIRECT) {
                 conversations.delivered(recipientId, message.senderId(), message.recipients());
+                if (!recipientId.equals(message.senderId())) {
+                    notice.send(recipientId, message.senderId(), "Minecraft whisper from " + message.senderName() + ": " + message.content());
+                }
             }
         }
         for (UUID spyId : spies.enabledPlayers()) {

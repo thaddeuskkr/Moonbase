@@ -1,18 +1,38 @@
 package dev.tkkr.moonbase.utility;
 
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Predicate;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
-/** Player-local visuals and thresholds. The server's world and idle policy remain authoritative. */
-public record Gameplay(boolean coordinates, int warnAt, Time time, Weather weather, Combat combat) {
+/** Player-local visuals, thresholds and interactions. The server's world and idle policy remain authoritative. */
+public record Gameplay(boolean coordinates, int warnAt, Time time, Weather weather, Combat combat,
+                       Set<String> extras) {
+    private static final List<String> EXTRA_KEYS = List.of("direction", "biome", "clock", "refill", "sitting");
+
+    public Gameplay {
+        extras = Set.copyOf(extras);
+    }
+
+    public Gameplay(boolean coordinates, int warnAt, Time time, Weather weather, Combat combat) {
+        this(coordinates, warnAt, time, weather, combat, Set.of());
+    }
+
+    boolean hasHud() {
+        return coordinates || extras.contains("direction") || extras.contains("biome") || extras.contains("clock");
+    }
+
     public static final String COMBAT_BYPASS = "moonbase.bypass.combat_log";
     /** Only the authority can grant EXEMPT. A player's own preference selects SHOW or HIDE. */
     public enum Combat { SHOW, HIDE, EXEMPT }
 
     public static final Gameplay DEFAULT = new Gameplay(false, 0, Time.SERVER, Weather.SERVER, Combat.SHOW);
-    public static final List<String> PERMISSIONS = List.of("durability", "personaltime", "personalweather");
+    public static final List<String> PERMISSIONS = Stream.concat(
+            Stream.of("durability", "personaltime", "personalweather"), EXTRA_KEYS.stream()).toList();
     public static final int DEFAULT_WARNING = 10;
 
     public record Gear(String slot, String item, String name, int remaining, int max) {}
@@ -38,7 +58,9 @@ public record Gameplay(boolean coordinates, int warnAt, Time time, Weather weath
         return new Gameplay(hud, warn ? warning(preferences) : 0,
                 time > 0 && allowed.test("personaltime") ? Time.values()[time] : Time.SERVER,
                 weather > 0 && allowed.test("personalweather") ? Weather.values()[weather] : Weather.SERVER,
-                combatBypass ? Combat.EXEMPT : timer);
+                combatBypass ? Combat.EXEMPT : timer, EXTRA_KEYS.stream()
+                .filter(key -> preferences.getOrDefault(key, false) && allowed.test(key))
+                .collect(Collectors.toUnmodifiableSet()));
     }
 
     public static int afkSeconds(Map<String, Boolean> preferences, int serverSeconds) {
@@ -71,18 +93,30 @@ public record Gameplay(boolean coordinates, int warnAt, Time time, Weather weath
     /** Optional suffix to PREFERENCES. An absent suffix resets any earlier override. */
     public String suffix() {
         if (equals(DEFAULT)) return "";
+        var flags = new StringBuilder();
+        if (!extras.isEmpty()) {
+            flags.append(':');
+            for (String key : EXTRA_KEYS) flags.append(extras.contains(key) ? '1' : '0');
+        }
         return ":" + (coordinates ? "1" : "0") + ":" + warnAt + ":" + time.name() + ":" + weather.name()
-                + (combat == Combat.SHOW ? "" : ":" + combat.name());
+                + (combat == Combat.SHOW && extras.isEmpty() ? "" : ":" + combat.name()) + flags;
     }
 
     static Gameplay decode(String[] parts) {
         if (parts.length == 1) return DEFAULT;
-        if ((parts.length != 5 && parts.length != 6) || !parts[1].matches("[01]") || !parts[2].matches("[0-9]{1,2}")) return null;
+        if (parts.length < 5 || parts.length > 7 || !parts[1].matches("[01]") || !parts[2].matches("[0-9]{1,2}")) return null;
+        var extras = new HashSet<String>();
+        if (parts.length == 7) {
+            if (!parts[6].matches("[01]{5}")) return null;
+            for (int i = 0; i < EXTRA_KEYS.size(); i++) {
+                if (parts[6].charAt(i) == '1') extras.add(EXTRA_KEYS.get(i));
+            }
+        }
         int threshold = Integer.parseInt(parts[2]);
         if (threshold > 50) return null;
         try {
             return new Gameplay(parts[1].equals("1"), threshold, Time.valueOf(parts[3]), Weather.valueOf(parts[4]),
-                    parts.length == 6 ? Combat.valueOf(parts[5]) : Combat.SHOW);
+                    parts.length >= 6 ? Combat.valueOf(parts[5]) : Combat.SHOW, extras);
         } catch (IllegalArgumentException invalid) {
             return null;
         }

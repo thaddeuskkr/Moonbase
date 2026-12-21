@@ -54,10 +54,13 @@ class Client:
         self.protocol = protocol
         self.name = name
         self.messages = asyncio.Queue()
+        self.suggestions = asyncio.Queue()
+        self.command_tree = b""
         self.effects = asyncio.Queue()
         self.clocks = []
         self.weather = []
         self.hud = []
+        self.bars = []
         self.muted_message_received = False
 
     def send(self, packet, data=b""):
@@ -86,6 +89,8 @@ class Client:
                     raise RuntimeError("Missing home tooltip in the pause menu")
                 if b"minecraft:items" not in data or b"minecraft:item/ender_pearl" not in data:
                     raise RuntimeError("Missing pause menu item sprites")
+                if b"moonbase:menu/open/friends" not in data:
+                    raise RuntimeError("Missing Friends shortcut in the pause menu")
                 self.menu_registry = True
             if packet == 3:
                 self.send(3)
@@ -110,6 +115,8 @@ class Client:
                     self.weather.append(data)
                 if packet == (89 if self.protocol == 777 else 90):
                     self.hud.append(data)
+                if packet == (9 if self.protocol == 777 else 10):
+                    self.bars.append(data)
                 if packet == keepalive:
                     self.send(28, data)  # keepalive
                 elif packet == batch_end:
@@ -120,6 +127,10 @@ class Client:
                     self.send(0, data[:end + 24] + data[end + 48:end + 56])
                     self.send(44)
                     self.messages.put_nowait(b"ready")
+                elif packet == (15 if self.protocol == 777 else 16):
+                    self.suggestions.put_nowait(data)
+                elif packet == (16 if self.protocol == 777 else 17):
+                    self.command_tree = data
                 elif packet in EFFECT_PACKETS[self.protocol]:
                     self.effects.put_nowait((packet, data))
                 elif packet == chat or DIALOG in data or b"multi_action" in data:
@@ -133,6 +144,15 @@ class Client:
 
     def command(self, command):
         self.send(7, text(command))
+
+    async def complete(self, command, expected):
+        """Check one plain suggestion and the exact word Minecraft would replace."""
+        self.send(15, varint(1) + text(command))
+        packet = await asyncio.wait_for(self.suggestions.get(), 5)
+        start = command.rindex(" ") + 1
+        header = varint(1) + varint(start) + varint(len(command) - start) + varint(1)
+        if packet != header + text(expected) + bytes([0]):
+            raise RuntimeError(f"Unexpected completion for {command!r}: {packet[:100]!r}")
 
     async def expect(self, fragment):
         last = None
@@ -268,13 +288,18 @@ async def settings_commands(host, visitor):
     await host.expect(b"Your bed is either unset, missing or blocked")
     host.command("moonbase settings tpconfirm off")
     await host.expect(b"/moonbase settings tpconfirm on")
-    host.command("moonbase settings friends available")
+    host.command("moonbase friends available")
     await host.expect(visitor.name.encode())
-    host.command("moonbase settings friends request " + visitor.name)
+    await host.complete("/moonbase friends request V", visitor.name)
+    await host.complete("/moonbase:friend add V", visitor.name)
+    await host.complete("/moonbase msg V", visitor.name)
+    await visitor.complete("/moonbase settings visits bo", "both")
+    host.command("moonbase friends request " + visitor.name)
     await host.expect(b"Friend request sent")
-    visitor.command("moonbase settings friends received")
+    visitor.command("moonbase friends received")
     await visitor.expect(b"Decline " + host.name.encode())
-    visitor.command("moonbase settings friends decline " + host.name)
+    await visitor.complete("/moonbase friends decline H", host.name)
+    visitor.command("moonbase friends decline " + host.name)
     await visitor.expect(b"Friend request declined")
     host.command("moonbase settings textmode off")
     await host.expect(b"/moonbase settings textmode on")
@@ -294,8 +319,8 @@ async def friend_settings(host, visitor):
     settings = await visitor.page(b"Allow Friend Requests")
     visitor.click(settings[0])
     await visitor.page(b"Allow Friend Requests")
-    if b"OFF" in visitor.current_page:
-        raise RuntimeError("Friend requests stayed disabled")
+    if visitor.current_page.count(b"OFF") != 2:
+        raise RuntimeError("Only the join and leave alerts should start disabled")
     print("PASS  Friend request opt-out and re-enabling")
 
 
@@ -349,8 +374,19 @@ async def offline_friend(port, protocol, tag=""):
     try:
         await asyncio.sleep(1.2)
         await friends_menu(sender, friend)
+        await open_settings(sender, b"Friends Settings")
+        settings = await sender.page(b"Friend Join Alerts")
+        sender.click(settings[3])
+        settings = await sender.page(b"Friend Leave Alerts")
+        sender.click(settings[4])
+        await sender.page(b"Friend Join Alerts")
+        if b"OFF" in sender.current_page:
+            raise RuntimeError("Friend presence alerts stayed disabled")
         await asyncio.sleep(3.3)
         await friend.close()
+        notice = await sender.expect(b"left the game.")
+        if b"Your friend" not in notice or friend.name.encode() not in notice:
+            raise RuntimeError("Missing friend leave alert")
         await asyncio.sleep(1.0)
         sender.click("moonbase:menu/open/friends")
         friends = await sender.page(b"0 online")
@@ -376,6 +412,10 @@ async def offline_friend(port, protocol, tag=""):
         await sender.expect(b"Mail sent")
         friend = Client("PostB" + tag, protocol)
         await friend.connect(port)
+        notice = await sender.expect(b"joined the game.")
+        if b"Your friend" not in notice or friend.name.encode() not in notice:
+            raise RuntimeError("Missing friend join alert")
+        print("PASS  Friend join and leave alerts enabled through Friends Settings")
         await asyncio.sleep(1.2)
         friend.command("mail read")
         await friend.expect(text.encode())
@@ -677,7 +717,10 @@ async def gameplay_menu(host, visitor, equip):
         slider = await host.page(b"minecraft:number_range")
         host.click(slider[0], **{field: number})
         buttons = await host.page(expected)
-    host.click(buttons[-5])
+    for label in (b"Direction HUD", b"Biome HUD", b"Time HUD", b"Hotbar Refill", b"Click to Sit"):
+        if label not in host.current_page:
+            raise RuntimeError(f"Missing gameplay option {label}")
+    host.click(buttons[-10])
     buttons = await host.page(b"Coordinates HUD")
     host.click(buttons[-4])
     buttons = await host.page(b"Durability Warnings")
@@ -700,10 +743,149 @@ async def gameplay_menu(host, visitor, equip):
     for index, state in [(-2, b"Sunset"), (-2, b"Midnight"), (-2, b"Server"), (-1, b"Server")]:
         host.click(buttons[index])
         buttons = await host.page(state)
-    for index in [-5, -4]:
+    for index in [-10, -4]:
         host.click(buttons[index])
         buttons = await host.page(b"Durability Warnings")
+    for index in (-9, -8, -7):
+        host.click(buttons[index])
+        buttons = await host.page(b"Time HUD")
+    await asyncio.sleep(1.1)
+    if b"Plains" not in host.hud[-1] or not re.search(rb"[0-2][0-9]:[0-5][0-9]", host.hud[-1]):
+        raise RuntimeError(f"Missing combined HUD: {host.hud[-1]!r}")
+    for index in (-9, -8, -7):
+        host.click(buttons[index])
+        buttons = await host.page(b"Time HUD")
     print("PASS  Grey Back, AFK and durability sliders, low gear, coordinates and personal environment")
+
+
+async def seats_refill_and_alerts(host, visitor):
+    host.command("alert countdown 30 green bar,chat Treasure hunt")
+    await visitor.expect(b"Treasure hunt")
+    if not any(b"Treasure hunt" in bar for bar in visitor.bars):
+        raise RuntimeError("Missing countdown boss bar")
+    host.command("alert stop")
+    await host.expect(b"Alert updated")
+    await asyncio.sleep(0.4)
+    if visitor.bars[-1][16] != 1:  # UUID, then the remove operation
+        raise RuntimeError("Boss bar was not removed")
+    print("PASS  Countdown boss bar, chat and stop")
+
+    host.command("minecraft:fill 9 70 9 17 70 11 stone")
+    host.command("minecraft:clear @s")
+    host.command("moonbase settings sitting on")
+    host.command("moonbase settings refill on")
+
+    def use(y, sequence):
+        # Use the main hand on the top face at (11, y, 10).
+        pos = 11 << 38 | 10 << 12 | y
+        host.send(66, struct.pack(">BQBfffBBB", 0, pos, 1, 0.5, 1, 0.5, 0, 0, sequence))
+
+    for sequence, block in enumerate(("air", "oak_slab", "oak_stairs"), 1):
+        host.command("minecraft:tp @s 10.5 71 10.5")
+        host.command("minecraft:setblock 11 71 10 " + block)
+        await asyncio.sleep(0.6)
+        host.send(33, b"\x01")  # On ground
+        if block == "air":
+            host.command("sit")
+        else:
+            use(71, sequence)
+        await asyncio.sleep(0.4)
+        host.command('minecraft:execute on vehicle if entity @s[type=armor_stand] run tellraw Host "seated"')
+        await host.expect(b"seated")
+        if block == "air":
+            host.send(43, b"\x20")  # Sneak to dismount
+        elif block == "oak_slab":
+            host.command("minecraft:setblock 11 73 10 stone")  # Lost headroom
+        else:
+            host.command("minecraft:setblock 11 71 10 air")
+        await asyncio.sleep(0.7)
+        host.send(43, b"\x00")
+        host.command('minecraft:execute unless entity @e[type=armor_stand,distance=..4] run tellraw Host "seat removed"')
+        await host.expect(b"seat removed")
+        if block == "oak_slab":
+            host.command("minecraft:setblock 11 73 10 air")
+    print("PASS  Sitting by command, on slabs and stairs, and seat cleanup")
+
+    host.command("minecraft:tp @s 10.5 71 10.5")
+    host.command("minecraft:item replace entity @s weapon.mainhand with gold_block")
+    host.command("minecraft:item replace entity @s inventory.0 with gold_block 19")
+    # Wait for the teleport acknowledgement and both inventory changes before placing the block.
+    host.command('minecraft:execute if block 11 71 10 air if items entity @s weapon.mainhand gold_block '
+                 'if items entity @s inventory.0 gold_block run tellraw Host "refill prepared"')
+    await host.expect(b"refill prepared")
+    use(70, 4)
+    host.command('minecraft:execute if block 11 71 10 gold_block run tellraw Host "block placed"')
+    await host.expect(b"block placed")
+    # Paper schedules the inventory move for the following tick.
+    await asyncio.sleep(0.5)
+    host.command('minecraft:execute if block 11 71 10 gold_block unless items entity @s inventory.0 * '
+                 'if data entity @s Inventory[{Slot:0b,count:19,id:"minecraft:gold_block"}] run tellraw Host "refilled"')
+    await host.expect(b"refilled")
+    print("PASS  Hotbar refill moved the matching stack exactly once")
+
+
+async def sign_edit(host):
+    host.command("minecraft:clear @s")
+    host.command("minecraft:setblock 12 71 10 oak_sign[rotation=4]")
+    host.command("minecraft:tp @s 10.5 71 10.5 90 0")
+    await asyncio.sleep(0.4)
+    host.command("moonbase:sign")
+    await host.expect(b"Right-click")
+    pos = 12 << 38 | 10 << 12 | 71
+
+    def use(sequence):
+        host.send(66, struct.pack(">BQBfffBBB", 0, pos, 4, 0.4, 0.6, 0.5, 0, 0, sequence))
+
+    use(5)
+    lines = await host.page(b"Edit Sign")
+    host.click("moonbase:menu/close")
+    # Face the sign and open the same page directly, without sending a use packet.
+    host.command("minecraft:tp @s 10.5 71 10.5 -90 29")
+    await asyncio.sleep(0.4)
+    host.command("sign")
+    lines = await host.page(b"Edit Sign")
+    host.click(lines[0])
+    save = await host.page(b"Gradient end")
+    host.click(save[1], line="Town", color="red", end="gold", style="bold")
+    save = await host.page(b"Preview")
+    if any(marker not in host.current_page.lower() for marker in (b"town", b"#ff7139", b"bold")):
+        raise RuntimeError(f"Missing styled sign preview or draft: {host.current_page[:1800]!r}")
+    host.command("minecraft:data get block 12 71 10")
+    if b"bold" in await host.expect(b"front_text"):
+        raise RuntimeError("Preview changed the sign before Save")
+    host.click(save[0], line="Town", color="red", end="gold", style="bold")
+    await asyncio.sleep(0.4)
+    use(6)
+    await asyncio.sleep(0.3)
+    # The vanilla editor sends all four plain lines. Preserve the first line's gradient.
+    host.send(62, struct.pack(">Q", pos) + text("Town") + text("&a<b>Shop") + text("") + text("") + b"\x01")
+    await asyncio.sleep(0.4)
+    host.command("minecraft:data get block 12 71 10 front_text.messages")
+    result = await host.expect(b"Shop")
+    if b"&a" in result or any(part not in result for part in (b"green", b"bold", b"gold", b"red")):
+        raise RuntimeError(f"Missing mixed formatting or original gradient: {result[:500]!r}")
+    host.command("sign")
+    lines = await host.page(b"Edit Sign")
+    host.click(lines[0])
+    await host.page(b"Gradient end")
+    if b"<gradient:red:gold>&lTown" not in host.current_page:
+        raise RuntimeError(f"Missing editable gradient: {host.current_page[:1200]!r}")
+    host.click(host.back)
+    lines = await host.page(b"Edit Sign")
+    host.click(lines[1])
+    save = await host.page(b"Gradient end")
+    if b"&a&lShop" not in host.current_page:
+        raise RuntimeError(f"Missing editable color and style: {host.current_page[:1200]!r}")
+    host.click(save[0], line="&a&lStore", color="none", end="none", style="none")
+    await asyncio.sleep(0.5)
+    host.command("minecraft:data get block 12 71 10 front_text.messages")
+    result = await host.expect(b"Store")
+    if b"&a" in result or any(part not in result for part in (b"green", b"bold", b"gold", b"red")):
+        raise RuntimeError(f"Formatting lost on edit: {result[:500]!r}")
+    host.command("minecraft:data merge block 12 71 10 {is_waxed:1b}")
+    host.command("sign")
+    await host.expect(b"cannot edit that sign")
+    print("PASS  Sign targeting, click fallback, mixed formatting, preview, editable codes and wax protection")
 
 
 async def combat_logout(host, visitor):
@@ -716,14 +898,18 @@ async def combat_logout(host, visitor):
     await asyncio.sleep(0.7)
     if not all(any(b"Combat: " in data for data in client.hud) for client in (host, visitor)):
         raise RuntimeError("Expected both players to receive the PvP countdown")
+    visitor.command("spawn")
+    await visitor.expect(b"while in combat")
     await open_settings(visitor, b"Gameplay Settings")
     buttons = await visitor.page(b"Combat Timer")
-    visitor.click(buttons[-6])  # Restricted controls before the timer are hidden for ordinary players.
+    visitor.click(buttons[-11])  # Restricted controls before the timer are hidden for ordinary players.
     await visitor.page(b"Combat Timer")
     visitor.hud.clear()
     await asyncio.sleep(0.7)
     if any(b"Combat: " in data for data in visitor.hud):
         raise RuntimeError("Combat countdown stayed visible after opting out")
+    visitor.command("spawn")
+    await visitor.expect(b"while in combat")
 
 
 async def check(port, protocol, original, changed):
@@ -731,6 +917,26 @@ async def check(port, protocol, original, changed):
     async with asyncio.timeout(40):
         await asyncio.gather(host.connect(port), visitor.connect(port))
     try:
+        for command, expected in [
+            ("/moonbase:nethercoords -12 31 ne", "nether"),
+            ("/moonbase settings clock of", "off"),
+            ("/moonbase:moonbase settings sitting of", "off"),
+            ("/alert countdown 30 green bar,c", "bar,chat"),
+            ("/moonbase alert show 0 bl", "blue"),
+            ("/moonbase:msg Visitor :sku", ":skull:"),
+            ("/msg Visitor [pi", "[ping]"),
+            ("/tell Visitor :sku", ":skull:"),
+            ("/w Visitor [pi", "[ping]"),
+            ("/me waves :sku", ":skull:"),
+            ("/sendnote V", "Visitor"),
+            ("/moonbase:sendnote Visitor Hi :sku", ":skull:"),
+            ("/moonbase message Visitor [pi", "[ping]"),
+        ]:
+            await host.complete(command, expected)
+        for label in ("moonbase:nethercoords", "source", "seconds", "colour", "outputs", "message"):
+            if text(label) not in host.command_tree:
+                raise RuntimeError(f"Command tree missing {label!r}")
+        print("PASS  Client command labels, argument suggestions and replacement ranges")
         visitor.command("channel global *")
         await visitor.expect(b"permission")
         host.command("channel global *")
@@ -775,7 +981,7 @@ async def check(port, protocol, original, changed):
         menu = await host.expect(b"moonbase:menu/open/homes")
         if b"tkMC Settings" not in menu or b"run_command" in menu or b"minecraft:item/ender_pearl" not in menu:
             raise RuntimeError("The command and pause menu should use the same native actions and title")
-        if b"moonbase:menu/open/settings" not in menu or any(b"open/" + k in menu for k in (b"chat", b"gameplay")):
+        if b"moonbase:menu/open/settings" not in menu or any(b"open/" + k in menu for k in (b"chat", b"gameplay", b"friends")):
             raise RuntimeError("Expected one Settings button")
         if menu.find(b"moonbase:menu/open/sending") <= menu.index(b"moonbase:menu/open/settings") or b"Change Channel" not in menu:
             raise RuntimeError("Missing Change Channel shortcut after Settings")
@@ -897,6 +1103,8 @@ async def check(port, protocol, original, changed):
         await password_menu(host, visitor, original, changed)
         await host.submit("group create Team ?", original)
         await host.expect(b"Created Team.")
+        await host.complete("/channel gr", "group")
+        await host.complete("/moonbase ch Te", "Team")
         host.command("group settings")
         await host.expect(b"/group password")
         await host.submit("group password", changed)
@@ -957,6 +1165,8 @@ async def check(port, protocol, original, changed):
         host.command("mail")
         await host.expect(b"SecondLetter")
         print("PASS  Stale mail deletion")
+        await seats_refill_and_alerts(host, visitor)
+        await sign_edit(host)
         await combat_logout(host, visitor)
     finally:
         await visitor.close()
@@ -989,7 +1199,9 @@ async def run(args, root):
     config.mkdir(parents=True)
     shutil.copy(args.plugin, root / "plugins/Moonbase.jar")
     (config / "config.yml").write_text("utilities:\n  settings-menu:\n    title: tkMC Settings\n  teleport:\n    request-cooldown-seconds: 0\n"
-                                       "  mail:\n    send-cooldown-seconds: 0\n")
+                                       "  mail:\n    send-cooldown-seconds: 0\n"
+                                       "command-aliases:\n  sendnote:\n    usage: '<player> <text...>'\n"
+                                       "    run: 'msg <player> <text>'\n")
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]

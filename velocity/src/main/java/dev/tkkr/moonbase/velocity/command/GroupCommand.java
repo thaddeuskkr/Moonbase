@@ -113,6 +113,10 @@ public final class GroupCommand implements SimpleCommand {
         this.responses = responses;
     }
 
+    boolean voiceAvailable() {
+        return voice.available();
+    }
+
     @Override
     public void execute(Invocation invocation) {
         if (!(invocation.source() instanceof Player player)) {
@@ -563,6 +567,29 @@ public final class GroupCommand implements SimpleCommand {
         });
     }
 
+    private CompletableFuture<List<String>> homeSuggestions(Player player, boolean editing, String prefix) {
+        var utilities = network.get();
+        var origin = player.getCurrentServer().orElse(null);
+        var id = player.getUniqueId();
+        var selected = states.group(id);
+        if (utilities == null || origin == null || selected.isEmpty()) {
+            return CompletableFuture.completedFuture(List.of());
+        }
+        var group = selected.get().id();
+        // Read only names from the current backend. A selection change or loss of membership invalidates the reply.
+        return utilities.groupHomeNames(origin, group).thenCompose(names -> {
+            if (names.isEmpty()) return CompletableFuture.completedFuture(List.<String>of());
+            return repository.groupForMember(id).thenApply(member -> {
+                if (!player.isActive() || player.getCurrentServer().orElse(null) != origin
+                        || states.group(id).filter(active -> active.id().equals(group)).isEmpty()
+                        || member.filter(m -> m.group().id().equals(group) && (!editing || m.role() != GroupRole.MEMBER)).isEmpty()) {
+                    return List.<String>of();
+                }
+                return names.stream().filter(name -> name.toLowerCase(Locale.ROOT).startsWith(prefix)).toList();
+            });
+        }).exceptionally(error -> List.of());
+    }
+
     private void groupHome(Player player, String[] args) {
         UUID id = player.getUniqueId();
         var connection = player.getCurrentServer().orElse(null);
@@ -936,6 +963,7 @@ public final class GroupCommand implements SimpleCommand {
             case "color", "colour" -> CompletableFuture.completedFuture(
                     CommandSyntax.branches("group").get("colour").getFirst().choices().stream()
                             .filter(value -> value.startsWith(prefix)).toList());
+            case "home", "delhome" -> homeSuggestions(player, args[0].equalsIgnoreCase("delhome"), prefix);
             case "accept", "decline" -> repository.invitations(player.getUniqueId(), Instant.now())
                     .thenApply(invitations -> invitations.stream().map(invite -> invite.group().name())
                             .filter(name -> name.toLowerCase(Locale.ROOT).startsWith(prefix))

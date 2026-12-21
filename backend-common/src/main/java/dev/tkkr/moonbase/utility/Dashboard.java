@@ -22,6 +22,10 @@ public enum Dashboard {
     VOICE_NONE("<yellow>You are not in a Moonbase voice channel.</yellow>"),
     VOICE_LIST("<aqua><group> voice</aqua> <gray>· Speaking: <speaking> · Listening: <listening></gray>"),
     HELP(ClickArguments.run("/moonbase help", "[Commands]", "green")),
+    FRIENDS(ClickArguments.run("/friends online", "[Online]", "green")
+            + " " + ClickArguments.run("/friends available", "[Add]", "green")
+            + " " + ClickArguments.run("/friends requests", "[Requests: <incoming>]", "green")
+            + " " + ClickArguments.run("/friends sent", "[Sent: <outgoing>]", "green")),
     GROUPS(ClickArguments.run("/group mine", "[My groups]", "green")
             + " " + ClickArguments.run("/group list", "[Browse]", "green")
             + " " + ClickArguments.run("/group invites", "[Invites]", "green")
@@ -128,7 +132,7 @@ public enum Dashboard {
     public static void menu(Output out, String player, Predicate<String> available, Summary summary) {
         out.send("menu-title", "<color:#9333ea>━━━━━━━━━━ <white><bold>Moonbase</bold></white> ━━━━━━━━━━</color>\n"
                 + "  <gray>Welcome back, <white><player></white>!</gray>", Map.of("player", player));
-        section(out, summary, "CHAT & SOCIAL", available, "group", "channel", "mail", "discord");
+        section(out, summary, "CHAT & SOCIAL", available, "group", "friends", "channel", "mail", "discord");
         section(out, summary, "TRAVEL", available, "homes", "warps", "spawn");
         section(out, summary, "PLAYER", available, "profile", "playtime", "settings", "help", "staff");
         out.send("menu-footer", "<color:#9333ea>━━━━━━━━━━━━━━━━━━━━━━━━━━━━━</color>", Map.of());
@@ -150,6 +154,7 @@ public enum Dashboard {
             };
             String hint = switch (command) {
                 case "group" -> "Selected group: <selected> · Invitations: <invites>";
+                case "friends" -> "View friends and manage requests";
                 case "channel" -> "Chatting in <active>";
                 case "homes" -> "Homes: <preview>";
                 case "discord" -> "Link your Discord account or check its status";

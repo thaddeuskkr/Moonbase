@@ -2,6 +2,7 @@ package dev.tkkr.moonbase.velocity.integration;
 
 import com.velocitypowered.api.proxy.Player;
 import com.velocitypowered.api.proxy.ProxyServer;
+import dev.tkkr.moonbase.utility.CommandRestrictions;
 import dev.tkkr.moonbase.velocity.Permissions;
 import dev.tkkr.moonbase.core.model.AccessDecision;
 import dev.tkkr.moonbase.core.model.DenialReason;
@@ -16,14 +17,18 @@ import net.luckperms.api.query.QueryMode;
 import net.luckperms.api.query.QueryOptions;
 import space.arim.libertybans.api.LibertyBans;
 import space.arim.libertybans.api.NetworkAddress;
+import space.arim.libertybans.api.user.KnownAccount;
 import space.arim.omnibus.OmnibusProvider;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
+import java.util.concurrent.TimeUnit;
 
 public final class VelocityAccessController implements AccessController {
     private final ProxyServer proxy;
@@ -84,6 +89,26 @@ public final class VelocityAccessController implements AccessController {
                             ? AccessDecision.deny(DenialReason.MUTED)
                             : AccessDecision.allow(prefix, suffix);
                 });
+    }
+
+    /** Called from a Discord interaction worker. Resolve the last real Minecraft address for IP mutes. */
+    public SenderContext linkedSender(UUID id, String name, String server, String command,
+                                      CommandRestrictions restrictions) {
+        Player player = proxy.getPlayer(id).orElse(null);
+        var user = player == null
+                ? luckPerms.getUserManager().loadUser(id).orTimeout(5, TimeUnit.SECONDS).join()
+                : luckPerms.getUserManager().getUser(id);
+        if (user == null) return null;
+        var data = user.getCachedData().getPermissionData(queryOptions(player, server, Map.of()));
+        if (!data.checkPermission(Permissions.command(command)).asBoolean()
+                || restrictions.blocks("moonbase:" + command, List.of("moonbase"), node -> data.checkPermission(node).asBoolean())) return null;
+        var address = player != null ? player.getRemoteAddress().getAddress()
+                : libertyBans.getAccountSupervisor().findAccountsMatching(id).toCompletableFuture()
+                .orTimeout(5, TimeUnit.SECONDS).join().stream()
+                .filter(account -> id.equals(account.uuid()))
+                .max(Comparator.comparing(KnownAccount::recorded))
+                .map(account -> account.address().toInetAddress()).orElse(null);
+        return address == null ? null : new SenderContext(id, name, server, address, Map.of(), false);
     }
 
     public boolean hasPermission(Player player, String permission) {

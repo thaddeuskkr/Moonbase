@@ -28,6 +28,9 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.UUID;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 import java.util.function.Predicate;
 
 final class DiscordBot extends ListenerAdapter implements AutoCloseable {
@@ -51,6 +54,29 @@ final class DiscordBot extends ListenerAdapter implements AutoCloseable {
     JDA session() {
         var session = ready;
         return session != null && session.getStatus() == JDA.Status.CONNECTED ? session : null;
+    }
+
+    void notifyPlayer(UUID id, String account, String text, BooleanSupplier visible) {
+        var session = session();
+        if (session == null || closed) return;
+        Consumer<Throwable> failure = error ->
+                logger.debug("Private Discord notification unavailable ({})", error.getClass().getSimpleName());
+        sendPrivate(session, account, text, () -> !closed && session == session() && visible.getAsBoolean()
+                && account.equals(context.state().notifications(id)), failure);
+    }
+
+    static void sendPrivate(JDA session, String account, String text, BooleanSupplier allowed, Consumer<Throwable> failure) {
+        if (!allowed.getAsBoolean()) return;
+        session.openPrivateChannelById(account).queue(channel -> {
+            // Opening a DM is asynchronous. Unlinking, opting out or changing visibility cancels a pending send.
+            if (!allowed.getAsBoolean()) return;
+            try {
+                String body = text.length() > 1900 ? text.substring(0, 1900) + "…" : text;
+                channel.sendMessage(body).setAllowedMentions(Set.of()).setSuppressEmbeds(true).queue(null, failure);
+            } catch (RuntimeException error) {
+                failure.accept(error);
+            }
+        }, failure);
     }
 
     DiscordIntegration.Health health() {

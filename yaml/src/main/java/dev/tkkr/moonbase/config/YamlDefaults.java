@@ -33,6 +33,10 @@ public record YamlDefaults(Path path, String contents, boolean changed) {
      * {@code [a, b, c]}.
      */
     private static final Map<String, String> PREVIOUS_CLICKABLE_DEFAULTS = Map.of(
+            "discord.usage", "<gray>Use /discord to check your link, /discord link to get a code or /discord unlink to disconnect.</gray>",
+            "discord.linked", "<gray>Linked to Discord ID <white><account></white>. <click:suggest_command:\"/discord unlink\"><yellow>[Unlink]</yellow></click></gray>",
+            "discord.code",
+                    "<gray><click:copy_to_clipboard:\"<code>\"><hover:show_text:\"Copy your one-time code\"><green>[Copy code]</green></hover></click> then use <white>/link</white> in Discord within 5 minutes. Stay online and keep the code private.</gray>",
             "backend.mail-entry", "<gray><number>. <sender> · <age> ago:</gray> <message> <click:suggest_command:\"/mail send <sender> \"><hover:show_text:\"Write back\"><green>[Reply]</green></hover></click> <click:suggest_command:\"/mail clear <number>\"><hover:show_text:\"Review before deleting\"><yellow>[Delete]</yellow></hover></click>",
             "backend.mail-entry-unread", "<gray><number>.</gray> <yellow>New</yellow> <white><sender></white> <gray>· <age> ago:</gray> <message> <click:suggest_command:\"/mail send <sender> \"><hover:show_text:\"Write back\"><green>[Reply]</green></hover></click> <click:suggest_command:\"/mail clear <number>\"><hover:show_text:\"Review before deleting\"><yellow>[Delete]</yellow></hover></click>",
             "backend.standalone-invite", "<yellow><sender> invited you to <group>. Use <click:run_command:\"/group accept <group>\"><hover:show_text:\"Click to run /group accept <group>\"><green>/group accept <group></green></hover></click>.</yellow>",
@@ -54,7 +58,7 @@ public record YamlDefaults(Path path, String contents, boolean changed) {
             Map.entry("discord.usage",
                     "<gray>Use /moonbase discord to link or /moonbase discord unlink to disconnect.</gray>"),
             Map.entry("discord.code",
-                    "<gray><click:copy_to_clipboard:\"<code>\"><hover:show_text:\"Copy your one-time code\"><green>[Copy code]</green></hover></click> then use <white>/link</white> in Discord within 5 minutes. Stay online and keep the code private.</gray>"),
+                    "<gray><click:copy_to_clipboard:\"<code>\"><hover:show_text:\"Copy your one-time code\"><green>[Copy code]</green></hover></click> then paste it into the Discord bot’s <white>/link</white> command within 5 minutes. Stay online and keep the code private.</gray>"),
             Map.entry("discord.linked",
                     "<gray>Linked to Discord ID <white><account></white>. <click:suggest_command:\"/moonbase discord unlink\"><yellow>[Unlink]</yellow></click></gray>"),
             Map.entry("root.help-detail-heading",
@@ -292,6 +296,7 @@ public record YamlDefaults(Path path, String contents, boolean changed) {
         if (file.equals("messages.yml")) {
             upgraded |= upgrade(currentMapping, defaultsMapping, "", PREVIOUS_CLICKABLE_DEFAULTS);
             upgraded |= upgrade(currentMapping, defaultsMapping, "", Map.ofEntries(
+                    Map.entry("backend.friend-request", "<yellow><player> sent a friend request. Use /moonbase settings friends received.</yellow>"),
                     Map.entry("backend.tpauto-disabled", "<yellow>Auto-accept for everyone is off. Your trusted visitors list still applies.</yellow>"),
                     Map.entry("backend.tpauto-disabled-other", "<yellow>Auto-accept for everyone is off for <player>. Their trusted visitors list still applies.</yellow>"),
                     Map.entry("backend.seen-offline",

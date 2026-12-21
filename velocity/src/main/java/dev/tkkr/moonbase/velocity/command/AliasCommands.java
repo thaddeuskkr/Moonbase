@@ -1,7 +1,6 @@
 package dev.tkkr.moonbase.velocity.command;
 
 import com.mojang.brigadier.Command;
-import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.context.CommandContext;
 import com.velocitypowered.api.command.BrigadierCommand;
@@ -28,7 +27,7 @@ final class AliasCommands {
 
     /** The alias under {@code label}, its own name or its {@code moonbase:} name. */
     static BrigadierCommand brigadier(String label, CommandAliases.Alias alias, ProxyServer proxy,
-                                      ResponseService responses) {
+                                      ResponseService responses, java.util.function.BiPredicate<Player, Player> canSee) {
         Command<CommandSource> executor = context -> {
             run(context, alias, proxy, responses);
             return Command.SINGLE_SUCCESS;
@@ -36,8 +35,9 @@ final class AliasCommands {
         LiteralArgumentBuilder<CommandSource> literal = BrigadierCommand.literalArgumentBuilder(label)
                 .requires(source -> alias.permission() == null || source.hasPermission(alias.permission()))
                 .executes(executor);
-        CommandAliases.attach(literal, alias, StringArgumentType.word(), StringArgumentType.greedyString(),
-                executor);
+        CommandAliases.attach(literal, alias, SyntaxCommands.ARGUMENTS, executor,
+                (source, prefix) -> PlayerLookup.suggestions(proxy, prefix, target ->
+                        !(source instanceof Player player) || canSee.test(player, target)));
         return new BrigadierCommand(literal);
     }
 

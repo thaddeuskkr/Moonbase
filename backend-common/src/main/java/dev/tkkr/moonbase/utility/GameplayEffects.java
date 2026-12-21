@@ -36,7 +36,8 @@ final class GameplayEffects<P> {
             state.world = platform.position(player).world();
             platform.environment(player, before, next);
         }
-        if (before.coordinates() != next.coordinates() || (before.combat() != next.combat() && state.combatUntil != 0)) {
+        if (before.coordinates() != next.coordinates() || !before.extras().equals(next.extras()) && (before.hasHud() || next.hasHud())
+                || (before.combat() != next.combat() && state.combatUntil != 0)) {
             hud(player, state);
         }
         if (before.warnAt() != next.warnAt()) state.low = Map.of();
@@ -51,18 +52,47 @@ final class GameplayEffects<P> {
         if (expires == 0 && state.options.equals(Gameplay.DEFAULT)) active.remove(id);
     }
 
+    boolean enabled(UUID id, String key) {
+        State state = active.get(id);
+        return state != null && state.options.extras().contains(key);
+    }
+
+    private static final String[] DIRECTIONS = {"S", "SW", "W", "NW", "N", "NE", "E", "SE"};
+
+    static String heading(float yaw) {
+        return DIRECTIONS[Math.floorMod(Math.round(yaw / 45), DIRECTIONS.length)];
+    }
+
+    static String clock(long ticks) {
+        int minutes = (Math.floorMod(ticks, 24000) + 6000) % 24000 * 60 / 1000;
+        return (minutes < 600 ? "0" : "") + minutes / 60 + ":" + (minutes % 60 < 10 ? "0" : "") + minutes % 60;
+    }
+
     private void hud(P player, State state) {
-        String text = "";
-        if (state.options.coordinates()) {
+        var options = state.options;
+        var fields = options.extras();
+        boolean compact = fields.contains("direction") || fields.contains("biome") || fields.contains("clock");
+        var line = new java.util.StringJoiner(compact ? " · " : "   ·   ");
+        if (options.coordinates() || fields.contains("direction")) {
             var pos = commands.platform.position(player);
-            text = "X/Y/Z   " + (int) Math.floor(pos.x()) + "  /  " + (int) Math.floor(pos.y())
-                    + "  /  " + (int) Math.floor(pos.z());
+            if (options.coordinates()) {
+                String separator = compact ? "/" : "  /  ";
+                String xyz = (int) Math.floor(pos.x()) + separator + (int) Math.floor(pos.y())
+                        + separator + (int) Math.floor(pos.z());
+                line.add(compact ? xyz : "X/Y/Z   " + xyz);
+            }
+            if (fields.contains("direction")) line.add(heading(pos.yaw()));
         }
+        if (fields.contains("biome")) {
+            String biome = commands.platform.biome(player).replace('_', ' ');
+            if (!biome.isEmpty()) line.add(Character.toUpperCase(biome.charAt(0)) + biome.substring(1));
+        }
+        if (fields.contains("clock")) line.add(clock(commands.platform.time(player)));
         if (state.combatUntil != 0 && state.options.combat() == Gameplay.Combat.SHOW) {
             long seconds = Math.ceilDiv(state.combatUntil - commands.clock.millis(), 1000L);
-            if (seconds > 0) text += (text.isEmpty() ? "" : "   ·   ") + "Combat: " + seconds + "s";
+            if (seconds > 0) line.add("Combat: " + seconds + "s");
         }
-        commands.platform.actionBar(player, text);
+        commands.platform.actionBar(player, line.toString());
     }
 
     void tick() {
@@ -73,7 +103,7 @@ final class GameplayEffects<P> {
             if (player == null) continue;
             State state = entry.getValue();
             Gameplay options = state.options;
-            if (options.coordinates() || (state.combatUntil != 0 && options.combat() == Gameplay.Combat.SHOW)) {
+            if (options.hasHud() || (state.combatUntil != 0 && options.combat() == Gameplay.Combat.SHOW)) {
                 hud(player, state);
             }
             if (options.time() != Gameplay.Time.SERVER || options.weather() != Gameplay.Weather.SERVER) {

@@ -35,7 +35,7 @@ public record UtilitySettings(Set<String> disabledCommands, Teleport teleport, H
     /**
      * {@code delaySeconds} is the warmup before a player's own travel command moves them, and {@code cooldownSeconds}
      * the wait between those teleports. With {@code safeLanding}, accepted teleport requests, homes, and warps check
-     * the destination and move a player to the nearest safe spot within {@code safeLandingRadius} blocks, or refuse.
+     * the destination and move a player to the nearest safe spot within {@code safeLandingRadius} blocks, or wait for the traveler to confirm.
      */
     public record Teleport(int requestTimeoutSeconds, int requestCooldownSeconds, int delaySeconds,
                            boolean cancelOnMove, int cooldownSeconds,
@@ -99,11 +99,13 @@ public record UtilitySettings(Set<String> disabledCommands, Teleport teleport, H
 
     public UtilitySettings {
         disabledCommands = disabledCommands.stream().map(name -> name.strip().toLowerCase(Locale.ROOT))
-                .collect(Collectors.toUnmodifiableSet());
-        disabledCommands.stream().filter(name -> !UtilityCommands.COMMANDS.contains(name)).findFirst().ifPresent(name -> {
-            throw new IllegalArgumentException("disabled-commands cannot include " + name
-                    + "; it is not an Moonbase utility command");
-        });
+                .map(name -> {
+                    if (!UtilityCommands.COMMANDS.contains(name)) {
+                        throw new IllegalArgumentException("disabled-commands cannot include " + name
+                                + "; it is not a Moonbase utility command");
+                    }
+                    return UtilityCommands.canonical(name);
+                }).collect(Collectors.toUnmodifiableSet());
         range("near-radius", nearRadius, 1, 1000);
         range("max-walk-speed", maxWalkSpeed, 1, 10);
         range("max-fly-speed", maxFlySpeed, 1, 10);
@@ -127,11 +129,7 @@ public record UtilitySettings(Set<String> disabledCommands, Teleport teleport, H
 
     /** Reports whether {@code command}, or the command it is an alias of, is disabled. */
     public boolean disabled(String command) {
-        if (disabledCommands.isEmpty()) {
-            return false;
-        }
-        String canonical = UtilityCommands.canonical(command.toLowerCase(Locale.ROOT));
-        return disabledCommands.stream().anyMatch(name -> UtilityCommands.canonical(name).equals(canonical));
+        return !disabledCommands.isEmpty() && disabledCommands.contains(UtilityCommands.canonical(command.toLowerCase(Locale.ROOT)));
     }
 
     /** Reports whether the namespaced item ID, such as {@code minecraft:bedrock}, cannot be spawned. */

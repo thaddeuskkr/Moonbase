@@ -19,6 +19,10 @@ import dev.tkkr.moonbase.link.BackendSettings;
 import dev.tkkr.moonbase.velocity.link.ConfigAuthority;
 import dev.tkkr.moonbase.velocity.config.ConfigLoader;
 import dev.tkkr.moonbase.velocity.config.DiscordSettings;
+import net.dv8tion.jda.api.JDA;
+import net.dv8tion.jda.api.entities.channel.concrete.PrivateChannel;
+import net.dv8tion.jda.api.requests.restaction.CacheRestAction;
+import net.dv8tion.jda.api.requests.restaction.MessageCreateAction;
 import net.dv8tion.jda.api.entities.Guild;
 import net.dv8tion.jda.api.entities.channel.middleman.GuildChannel;
 import net.dv8tion.jda.api.entities.Member;
@@ -50,7 +54,7 @@ class DiscordIntegrationTest {
     @TempDir java.nio.file.Path directory;
 
     private static DiscordCommand.Context context(ProxyServer proxy) {
-        return new DiscordCommand.Context(proxy, p -> false, null, null, null, null, null);
+        return new DiscordCommand.Context(proxy, p -> false, null, null, null, null, null, () -> null);
     }
 
     private DiscordSettings settings() throws Exception {
@@ -356,7 +360,10 @@ class DiscordIntegrationTest {
             vanished.accept(targeted);
             console.accept(global);
             bridge.observer(player).accept(targeted);
-            var expected = new java.util.HashSet<>(Set.of("/smp/Network/News/false",
+            console.accept(new ApprovedMessage(UUID.randomUUID(), Instant.now(), RouteKind.ALERT,
+                    "alert", "Alert", "alert", ChannelScope.GLOBAL, UUID.randomUUID(),
+                    "Console", "proxy", "", "", "Race · 1:00", Set.of(), null, Set.of()));
+            var expected = new java.util.HashSet<>(Set.of("/smp/Network/News/false", "/smp/Network/Race · 1:00/false",
                     "/smp/News from Lobby, survival/**[Lobby, survival]** Restart/false",
                     "/creative/News from build/**[build]** Restart/false"));
             while (!expected.isEmpty()) {
@@ -646,6 +653,49 @@ class DiscordIntegrationTest {
     }
 
     @Test
+    void groupedLinkCodesAcceptManualEntryButExpireAfterFiveMinutes() throws Exception {
+        var clock = new dev.tkkr.moonbase.MutableClock(Instant.EPOCH);
+        var state = new DiscordState(directory.resolve("discord.properties"), clock);
+        var alex = stub(Player.class, Map.of("getUniqueId", UUID.randomUUID(), "isActive", true));
+        var bob = stub(Player.class, Map.of("getUniqueId", UUID.randomUUID(), "isActive", true));
+        String first = state.issue(alex);
+        String second = state.issue(bob);
+        assertTrue(first.matches("[A-HJKMNP-Z2-9]{4}-[A-HJKMNP-Z2-9]{4}"));
+        assertNotEquals(first, second);
+        assertNull(state.link(first + "X", "123", p -> true));
+        assertNull(state.link(first.replace("-", "--"), "123", p -> true));
+        String compact = first.replace("-", "").toLowerCase(java.util.Locale.ROOT);
+        assertSame(alex, state.link(" " + compact + " ", "123", p -> true));
+        assertNull(state.link(first, "456", p -> true));
+        assertSame(bob, state.link(second.replace('-', ' '), "456", p -> true));
+        state.unlink("123");
+        String expired = state.issue(alex);
+        clock.advance(300);
+        assertNull(state.link(expired, "123", p -> true));
+    }
+
+    @Test
+    void failedLinksAreLimitedPerDiscordAccountWithoutConsumingTheCode() throws Exception {
+        var clock = new dev.tkkr.moonbase.MutableClock(Instant.EPOCH);
+        var state = new DiscordState(directory.resolve("discord.properties"), clock);
+        var alex = stub(Player.class, Map.of("getUniqueId", UUID.randomUUID(), "isActive", true));
+        var bob = stub(Player.class, Map.of("getUniqueId", UUID.randomUUID(), "isActive", true));
+        String code = state.issue(alex);
+        for (int i = 0; i < 5; i++) {
+            assertFalse(state.limited("123"));
+            assertNull(state.link("0000-0000", "123", p -> true));
+        }
+        assertTrue(state.limited("123"));
+        assertNull(state.link(code, "123", p -> true));
+        assertSame(bob, state.link(state.issue(bob), "456", p -> true));
+        clock.advance(59);
+        assertTrue(state.limited("123"));
+        clock.advance(1);
+        assertSame(alex, state.link(code, "123", p -> true));
+        state.expire();
+    }
+
+    @Test
     void accountsRequireFreshCodesAndDoNotReplaceEitherIdentity() throws Exception {
         var file = directory.resolve("discord.properties");
         var clock = java.time.Clock.systemUTC();
@@ -668,7 +718,11 @@ class DiscordIntegrationTest {
         assertEquals(alex.getUniqueId(), reopened.minecraft("123"));
         assertEquals("123", reopened.account(alex.getUniqueId()));
         assertEquals("message", reopened.board("channel"));
+        assertNull(reopened.notifications(alex.getUniqueId()));
+        assertTrue(reopened.notifications(alex.getUniqueId(), true));
+        assertEquals("123", reopened.notifications(alex.getUniqueId()));
         reopened.unlink("123");
+        assertNull(reopened.notifications(alex.getUniqueId()));
         assertNull(new DiscordState(file, clock).account(alex.getUniqueId()));
         String cancelled = reopened.issue(alex);
         reopened.unlink(alex.getUniqueId());
@@ -721,9 +775,127 @@ class DiscordIntegrationTest {
     }
 
     @Test
+    @SuppressWarnings("unchecked")
+    void privateNotificationsRecheckConsentAfterOpeningTheChannelAndSuppressMentions() throws Exception {
+        var links = new DiscordState(directory.resolve("discord.properties"), java.time.Clock.systemUTC());
+        var id = UUID.randomUUID();
+        var player = stub(Player.class, Map.of("getUniqueId", id, "isActive", true));
+        links.link(links.issue(player), "123", p -> true);
+        var events = new java.util.ArrayList<String>();
+        var action = Proxy.newProxyInstance(getClass().getClassLoader(), new Class[]{MessageCreateAction.class},
+                (proxy, method, args) -> {
+                    switch (method.getName()) {
+                        case "setAllowedMentions" -> assertEquals(Set.of(), args[0]);
+                        case "setSuppressEmbeds" -> assertEquals(true, args[0]);
+                        case "queue" -> events.add("sent");
+                        default -> fail(method.getName());
+                    }
+                    return proxy;
+                });
+        var channel = stub(PrivateChannel.class, Map.of("sendMessage", action));
+        var opening = new java.util.concurrent.atomic.AtomicReference<java.util.function.Consumer<PrivateChannel>>();
+        var request = Proxy.newProxyInstance(getClass().getClassLoader(), new Class[]{CacheRestAction.class},
+                (proxy, method, args) -> {
+                    assertEquals("queue", method.getName());
+                    opening.set((java.util.function.Consumer<PrivateChannel>) args[0]);
+                    return null;
+                });
+        var session = stub(JDA.class, Map.of("openPrivateChannelById", request));
+        Runnable send = () -> DiscordBot.sendPrivate(session, "123", "hello @everyone",
+                () -> "123".equals(links.notifications(id)), error -> fail(error));
+        send.run();
+        assertNull(opening.get());
+        links.notifications(id, true);
+        send.run();
+        opening.getAndSet(null).accept(channel);
+        assertEquals(List.of("sent"), events);
+        send.run();
+        links.unlink(id);
+        opening.get().accept(channel);
+        assertEquals(List.of("sent"), events);
+    }
+
+    @Test
+    void linkedMessagesUseTheRealRouterAndMailboxWithVisibilityAndGuildChecks() throws Exception {
+        var sender = UUID.randomUUID();
+        var recipient = UUID.randomUUID();
+        var source = stub(Player.class, Map.of("getUniqueId", sender, "isActive", true));
+        var target = stub(Player.class, Map.of("getUniqueId", recipient, "getUsername", "Bob", "isActive", true,
+                "getCurrentServer", Optional.of(stub(ServerConnection.class, Map.of("getServerInfo",
+                        new ServerInfo("lobby", new InetSocketAddress(25566)))))));
+        var connected = new AtomicBoolean(true);
+        ProxyServer proxy = (ProxyServer) Proxy.newProxyInstance(getClass().getClassLoader(), new Class[]{ProxyServer.class},
+                (ignored, method, args) -> connected.get() && (recipient.equals(args[0]) || "Bob".equals(args[0]))
+                        ? Optional.of(target) : Optional.empty());
+        var clock = java.time.Clock.systemUTC();
+        var links = new DiscordState(directory.resolve("discord.properties"), clock);
+        links.link(links.issue(source), "123", p -> true);
+        var config = new ConfigLoader().load(directory);
+        var repository = new dev.tkkr.moonbase.core.service.InMemorySocialRepository();
+        var muted = new AtomicBoolean();
+        var router = new dev.tkkr.moonbase.core.service.ChatRouter(new ChannelRegistry(config.channelDefinitions()),
+                (s, permission, bypass, link) -> java.util.concurrent.CompletableFuture.completedFuture(muted.get()
+                        ? dev.tkkr.moonbase.core.model.AccessDecision.deny(dev.tkkr.moonbase.core.model.DenialReason.MUTED)
+                        : dev.tkkr.moonbase.core.model.AccessDecision.allow("", "")),
+                repository, config.policy(), clock, "bypass");
+        var transport = new dev.tkkr.moonbase.core.service.LocalMessageTransport();
+        var published = new java.util.ArrayList<ApprovedMessage>();
+        transport.start(published::add);
+        var chat = new dev.tkkr.moonbase.velocity.service.VelocityChatService(proxy, router, transport,
+                null, null, null, null, null, null, 4, java.time.Duration.ofSeconds(5));
+        var store = new dev.tkkr.moonbase.utility.FileMailStore(directory.resolve("mail.properties"), clock, Runnable::run);
+        var mail = new dev.tkkr.moonbase.velocity.service.MailService(proxy, store, null, chat, null,
+                LoggerFactory.getLogger(getClass()), config.utilities.settings());
+        var notices = new java.util.ArrayList<String>();
+        mail.onDelivery((id, senderId, text) -> notices.add(text));
+        var messages = new DiscordMessages((id, name, server, command, restrictions) ->
+                new dev.tkkr.moonbase.core.model.SenderContext(id, name, server, java.net.InetAddress.getLoopbackAddress(),
+                        Map.of(), false), chat, mail, config.commandRestrictions.settings());
+        var activity = (dev.tkkr.moonbase.velocity.storage.ActivityStore) Proxy.newProxyInstance(getClass().getClassLoader(),
+                new Class[]{dev.tkkr.moonbase.velocity.storage.ActivityStore.class}, (ignored, method, args) -> {
+                    boolean alice = sender.equals(args[0]);
+                    var view = new dev.tkkr.moonbase.utility.PlayerActivity.View(alice ? sender : recipient,
+                            alice ? "Alice" : "Bob", "lobby", Instant.EPOCH, false, Map.of("lobby", 123L), false, null);
+                    return java.util.concurrent.CompletableFuture.completedFuture(
+                            new dev.tkkr.moonbase.velocity.storage.ActivityStore.Lookup(view));
+                });
+        var hidden = new AtomicBoolean();
+        var context = new DiscordCommand.Context(proxy, p -> hidden.get(), null, activity, links, null, null, () -> messages);
+        Set<String> servers = Set.of("lobby");
+        assertFalse(messages.send(context, Set.of("other"), sender, "123", "Bob", "secret", false));
+        hidden.set(true);
+        assertFalse(messages.send(context, servers, sender, "123", "Bob", "secret", false));
+        hidden.set(false);
+        muted.set(true);
+        assertFalse(messages.send(context, servers, sender, "123", "Bob", "muted", false));
+        muted.set(false);
+        repository.setIgnoring(recipient, sender, true);
+        assertFalse(messages.send(context, servers, sender, "123", "Bob", "ignored", false));
+        repository.setIgnoring(recipient, sender, false);
+        assertTrue(messages.send(context, servers, sender, "123", "Bob", "Hello :skull:", false));
+        assertEquals(1, published.size());
+        assertEquals("[Discord] Hello 💀", published.getFirst().content());
+        assertEquals(Set.of(sender, recipient), published.getFirst().recipients());
+        connected.set(false);
+        assertFalse(messages.send(context, servers, sender, "123", "Bob", "offline", false));
+        repository.setDirectMessagesEnabled(recipient, false);
+        assertFalse(messages.send(context, servers, sender, "123", "Bob", "private", true));
+        repository.setDirectMessagesEnabled(recipient, true);
+        assertTrue(messages.send(context, servers, sender, "123", "Bob", "letter", true));
+        assertFalse(messages.send(context, servers, sender, "123", "Bob", "cooldown", true));
+        assertEquals(1, notices.size());
+        assertEquals(1, mail.unread(recipient).toCompletableFuture().join());
+        links.unlink(sender);
+        assertFalse(messages.send(context, servers, sender, "123", "Bob", "stale", true));
+        mail.close();
+    }
+
+    @Test
     void profileAndPlaytimeNeverRevealOtherServersOrTheirTotals() {
         var view = new dev.tkkr.moonbase.utility.PlayerActivity.View(UUID.randomUUID(), "Alex", "staff",
                 Instant.EPOCH, false, Map.of("Lobby", 20_000L, "lobby", 40_000L, "staff", 9_000_000L), false, null);
+        assertEquals("Player unavailable", DiscordCommand.SEEN.describe(view, Set.of("lobby"), null, null).getTitle());
+        assertTrue(DiscordCommand.SEEN.describe(view, Set.of("staff"), null, null).getDescription().contains("<t:0:R>"));
         for (var command : List.of(DiscordCommand.PROFILE, DiscordCommand.PLAYTIME)) {
             var embed = command.describe(view, Set.of("lobby"), null, null);
             assertEquals("1m 0s", embed.getFields().getFirst().getValue());

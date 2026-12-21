@@ -31,7 +31,7 @@ public final class UtilityCommands<P> extends UtilityContext<P> {
     public static final String PING = "<gray>Pong! Your latency is <ping> ms.</gray>";
     public static final String PING_OTHER = "<gray><player>'s latency is <ping> ms.</gray>";
     public static final Set<String> PROXY_COMMANDS = Set.of(
-            "tpa", "tpahere", "tpaall", "tpaccept", "tpyes", "tpdeny", "tpno", "tpacancel", "tpcancel",
+            "tpa", "tpahere", "tpaall", "tpaccept", "tpyes", "tpunsafe", "tpdeny", "tpno", "tpacancel", "tpcancel",
             "tpauto", "tptoggle", "tp", "teleport", "tele", "tp2p", "call", "tpask", "tpo", "tphere", "s", "tpohere",
             "tpall", "tpoffline", "otp", "offlinetp", "tpoff", "back", "return", "sudo", "powertool", "pt",
             "powertooltoggle", "ptt", "afk", "fullbright", "vanish", "v");
@@ -48,7 +48,7 @@ public final class UtilityCommands<P> extends UtilityContext<P> {
     public static final int KITTEN_FLIGHT_TICKS = 20;
     public static final double KITTEN_SPEED = 2.0;
     public static final List<String> COMMANDS = List.of(
-            "tpa", "tpahere", "tpaall", "tpaccept", "tpyes", "tpdeny", "tpno", "tpacancel", "tpcancel", "tpauto",
+            "tpa", "tpahere", "tpaall", "tpaccept", "tpyes", "tpunsafe", "tpdeny", "tpno", "tpacancel", "tpcancel", "tpauto",
             "tptoggle", "tp", "teleport", "tele", "tp2p", "call", "tpask", "tpo", "tphere", "s", "tpohere", "tpall",
             "tpoffline", "otp", "offlinetp", "tpoff", "tppos", "jump", "j", "jumpto", "bottom",
             "sharehome", "unsharehome", "sharedhomes", "sharedhome",
@@ -63,7 +63,7 @@ public final class UtilityCommands<P> extends UtilityContext<P> {
             "top", "near", "nearby", "bed", "rules", "motd", "help", "suicide",
             "profile", "playtime", "playtimetop", "ptop", "seen", "list", "online", "playerlist", "plist", "who", "ping", "pong",
             "whois",
-            "depth", "height", "compass", "direction",
+            "depth", "height", "compass", "direction", "nethercoords", "sit", "sign",
             "getpos", "coords", "position", "whereami", "getlocation", "getloc", "rest", "hat", "head",
             "more", "item", "i", "give", "itemdb", "itemname", "iname", "itemrename", "irename",
             "itemlore", "lore", "ilore", "enchant", "enchantment", "exp", "xp",
@@ -93,6 +93,11 @@ public final class UtilityCommands<P> extends UtilityContext<P> {
             }
         }
 
+        /** Turning to look around does not change the landing spot. */
+        public boolean sameSpot(Position other) {
+            return other != null && world.equals(other.world) && x == other.x && y == other.y && z == other.z;
+        }
+
         public String encode() {
             return String.join(" ", world, Double.toString(x), Double.toString(y), Double.toString(z),
                     Float.toString(yaw), Float.toString(pitch));
@@ -112,9 +117,15 @@ public final class UtilityCommands<P> extends UtilityContext<P> {
     }
 
     public interface Platform<P> {
+        default String biome(P player) { return ""; }
+        default String dimension(P player) { return position(player).world(); }
+        default boolean sit(P player) { return false; }
+        default void alert(Alert.Frame frame) {}
         default void actionBar(P player, String text) {}
         default List<Gameplay.Gear> gear(P player) { return List.of(); }
         default void environment(P player, Gameplay previous, Gameplay next) {}
+        /** Null means the sight ray missed. A protected sign returns Target.BLOCKED. */
+        default SignEditor.Target signTarget(P player) { return null; }
         default void closeDialog(P player) {}
         default boolean dialog(P player, String json) { return false; }
         UUID id(P player);
@@ -125,6 +136,7 @@ public final class UtilityCommands<P> extends UtilityContext<P> {
         boolean allowed(P player, String permission);
         Position position(P player);
         boolean teleport(P player, Position position);
+        void unsafeLanding(P player, String code);
         Position spawn(P player);
         Position world(P player, String name, boolean findSafeLanding);
         Position bed(P player);
@@ -284,6 +296,7 @@ public final class UtilityCommands<P> extends UtilityContext<P> {
     private final Map<UUID, String> linkedPreferences = new java.util.concurrent.ConcurrentHashMap<>();
     private final TeleportCommands<P> teleports;
     private final LocationCommands<P> destinations;
+    public final SignEditor<P> signs = new SignEditor<>(this);
     private final InventoryCommands<P> inventory;
 
     public UtilityCommands(Platform<P> platform, Supplier<BackendSettings> settings,
@@ -344,6 +357,7 @@ public final class UtilityCommands<P> extends UtilityContext<P> {
                         respond(player, "request-sent-all", "<green>Teleport request sent to all players...</green>");
                     }
                 }
+                case "tpunsafe" -> teleports.confirmLanding(player, args.length == 1 ? first : "");
                 case "tpacancel" -> teleports.cancel(player, first);
                 case "tpauto", "tptoggle" -> teleports.toggle(player, args, command);
                 case "tp", "tpo", "tphere", "tpohere", "tpall" -> teleports.direct(player, command, args);
@@ -403,6 +417,10 @@ public final class UtilityCommands<P> extends UtilityContext<P> {
                     }
                 }
                 case "ping" -> ping(player, first);
+                case "nethercoords" -> netherCoords(player, args);
+                case "sit" -> {
+                    if (!platform.sit(player)) respond(player, "sit-failed", "<red>Stand on a clear, solid surface to sit.</red>");
+                }
                 case "compass", "depth", "getpos" -> positionInfo(player, command, first);
                 case "itemdb" -> inventory.itemInfo(player, first);
                 case "give" -> inventory.give(player, args);
@@ -414,6 +432,7 @@ public final class UtilityCommands<P> extends UtilityContext<P> {
                 case "exp" -> experience(player, args);
                 case "more", "hat", "time", "weather", "day", "night", "serverinfo",
                         "itemname", "itemlore", "enchant" -> operation(player, player, command, args, new Outcomes(player, 1));
+                case "sign" -> signs.select(player);
                 case "near" -> nearby(player);
                 case "motd" -> lines(player, utilities().motd(), "motd",
                         "<gray>No message of the day has been configured.</gray>");
@@ -486,6 +505,11 @@ public final class UtilityCommands<P> extends UtilityContext<P> {
         if (!settings.get().utilitiesEnabled() || platform.find(platform.id(player)) != player) return;
         var selection = dialogs.take(platform.id(player), id, utilities().menu(), input);
         if (selection == null) return;
+        if (selection.name().equals("sign")) {
+            signs.click(player, selection.arguments(), input);
+            return;
+        }
+        if (selection.name().equals("close")) signs.forget(platform.id(player));
         String message = switch (selection.name()) {
             case "expired" -> "This page has expired. Please reopen it.";
             case "invalid-message" -> "Enter a message of 1–256 characters.";
@@ -586,8 +610,13 @@ public final class UtilityCommands<P> extends UtilityContext<P> {
         return destinations.homePreview(player);
     }
 
+    List<String> groupHomeNames(UUID group) {
+        return settings.get().utilitiesEnabled() && utilities().groupHomeLimit() > 0 && !utilities().disabled("group")
+                ? destinations.groupHomeNames(group) : List.of();
+    }
+
     boolean groupHome(P player, GroupHome request, java.util.function.BooleanSupplier member) throws IOException {
-        return destinations.groupHome(player, request, member);
+        return destinations.groupHome(player, request, member, "").isEmpty();
     }
 
     public boolean coordinates(P player, String[] args) {
@@ -613,9 +642,16 @@ public final class UtilityCommands<P> extends UtilityContext<P> {
     public String teleportAction(P player, Type type, String value) {
         try {
             switch (type) {
+                case COMBAT_CHECK -> {
+                    return combatBlocked(player) ? "blocked" : "clear";
+                }
+                case GROUP_HOME_NAMES -> {
+                    return networked ? String.join(",", groupHomeNames(UUID.fromString(value))) : null;
+                }
                 case GROUP_HOME -> {
-                    GroupHome home = GroupHome.decode(value);
-                    return groupHome(player, home, () -> true) ? "" : "refused";
+                    String[] fields = value.split("\n", 2);
+                    return destinations.groupHome(player, GroupHome.decode(fields[0]), () -> true,
+                            fields.length == 2 ? fields[1] : "");
                 }
                 case DIALOG -> {
                     return settings.get().utilitiesEnabled() && showDialog(player, value) ? "" : null;
@@ -752,6 +788,18 @@ public final class UtilityCommands<P> extends UtilityContext<P> {
         gameplayEffects.countdown(player, expires);
     }
 
+    /** Recheck on the game thread at the point of travel, including after a warmup. */
+    public boolean combatBlocked(P player) {
+        CombatTag<P> tag = combat.get(platform.id(player));
+        if (tag == null || tag.player() != player) return false;
+        long remaining = tag.expires() - clock.millis();
+        if (remaining <= 0 || !settings.get().utilitiesEnabled() || utilities().combatLogSeconds() == 0
+                || combatExempt(player)) return false;
+        respond(player, "combat-travel", "<red>You cannot teleport or switch servers for <seconds>s while in combat.</red>",
+                Map.of("seconds", Long.toString(Math.ceilDiv(remaining, 1000L))));
+        return true;
+    }
+
     private boolean combatExempt(P player) {
         return networked ? linkedGameplay.getOrDefault(platform.id(player), Gameplay.DEFAULT).combat() == Gameplay.Combat.EXEMPT
                 : platform.allowed(player, Gameplay.COMBAT_BYPASS);
@@ -771,6 +819,7 @@ public final class UtilityCommands<P> extends UtilityContext<P> {
     }
 
     public void gameplayTick() {
+        signs.expire();
         var current = settings.get();
         if (!combat.isEmpty()) {
             long now = clock.millis();
@@ -787,6 +836,11 @@ public final class UtilityCommands<P> extends UtilityContext<P> {
 
     private Map<String, Boolean> localPreferences(UUID id) {
         return networked || !settings.get().utilitiesEnabled() ? Map.of() : social.preferences(id).toCompletableFuture().join();
+    }
+
+    public boolean gameplayEnabled(P player, String key) {
+        return settings.get().utilitiesEnabled() && gameplayEffects.enabled(platform.id(player), key)
+                && (!key.equals("sitting") || offers(player, "sit"));
     }
 
     void refreshGameplay(P player) {
@@ -885,6 +939,7 @@ public final class UtilityCommands<P> extends UtilityContext<P> {
     public void disconnected(P player) {
         UUID id = platform.id(player);
         dialogs.forget(id);
+        signs.forget(id);
         linkedPreferences.remove(id);
         linkedGameplay.remove(id);
         combat.remove(id);
@@ -1081,7 +1136,7 @@ public final class UtilityCommands<P> extends UtilityContext<P> {
         }
     }
 
-    private static final Set<String> TARGETED = Set.of("gamemode", "heal", "feed", "rest", "extinguish", "fly",
+    static final Set<String> TARGETED = Set.of("gamemode", "heal", "feed", "rest", "extinguish", "fly",
             "invuln", "clearinventory", "walkspeed", "flyspeed", "speed", "lightning");
 
     /**
@@ -1222,6 +1277,33 @@ public final class UtilityCommands<P> extends UtilityContext<P> {
         }
     }
 
+    private static final java.util.regex.Pattern DECIMAL = java.util.regex.Pattern.compile("[+-]?(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)");
+
+    private void netherCoords(P player, String[] args) {
+        String source = args.length == 3 ? args[2].toLowerCase(java.util.Locale.ROOT) : platform.dimension(player);
+        boolean nether = source.equals("nether") || source.equals("minecraft:the_nether");
+        if (args.length == 1 || args.length > 3 || (!nether && !source.equals("overworld") && !source.equals("minecraft:overworld"))) {
+            respond(player, "nethercoords-usage", "<yellow>Usage: /nethercoords [x z [overworld|nether]]</yellow>");
+            return;
+        }
+        try {
+            if (args.length != 0 && (!DECIMAL.matcher(args[0]).matches() || !DECIMAL.matcher(args[1]).matches())) {
+                throw new NumberFormatException();
+            }
+            Position pos = args.length == 0 ? platform.position(player) : null;
+            double x = args.length == 0 ? pos.x() : Double.parseDouble(args[0]);
+            double z = args.length == 0 ? pos.z() : Double.parseDouble(args[1]);
+            if (!(Math.abs(x) <= 30000000 && Math.abs(z) <= 30000000)) throw new NumberFormatException();
+            double scale = nether ? 8.0 : 0.125;
+            respond(player, "nethercoords", "<gray><world> X/Z: <aqua><x>, <z></aqua></gray>",
+                    Map.of("world", nether ? "Overworld" : "Nether",
+                            "x", Long.toString((long) Math.floor(x * scale)),
+                            "z", Long.toString((long) Math.floor(z * scale))));
+        } catch (NumberFormatException invalid) {
+            respond(player, "nethercoords-usage", "<yellow>Usage: /nethercoords [x z [overworld|nether]]</yellow>");
+        }
+    }
+
     private void positionInfo(P player, String command, String first) {
         P target = player;
         if (!first.isEmpty() && command.equals("getpos")) {
@@ -1248,8 +1330,7 @@ public final class UtilityCommands<P> extends UtilityContext<P> {
                 }
             }
             case "compass" -> {
-                List<String> directions = List.of("S", "SW", "W", "NW", "N", "NE", "E", "SE");
-                String heading = directions.get(Math.floorMod(Math.round(position.yaw() / 45), directions.size()));
+                String heading = GameplayEffects.heading(position.yaw());
                 respond(player, "compass", "<gray>Bearing: <direction> (<degrees> degrees).</gray>",
                         Map.of("direction", heading,
                                 "degrees", Integer.toString(Math.floorMod(Math.round(position.yaw()) + 180, 360))));
@@ -1609,29 +1690,51 @@ public final class UtilityCommands<P> extends UtilityContext<P> {
      * {@link CommandSyntax.Kind#TARGET TARGET} slot only with the command's {@code .others} permission, and {@code *}
      * only for commands that accept it, with their {@code .all} permission.
      */
-    public List<String> suggestions(P player, String alias, List<String> typed) {
-        CommandSyntax.Slot slot = CommandSyntax.slot(alias, typed);
-        if (slot == null) {
-            return List.of();
-        }
+    List<String> suggestions(P player, String alias, List<String> typed) {
+        var slot = CommandSyntax.slot(alias, typed);
+        return slot == null ? List.of() : suggestions(player, alias, typed, "", slot);
+    }
+
+    public List<String> suggestions(P player, String alias, List<String> typed, String partial, CommandSyntax.Slot slot) {
         String command = CommandSyntax.command(alias);
         if (!typed.isEmpty()) {
             command = CommandSyntax.subcommands(alias).getOrDefault(typed.getFirst().toLowerCase(Locale.ROOT), command);
         }
         java.util.ArrayList<String> values = new java.util.ArrayList<>(slot.choices());
+        if (slot.chat()) values.addAll(ChatTokens.suggestions(partial));
+        if (command.equals("alert") && !networked) values.removeIf(value -> value.contains("discord"));
         switch (slot.kind()) {
-            case PLAYER, TARGET -> {
-                if (slot.kind() == CommandSyntax.Kind.PLAYER
-                        || platform.allowed(player, "moonbase.command." + command + ".others")) {
-                    platform.players().stream().filter(other -> platform.canSee(player, other))
-                            .map(platform::name).sorted(String.CASE_INSENSITIVE_ORDER).forEach(values::add);
-                    if ((TARGETED.contains(command) || command.equals("exp") || command.equals("give") || command.equals("channel"))
-                            && platform.allowed(player, "moonbase.command." + command + ".all")) {
-                        values.add("*");
-                    }
+            case CHOICE -> {
+                if (command.equals("exp") && !platform.allowed(player, "moonbase.command.exp.change")) {
+                    values.retainAll(List.of("show", "query"));
+                } else if (command.equals("walkspeed") || command.equals("flyspeed") || command.equals("speed")) {
+                    boolean fly = command.equals("flyspeed") || !typed.isEmpty() && typed.getFirst().equalsIgnoreCase("fly");
+                    int max = fly ? utilities().maxFlySpeed() : utilities().maxWalkSpeed();
+                    values.removeIf(value -> Character.isDigit(value.charAt(0)) && Integer.parseInt(value) > max);
                 }
             }
-            case HOME -> values.addAll(destinations.homes(player));
+            case PLAYER, TARGET -> {
+                boolean others = slot.kind() == CommandSyntax.Kind.PLAYER && !command.equals("playtime")
+                        || platform.allowed(player, "moonbase.command." + command + ".others");
+                if (others) {
+                    boolean excludeSelf = command.equals("sharehome") || command.equals("tpa") || command.equals("tpahere");
+                    platform.players().stream().filter(other -> (!excludeSelf || !same(player, other)) && platform.canSee(player, other))
+                            .map(platform::name).sorted(String.CASE_INSENSITIVE_ORDER).forEach(values::add);
+                } else if (command.equals("playtime")) {
+                    values.add(platform.name(player));
+                }
+                if ((TARGETED.contains(command) || command.equals("exp") || command.equals("give")
+                        || command.equals("channel") && others)
+                        && platform.allowed(player, "moonbase.command." + command + ".all")) {
+                    values.add("*");
+                }
+            }
+            case SHARE -> values.addAll(destinations.shareSuggestions(player, command.equals("sharedhome"),
+                    CommandSyntax.travelArguments(command, typed)));
+            case VALUE -> {
+                if (slot.name().startsWith("server")) values.add("local");
+            }
+            case HOME -> values.addAll(destinations.homeSuggestions(player, command, partial));
             case WARP -> values.addAll(destinations.warps(player));
             default -> {
             }

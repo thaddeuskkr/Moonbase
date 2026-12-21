@@ -1,6 +1,8 @@
 package dev.tkkr.moonbase.utility;
 
+import com.mojang.brigadier.StringReader;
 import com.mojang.brigadier.arguments.ArgumentType;
+import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.builder.ArgumentBuilder;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.builder.RequiredArgumentBuilder;
@@ -56,7 +58,7 @@ public final class CommandTree {
 
     @FunctionalInterface
     public interface Executor<S> {
-        int run(CommandContext<S> context, String[] args);
+        int run(CommandContext<S> context, String[] args) throws com.mojang.brigadier.exceptions.CommandSyntaxException;
     }
 
     private CommandTree() {
@@ -70,6 +72,12 @@ public final class CommandTree {
      */
     public static <S> void attach(ArgumentBuilder<S, ?> parent, String syntax, Arguments<S> arguments,
                                   Predicate<S> requirement, Values<S> values, Executor<S> executor) {
+        attach(parent, syntax, arguments, requirement, values, executor, ignored -> null);
+    }
+
+    private static <S> void attach(ArgumentBuilder<S, ?> parent, String syntax, Arguments<S> arguments,
+                                   Predicate<S> requirement, Values<S> values, Executor<S> executor,
+                                   Function<String, Predicate<S>> branchRequirement) {
         Map<String, String> subcommands = CommandSyntax.subcommands(syntax);
         if (!subcommands.isEmpty()) {
             attachSubcommands(parent, subcommands, arguments, name -> requirement, values, executor);
@@ -90,9 +98,8 @@ public final class CommandTree {
             Executor<S> branch = (context, args) -> executor.run(context, prepend(name, args));
             LiteralArgumentBuilder<S> literal = LiteralArgumentBuilder.<S>literal(name)
                     .executes(context -> branch.run(context, arguments(context)));
-            if (requirement != null) {
-                literal.requires(requirement);
-            }
+            Predicate<S> required = requirement != null ? requirement : branchRequirement.apply(name);
+            if (required != null) literal.requires(required);
             RequiredArgumentBuilder<S, ?> chain = chain(slots, 1, arguments, values, branch);
             if (chain != null) {
                 literal.then(chain);
@@ -109,6 +116,14 @@ public final class CommandTree {
     public static <S> void attachSubcommands(ArgumentBuilder<S, ?> parent, Map<String, String> subcommands,
                                              Arguments<S> arguments, Function<String, Predicate<S>> requirement,
                                              Values<S> values, Executor<S> executor) {
+        attachSubcommands(parent, subcommands, arguments, requirement, values, executor, (command, branch) -> null);
+    }
+
+    /** Platforms wrap branch checks in their own permission type, just like command root checks. */
+    public static <S> void attachSubcommands(ArgumentBuilder<S, ?> parent, Map<String, String> subcommands,
+                                             Arguments<S> arguments, Function<String, Predicate<S>> requirement,
+                                             Values<S> values, Executor<S> executor,
+                                             BiFunction<String, String, Predicate<S>> branchRequirement) {
         subcommands.forEach((name, syntax) -> {
             Executor<S> run = (context, args) -> executor.run(context, prepend(name, args));
             LiteralArgumentBuilder<S> literal = LiteralArgumentBuilder.<S>literal(name)
@@ -117,7 +132,8 @@ public final class CommandTree {
             if (required != null) {
                 literal.requires(required);
             }
-            attach(literal, syntax, arguments, null, prefixed(name, values), run);
+            attach(literal, syntax, arguments, null, prefixed(name, values), run,
+                    branch -> branchRequirement.apply(name, branch));
             parent.then(literal);
         });
     }
@@ -147,24 +163,40 @@ public final class CommandTree {
      * Builds the argument nodes for {@code slots}, which follow {@code offset} words after the command literal, and
      * returns the first, or null when there are none.
      */
-    private static <S> RequiredArgumentBuilder<S, ?> chain(List<CommandSyntax.Slot> slots, int offset,
+    static <S> RequiredArgumentBuilder<S, ?> chain(List<CommandSyntax.Slot> slots, int offset,
                                                           Arguments<S> arguments, Values<S> values,
                                                           Executor<S> executor) {
-        int end = 0;
-        while (end < slots.size() - 1 && arguments.word(slots.get(end)) != null) {
-            end++;
+        if (slots.isEmpty()) return null;
+        List<ArgumentType<?>> types = new ArrayList<>(slots.size());
+        for (int i = 0; i < slots.size() - 1; i++) {
+            var type = arguments.word(slots.get(i));
+            if (type == null) break;
+            types.add(type);
         }
+        int end = types.size();
+        types.add(arguments.greedy());
         RequiredArgumentBuilder<S, ?> next = null;
-        for (int index = Math.min(end, slots.size() - 1); index >= 0; index--) {
+        for (int index = end; index >= 0; index--) {
             int depth = offset + index;
-            ArgumentType<?> type = index == end ? arguments.greedy() : arguments.word(slots.get(index));
+            int parsed = index + 1;
             RequiredArgumentBuilder<S, ?> node = RequiredArgumentBuilder.<S, Object>argument(
                             index == end ? restName(slots.subList(index, slots.size())) : slots.get(index).name(),
-                            cast(type))
+                            cast(types.get(index)))
                     .suggests(arguments.suggestions((source, builder) -> suggest(source, builder, depth, values)))
-                    .executes(context -> executor.run(context, arguments(context)));
+                    .executes(context -> executor.run(context, tail(context, parsed)));
             if (next != null) {
                 node.then(next);
+                // Velocity's word parser stops at punctuation such as the comma in bar,chat. Keep the
+                // named argument for ordinary values and give each exceptional choice the same children.
+                if (next.getType() instanceof StringArgumentType string
+                        && string.getType() == StringArgumentType.StringType.SINGLE_WORD) {
+                    for (String choice : slots.get(index + 1).choices()) {
+                        if (choice.chars().allMatch(c -> StringReader.isAllowedInUnquotedString((char) c))) continue;
+                        var literal = LiteralArgumentBuilder.<S>literal(choice).executes(next.getCommand());
+                        next.getArguments().forEach(literal::then);
+                        node.then(literal);
+                    }
+                }
             }
             next = node;
         }
@@ -209,6 +241,13 @@ public final class CommandTree {
         return typed.isEmpty() ? new String[0] : typed.split("\\s+");
     }
 
+    /** Count the chain's own nodes so a literal value inside it does not discard earlier arguments. */
+    private static <S> String[] tail(CommandContext<S> context, int count) {
+        var nodes = context.getNodes();
+        return context.getInput().substring(nodes.get(nodes.size() - count).getRange().getStart(),
+                nodes.getLast().getRange().getEnd()).strip().split("\\s+");
+    }
+
     /** Returns everything typed after the command literal, spacing kept, without surrounding whitespace. */
     public static <S> String rest(CommandContext<S> context) {
         List<ParsedCommandNode<S>> nodes = context.getNodes();
@@ -244,7 +283,7 @@ public final class CommandTree {
         String lower = partial.toLowerCase(Locale.ROOT);
         return values.valuesAsync(source, List.copyOf(typed), partial).thenApply(candidates -> {
             if (candidates != null) {
-                candidates.stream().distinct().filter(value -> matches(value.toLowerCase(Locale.ROOT), lower))
+                candidates.stream().filter(value -> matches(value.toLowerCase(Locale.ROOT), lower)).distinct()
                         .forEach(offset::suggest);
             }
             return offset.build();

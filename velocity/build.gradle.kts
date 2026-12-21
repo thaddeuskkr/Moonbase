@@ -99,6 +99,12 @@ tasks.named("sourcesJar") {
 }
 
 tasks {
+    processTestResources {
+        from(rootProject.file("docs")) {
+            include("commands.md", "permissions.md")
+            into("docs")
+        }
+    }
     withType<JavaCompile>().configureEach {
         options.release.set(25)
         options.compilerArgs.add("-Xlint:deprecation")
@@ -130,4 +136,6 @@ tasks {
 
 sourceSets.main {
     java.srcDir(rootProject.file("backend-common/src/main/java"))
+    java.srcDir(rootProject.file("format/src/main/java"))
+    java.srcDir(rootProject.file("backend-common/src/adventure/java"))
 }

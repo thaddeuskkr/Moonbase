@@ -14,6 +14,9 @@ public enum Friendship {
     public static final String REQUEST_ALERTS = "friendrequestalerts";
     public static final String ACCEPT_ALERTS = "friendacceptalerts";
 
+    public static final String JOIN_ALERTS = "friendjoinalerts";
+    public static final String LEAVE_ALERTS = "friendleavealerts";
+
     public enum Result { CHANGED, UNAVAILABLE, FULL, PENDING, ALREADY_FRIENDS }
 
     public enum ListKind {

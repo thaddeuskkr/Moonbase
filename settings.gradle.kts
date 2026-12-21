@@ -57,6 +57,7 @@ val buildProjects = providers.gradleProperty("releaseBuildProjects").orNull?.let
 } ?: projectNames.toSet()
 
 if (buildProjects.any { it != "core" }) include("yaml")
+if (buildProjects.any { it in backendTargets && it != "paper-platform" }) include("format")
 include(listOf("core", "velocity").filter { it in buildProjects })
 for ((platform, targets) in platformTargets) {
     for (target in targets.filter { it in buildProjects }) {

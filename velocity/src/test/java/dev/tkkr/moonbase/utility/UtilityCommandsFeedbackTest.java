@@ -1,6 +1,7 @@
 package dev.tkkr.moonbase.utility;
 
 import dev.tkkr.moonbase.MutableClock;
+import dev.tkkr.moonbase.format.SignFormatting;
 import dev.tkkr.moonbase.core.service.Friendship;
 import dev.tkkr.moonbase.core.service.RequestAudience;
 import dev.tkkr.moonbase.link.BackendActions.Type;
@@ -22,6 +23,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -36,6 +38,7 @@ class UtilityCommandsFeedbackTest {
     private final List<String> output = new ArrayList<>();
     private final List<String> addressed = new ArrayList<>();
     private final List<String> clicks = new ArrayList<>();
+    private final List<String> landingNotices = new ArrayList<>();
     private final AtomicReference<UtilityCommands.Position> position =
             new AtomicReference<>(new UtilityCommands.Position("world", 1, 64, 2, 0, 0));
     private final AtomicReference<UtilityCommands.Position> bed = new AtomicReference<>();
@@ -51,6 +54,7 @@ class UtilityCommandsFeedbackTest {
     private final List<UtilityCommands.Position> teleports = new ArrayList<>();
     private final List<String> gameplay = new ArrayList<>();
     private final List<String> dialogs = new ArrayList<>();
+    private SignEditor.Target signTarget;
     private int closedDialogs;
     private final List<String> actionBars = new ArrayList<>();
     private final List<Gameplay.Gear> gear = new ArrayList<>();
@@ -80,6 +84,148 @@ class UtilityCommandsFeedbackTest {
         var due = new ArrayList<>(scheduled);
         scheduled.clear();
         due.forEach(Runnable::run);
+    }
+
+    @Test
+    void signSelectsTheSightTargetAndOnlyArmsTheNextClickOnAMiss() throws Exception {
+        var commands = commands();
+        var target = new SignEditor.Target(List.of("Harbor", "", "", ""),
+                i -> commands.signs.formatting(alice).spans(i == 0 ? "&aHarbor" : ""), ignored -> true);
+        commands.execute(alice, "sign", new String[0]);
+        assertTrue(output.getLast().contains("Right-click"));
+        signTarget = target;
+        commands.execute(alice, "sign", new String[0]);
+        assertEquals(1, output.size());
+        assertTrue(dialogs.getLast().contains("Harbor"));
+        assertFalse(commands.signs.open(alice, target));
+
+        signTarget = SignEditor.Target.BLOCKED;
+        commands.execute(alice, "sign", new String[0]);
+        assertEquals("You cannot edit that sign.", output.getLast());
+        assertFalse(commands.signs.open(alice, target));
+        assertEquals(1, dialogs.size());
+    }
+
+    @Test
+    void signPrefillsCodesAndKeepsOtherLinesWhenEditingOrChangingTheColor() throws Exception {
+        var commands = commands();
+        var format = new SignFormatting(node -> true);
+        var saved = new ArrayList<List<String>>();
+        signTarget = new SignEditor.Target(List.of("Shop", "Town", "", ""),
+                i -> format.spans(switch (i) {
+                    case 0 -> "&a<b>Shop";
+                    case 1 -> "<gradient:red:gold>Town";
+                    default -> "";
+                }), saved::add);
+        for (var values : List.of(Map.of("line", "&a&lStore"), Map.of("line", "&a&lShop", "color", "red"),
+                Map.of("line", "&a&lShop"), Map.of("line", "Shop"))) {
+            commands.execute(alice, "sign", new String[0]);
+            assertFalse(dialogs.getLast().contains("&a&lShop"));
+            commands.dialogClick(alice, button(0), (k, t) -> null, null, ignored -> {});
+            assertTrue(dialogs.getLast().contains("\"initial\":\"&a&lShop\""));
+            commands.dialogClick(alice, button(0), (k, t) -> values.get(k), null, ignored -> {});
+        }
+        assertEquals(List.of("&a&lStore", "<red>&lShop", "Shop", "&rShop"),
+                saved.stream().map(List::getFirst).toList());
+        assertTrue(saved.stream().allMatch(lines -> lines.get(1).equals("Town")));
+    }
+
+    @Test
+    void signPreviewRefreshesOnlyTheDraftAndSaveUsesTheLatestInputs() throws Exception {
+        var commands = linkedCommands();
+        var format = new SignFormatting(node -> true);
+        var saved = new ArrayList<List<String>>();
+        var relay = new ArrayList<String>();
+        var target = new SignEditor.Target(List.of("Shop", "East", "", ""),
+                i -> format.spans(i == 0 ? "&a<b>Shop" : i == 1 ? "East" : ""), saved::add);
+        commands.execute(alice, "sign", new String[0]);
+        assertTrue(commands.signs.open(alice, target));
+        commands.dialogClick(alice, button(0), (k, t) -> null, null, relay::add);
+        assertTrue(dialogs.getLast().contains("#55ff55"));
+        var values = Map.of("line", "&lAB", "color", "red", "end", "gold", "style", "italic");
+        String oldSave = button("Save");
+        commands.dialogClick(alice, button("Preview"), (k, t) -> values.get(k), null, relay::add);
+        var page = com.google.gson.JsonParser.parseString(dialogs.getLast()).getAsJsonObject();
+        var parts = page.getAsJsonArray("body").get(0).getAsJsonObject()
+                .getAsJsonObject("contents").getAsJsonArray("extra");
+        assertEquals(2, parts.size());
+        assertEquals("#ff5555", parts.get(0).getAsJsonObject().get("color").getAsString());
+        assertEquals("#ffaa00", parts.get(1).getAsJsonObject().get("color").getAsString());
+        assertEquals("B", parts.get(1).getAsJsonObject().get("text").getAsString());
+        for (var part : parts) {
+            assertTrue(part.getAsJsonObject().get("bold").getAsBoolean());
+            assertTrue(part.getAsJsonObject().get("italic").getAsBoolean());
+        }
+        var inputs = page.getAsJsonArray("inputs");
+        assertEquals(4, inputs.size());
+        assertEquals("&lAB", inputs.get(0).getAsJsonObject().get("initial").getAsString());
+        for (int i = 1; i < inputs.size(); i++) {
+            var field = inputs.get(i).getAsJsonObject();
+            var selected = field.getAsJsonArray("options").asList().stream()
+                    .map(o -> o.getAsJsonObject()).filter(o -> o.get("initial").getAsBoolean())
+                    .map(o -> o.get("id").getAsString()).toList();
+            assertEquals(List.of(values.get(field.get("key").getAsString())), selected);
+        }
+        commands.dialogClick(alice, oldSave, (k, t) -> values.get(k), null, relay::add);
+        commands.dialogClick(alice, button("Preview"), (k, t) -> k.equals("line") ? "" : null, null, relay::add);
+        assertTrue(dialogs.getLast().contains("Empty line"));
+        assertTrue(saved.isEmpty());
+        commands.dialogClick(alice, button("Save"), (k, t) -> k.equals("line") ? "&bGate" : null, null, relay::add);
+        assertEquals(List.of(List.of("&bGate", "East", "", "")), saved);
+        assertTrue(relay.isEmpty());
+    }
+
+    @Test
+    void signPreviewHonorsPermissionsAndKeepsUntrustedMarkupLiteral() throws Exception {
+        var commands = commands();
+        var saved = new ArrayList<List<String>>();
+        signTarget = new SignEditor.Target(List.of("", "", "", ""), i -> List.of(), saved::add);
+        denied.add("moonbase.sign.format.red");
+        commands.execute(alice, "sign", new String[0]);
+        click(commands, null, alice, "Line 1");
+        String input = "&a&c<click:open_url:'https://example.org'>Shop</click>";
+        commands.dialogClick(alice, button("Preview"), (k, t) -> k.equals("line") ? input : null, null, ignored -> {});
+        var body = com.google.gson.JsonParser.parseString(dialogs.getLast()).getAsJsonObject().getAsJsonArray("body");
+        assertTrue(body.toString().contains("#55ff55"));
+        assertTrue(body.toString().contains("&c<click:open_url:"));
+        assertFalse(body.toString().contains("click_event") || body.toString().contains("clickEvent"));
+        click(commands, null, alice, "Back");
+        assertTrue(dialogs.getLast().contains("Edit Sign"));
+        assertTrue(saved.isEmpty());
+    }
+
+    @Test
+    void signDialogBindsOneEditToItsPlayerAndRechecksPermissions() throws Exception {
+        var commands = linkedCommands();
+        var lines = List.of("Town", "East", "", "");
+        var saved = new ArrayList<List<String>>();
+        var relay = new ArrayList<String>();
+        var target = new SignEditor.Target(lines, i -> commands.signs.formatting(alice).spans(lines.get(i)), saved::add);
+        var values = Map.of("line", "&lShops", "color", "red", "end", "gold", "style", "italic");
+        commands.execute(alice, "sign", new String[0]);
+        assertFalse(commands.signs.open(bob, target));
+        assertTrue(commands.signs.open(alice, target));
+        commands.dialogClick(alice, button(1), (k, t) -> null, null, relay::add);
+        assertTrue(dialogs.getLast().contains("\"initial\":\"East\""));
+        String save = button(0);
+        commands.dialogClick(bob, save, (k, t) -> values.get(k), null, relay::add);
+        assertTrue(saved.isEmpty());
+        commands.dialogClick(alice, save, (k, t) -> values.get(k), null, relay::add);
+        commands.dialogClick(alice, save, (k, t) -> values.get(k), null, relay::add);
+        assertEquals(List.of(List.of("Town", "<gradient:red:gold><italic>&lShops", "", "")), saved);
+        for (String node : List.of("moonbase.command.sign", "moonbase.sign.format.red", "moonbase.sign.format.gradient")) {
+            commands.execute(alice, "sign", new String[0]);
+            assertTrue(commands.signs.open(alice, target));
+            commands.dialogClick(alice, button(0), (k, t) -> null, null, relay::add);
+            denied.add(node);
+            commands.dialogClick(alice, button(0), (k, t) -> values.get(k), null, relay::add);
+            denied.remove(node);
+        }
+        assertEquals(1, saved.size());
+        assertTrue(relay.isEmpty());
+        commands.execute(alice, "sign", new String[0]);
+        advance(30_000);
+        assertFalse(commands.signs.open(alice, target));
     }
 
     @Test
@@ -174,6 +320,40 @@ class UtilityCommandsFeedbackTest {
     }
 
     @Test
+    void extraArgumentsCannotDeleteLocationsOrChangeTheWarpTraveler() throws Exception {
+        var commands = commands();
+        for (String kind : List.of("home", "warp")) {
+            commands.execute(alice, "set" + kind, new String[]{"base"});
+            commands.execute(alice, "del" + kind, new String[]{"base", "extra"});
+            assertEquals("Too many arguments for /del" + kind + ".", output.getLast());
+            assertEquals(List.of("base"), commands.suggestions(alice, kind, List.of()));
+        }
+        commands.execute(alice, "warp", new String[]{"base", "Bob", "extra"});
+        assertTrue(teleports.isEmpty());
+    }
+
+    @Test
+    void qualifiedHomesRequireVisibilityAndPermissionIncludingBedWarmup() throws Exception {
+        configure(utilities("teleport.delay-seconds", "2"));
+        var commands = commands();
+        var slot = CommandSyntax.slot("home", List.of());
+        commands.execute(bob, "sethome", new String[]{"base"});
+        assertEquals(List.of("Bob:base"), commands.suggestions(alice, "home", List.of(), "Bob:", slot));
+        assertEquals(List.of("Bob:"), commands.suggestions(alice, "homes", List.of()));
+        denied.add(UtilityCommands.VANISH_SEE);
+        vanished.add(bob);
+        assertTrue(commands.suggestions(alice, "home", List.of(), "Bob:", slot).isEmpty());
+        vanished.remove(bob);
+        bed.set(position.get());
+        commands.execute(alice, "home", new String[]{"Bob:bed"});
+        assertEquals("Teleporting in 2 second(s). Don't move.", output.getLast());
+        denied.add("moonbase.command.home.others");
+        assertTrue(commands.suggestions(alice, "home", List.of(), "Bob:", slot).isEmpty());
+        advance(2_000);
+        assertTrue(teleports.isEmpty());
+    }
+
+    @Test
     void aSavedHomeCalledBedTakesPrecedenceOverTheBedShortcut() throws Exception {
         var commands = commands();
         commands.execute(alice, "sethome", new String[]{"Bed"});
@@ -246,11 +426,22 @@ class UtilityCommandsFeedbackTest {
         commands.execute(alice, "sharehome", new String[]{"base", "Bob"});
         commands.execute(alice, "renamehome", new String[]{"base", "mine"});
         commands = commands();
+        assertEquals(List.of("Alice"), commands.suggestions(bob, "sharedhome", List.of()));
+        assertEquals(List.of("mine"), commands.suggestions(bob, "sharedhome", List.of("alice")));
+        assertEquals(List.of("Alice"), commands.suggestions(bob, "sharedhome", List.of("!confirm")));
+        assertEquals(List.of("mine"), commands.suggestions(bob, "sharedhome", List.of("!confirm", "alice")));
+        assertEquals(List.of("mine"), commands.suggestions(bob, "sharedhome", List.of(alice.id().toString())));
+        assertTrue(commands.suggestions(alice, "sharedhome", List.of()).isEmpty());
+        assertEquals(List.of("mine"), commands.suggestions(alice, "unsharehome", List.of()));
+        assertEquals(List.of("Bob"), commands.suggestions(alice, "unsharehome", List.of("Mine")));
+        assertTrue(commands.suggestions(alice, "unsharehome", List.of("base")).isEmpty());
         commands.execute(bob, "sharedhome", new String[]{"Alice", "mine"});
         advance(1100);
         assertEquals(1, teleports.size());
         commands.execute(bob, "sharedhome", new String[]{"Alice", "mine"});
         commands.execute(alice, "unsharehome", new String[]{"mine", "Bob"});
+        assertTrue(commands.suggestions(bob, "sharedhome", List.of()).isEmpty());
+        assertTrue(commands.suggestions(alice, "unsharehome", List.of()).isEmpty());
         advance(1100);
         assertEquals(1, teleports.size());
         commands.execute(alice, "sharehome", new String[]{"mine", "Bob"});
@@ -549,6 +740,65 @@ class UtilityCommandsFeedbackTest {
     }
 
     @Test
+    void calculatorUsesFloorAndTheExplicitSourceWithoutMoving() throws Exception {
+        var commands = commands();
+        position.set(new UtilityCommands.Position("world", -0.5, 70, -8.1, 0, 0));
+        commands.execute(alice, "nethercoords", new String[0]);
+        assertTrue(output.getLast().contains("Nether X/Z: <aqua>-1, -2"));
+        commands.execute(alice, "nethercoords", new String[]{"-3", "17", "nether"});
+        assertTrue(output.getLast().contains("Overworld X/Z: <aqua>-24, 136"));
+        for (String invalid : List.of("NaN", "Infinity", "0x1p4", "1d", "30000001")) {
+            commands.execute(alice, "nethercoords", new String[]{invalid, "0"});
+            assertTrue(output.getLast().contains("Usage"), invalid);
+        }
+        assertTrue(teleports.isEmpty());
+        commands.close();
+    }
+
+    @Test
+    void linkedGameplayCombinesFieldsAndBlocksTravelEvenWithHiddenTimer() throws Exception {
+        var commands = linkedCommands();
+        var prefs = Map.of("combattimer", false, "refill", true, "sitting", true,
+                "direction", true, "clock", true, "biome", true, "coordinates", true);
+        var options = Gameplay.read(prefs, key -> !key.equals("sitting"), false);
+        assertEquals("", commands.teleportAction(alice, Type.PREFERENCES, "11" + options.suffix()));
+        assertTrue(commands.gameplayEnabled(alice, "refill"));
+        assertFalse(commands.gameplayEnabled(alice, "sitting"));
+        assertEquals("1/64/2 · S · Dark forest · 00:00", actionBars.getLast());
+        assertEquals("06:00", GameplayEffects.clock(24000));
+        assertEquals("NE", GameplayEffects.heading(-135));
+        commands.combatHit(alice, bob);
+        advance(14001);
+        assertEquals("blocked", commands.teleportAction(alice, Type.COMBAT_CHECK, ""));
+        assertNull(commands.teleportAction(alice, Type.TRAVEL_START, ""));
+        assertNull(commands.teleport(alice, position.get()));
+        assertTrue(output.getLast().contains("1s while in combat"));
+        assertTrue(teleports.isEmpty());
+        advance(999);
+        assertEquals("clear", commands.teleportAction(alice, Type.COMBAT_CHECK, ""));
+        assertNotNull(commands.teleport(alice, position.get()));
+        assertEquals("", commands.teleportAction(alice, Type.PREFERENCES, "11"));
+        assertFalse(commands.gameplayEnabled(alice, "refill"));
+        commands.close();
+    }
+
+    @Test
+    void alertFramesExpireAndChatTokensStayLiteral() {
+        var alert = Alert.parse("countdown 90 blue all Treasure hunt".split(" "), true);
+        assertNotNull(alert);
+        assertEquals("Treasure hunt · 1:30", alert.frame(0).title());
+        assertEquals(0.5f, alert.frame(45000).progress());
+        assertEquals("Treasure hunt · 0:01", alert.frame(89999).title());
+        assertNull(alert.frame(90000));
+        assertEquals(alert, Alert.parse(alert.encode().split(" ", 5), true));
+        assertNull(Alert.parse("show 60 red discord Hi".split(" "), false));
+        assertNull(Alert.parse("countdown 0 green all Hi".split(" "), true));
+        assertNull(Alert.STOP.frame(0));
+        assertEquals("🤣😭💀 42 ms :missing: 👍", ChatTokens.expand(":rofl::sob::skull: [ping] :missing: :+1:", 42));
+        assertEquals(":missing💀", ChatTokens.expand(":missing:skull:", 10));
+    }
+
+    @Test
     void combatTagsBothPlayersAndRefreshesUntilTheExactDeadline() throws Exception {
         configure(utilities("combat-log-seconds", "3"));
         var commands = commands();
@@ -750,8 +1000,9 @@ class UtilityCommandsFeedbackTest {
             var chat = chat(link, commands);
             chat.joined(alice);
             settings(chat, alice, "");
-            assertEquals(button(6), button("Settings"));
-            assertEquals(button(7), button("Change Channel"));
+            assertFalse(dialogs.getLast().contains(DialogActions.OPEN + "friends"));
+            assertEquals(DialogActions.OPEN + "settings", button("Settings"));
+            assertEquals(DialogActions.OPEN + "sending", button("Change Channel"));
             settings(chat, alice, "textmode on");
             click(commands, chat, alice, "Change Channel");
             assertTrue(dialogs.getLast().contains("Send Messages to"));
@@ -760,6 +1011,7 @@ class UtilityCommandsFeedbackTest {
             settings(chat, alice, "textmode off");
             click(commands, chat, alice, "Settings");
             click(commands, chat, alice, "Chat Settings");
+            assertFalse(dialogs.getLast().contains("Auto-Join Group Voice"));
             click(commands, chat, alice, "Change Channel");
             click(commands, chat, alice, "Back");
             assertTrue(dialogs.getLast().contains("Private Messages"));
@@ -937,6 +1189,15 @@ class UtilityCommandsFeedbackTest {
         }
     }
 
+    private List<String> settingTargets(StandaloneChat<Player> chat, String args) {
+        var typed = List.of(("settings " + args).split(" "));
+        return chat.suggestions(alice, "moonbase", typed, CommandSyntax.slot("moonbase", typed));
+    }
+
+    private void friends(StandaloneChat<Player> chat, Player player, String args) {
+        chat.execute(player, "friends", args.split(" "), UtilityCommands.COMMANDS);
+    }
+
     private void settings(StandaloneChat<Player> chat, Player player, String args) {
         chat.execute(player, "moonbase", ("settings " + args).split(" "), UtilityCommands.COMMANDS);
     }
@@ -951,6 +1212,8 @@ class UtilityCommandsFeedbackTest {
             var chat = chat(link, commands);
             chat.joined(alice);
             var state = commands.social;
+            settings(chat, alice, "voiceautojoin on");
+            assertFalse(state.preferences(alice.id()).toCompletableFuture().join().containsKey("voiceautojoin"));
             for (String key : List.of("visits", "summons", "invites", "dmtoggle")) {
                 for (var audience : List.of(RequestAudience.FRIENDS, RequestAudience.BOTH, RequestAudience.ANYONE, RequestAudience.GROUP)) {
                     settings(chat, alice, key + " " + audience.id);
@@ -991,7 +1254,78 @@ class UtilityCommandsFeedbackTest {
     }
 
     @Test
-    void socialCommandsUseEligiblePlayersAndAllowOfflineFriendManagementWithoutDialogs() throws Exception {
+    void friendsCommandsCheckVisibilityRequestsAndConfirmations() throws Exception {
+        try (var link = BackendLink.start(settings.get(), MoonbaseLog.NONE)) {
+            var commands = commands();
+            var chat = chat(link, commands);
+            chat.joined(alice);
+            chat.joined(bob);
+            var state = commands.social;
+            settings(chat, alice, "text");
+            assertTrue(clicks.contains("Alice: /moonbase settings friends-settings"));
+            assertFalse(clicks.contains("Alice: /moonbase settings friends"));
+            settings(chat, alice, "friends add Bob");
+            assertTrue(chat.friendTargets(bob, "accept").isEmpty());
+            for (String node : List.of("moonbase.settings", "moonbase.settings.friends")) {
+                denied.add(node);
+                assertFalse(chat.canRun(alice, "friend"));
+                assertFalse(chat.childAvailable(alice, "friends"));
+                assertTrue(chat.friendTargets(alice, "add").isEmpty());
+                chat.execute(alice, "friends", new String[]{"add", "Bob"}, UtilityCommands.COMMANDS);
+                denied.remove(node);
+                assertTrue(chat.friendTargets(bob, "accept").isEmpty());
+            }
+            vanished.add(bob);
+            assertTrue(chat.friendTargets(alice, "add").isEmpty());
+            vanished.clear();
+            assertEquals(List.of("Bob"), chat.friendTargets(alice, "add"));
+            chat.execute(alice, "friend", new String[]{"add", "Bob"}, UtilityCommands.COMMANDS);
+            assertTrue(clicks.contains("Bob: /friends requests"));
+            chat.execute(bob, "friends", new String[0], UtilityCommands.COMMANDS);
+            assertTrue(output.stream().anyMatch(line -> line.contains("[Requests: 1]") && line.contains("[Sent: 0]")));
+            assertTrue(chat.friendTargets(alice, "request").isEmpty());
+            assertEquals(List.of("Bob"), chat.friendTargets(alice, "cancel"));
+            assertEquals(List.of("Alice"), chat.friendTargets(bob, "accept"));
+            chat.execute(bob, "moonbase", new String[]{"friends", "requests"}, UtilityCommands.COMMANDS);
+            assertTrue(clicks.contains("Bob: /friends accept " + alice.id()));
+            chat.execute(bob, "friends", new String[]{"accept", alice.id().toString()}, UtilityCommands.COMMANDS);
+            assertTrue(state.friends(alice.id(), bob.id()).toCompletableFuture().join());
+            assertTrue(chat.friendTargets(bob, "decline").isEmpty());
+            chat.execute(alice, "friends", new String[0], UtilityCommands.COMMANDS);
+            assertTrue(clicks.contains("Alice: /friends available"));
+            assertTrue(clicks.contains("Alice: /friends online"));
+            assertTrue(clicks.contains("Alice: /friends view " + bob.id()));
+            assertTrue(output.contains("Friends · 1 online · 1 total"));
+
+            denied.add(UtilityCommands.VANISH_SEE);
+            vanished.add(bob);
+            clicks.clear();
+            chat.execute(alice, "friend", new String[]{"online"}, UtilityCommands.COMMANDS);
+            assertFalse(clicks.contains("Alice: /friends view " + bob.id()));
+            assertTrue(output.contains("Friends · 0 online · 1 total"));
+            vanished.clear();
+            online.remove(bob);
+            assertEquals(List.of("Bob"), chat.friendTargets(alice, "view"));
+            assertEquals(List.of("Bob"), chat.friendTargets(alice, "trust"));
+            chat.execute(alice, "friends", new String[]{"trust", "Bob"}, UtilityCommands.COMMANDS);
+            assertEquals(List.of("Bob"), chat.friendTargets(alice, "untrust"));
+            assertTrue(chat.friendTargets(alice, "trust").isEmpty());
+            chat.execute(alice, "friends", new String[]{"remove", "Bob"}, UtilityCommands.COMMANDS);
+            assertTrue(clicks.contains("Alice: /friends remove " + bob.id() + " confirm"));
+            assertTrue(state.friends(alice.id(), bob.id()).toCompletableFuture().join());
+            chat.execute(alice, "friend", new String[]{"remove", "Bob", "confirm"}, UtilityCommands.COMMANDS);
+            assertFalse(state.friends(alice.id(), bob.id()).toCompletableFuture().join());
+            assertFalse(commands.teleportPreferences().get(alice.id()).trusted().contains(bob.id()));
+            assertTrue(chat.friendTargets(alice, "view").isEmpty());
+            assertTrue(chat.friendTargets(alice, "forget").isEmpty());
+            assertTrue(dialogs.isEmpty());
+            chat.close();
+            commands.close();
+        }
+    }
+
+    @Test
+    void friendRequestsAndSettingsPickersUseEligiblePlayersWithoutDialogs() throws Exception {
         configure(utilities("settings-menu.enabled", "false"));
         try (var link = BackendLink.start(settings.get(), MoonbaseLog.NONE)) {
             var commands = commands();
@@ -999,22 +1333,22 @@ class UtilityCommandsFeedbackTest {
             chat.joined(alice);
             chat.joined(bob);
             var state = commands.social;
-            settings(chat, alice, "friends available");
-            assertTrue(clicks.contains("Alice: /moonbase settings friends request " + bob.id()));
+            friends(chat, alice, "available");
+            assertTrue(clicks.contains("Alice: /friends add " + bob.id()));
             vanished.add(bob);
-            settings(chat, alice, "friends request Bob");
+            friends(chat, alice, "request Bob");
             assertTrue(state.preferences(bob.id()).toCompletableFuture().join().isEmpty());
             vanished.clear();
             settings(chat, bob, "friendrequests off");
-            settings(chat, alice, "friends request Bob");
+            friends(chat, alice, "request Bob");
             assertFalse(Friendship.ListKind.RECEIVED.contains(state.preferences(bob.id()).toCompletableFuture().join(), alice.id()));
             settings(chat, bob, "friendrequests on");
             for (String decision : List.of("cancel", "decline", "accept")) {
-                settings(chat, alice, "friends request Bob");
-                settings(chat, bob, "friends received");
-                assertTrue(clicks.contains("Bob: /moonbase settings friends accept " + alice.id()));
-                if (decision.equals("cancel")) settings(chat, alice, "friends cancel Bob");
-                else settings(chat, bob, "friends " + decision + " Alice");
+                friends(chat, alice, "request Bob");
+                friends(chat, bob, "received");
+                assertTrue(clicks.contains("Bob: /friends accept " + alice.id()));
+                if (decision.equals("cancel")) friends(chat, alice, "cancel Bob");
+                else friends(chat, bob, decision + " Alice");
                 assertFalse(Friendship.ListKind.RECEIVED.contains(state.preferences(bob.id()).toCompletableFuture().join(), alice.id()));
             }
             assertTrue(state.friends(alice.id(), bob.id()).toCompletableFuture().join());
@@ -1025,27 +1359,28 @@ class UtilityCommandsFeedbackTest {
             assertTrue(clicks.contains("Alice: /tpahere Bob"));
             chat.execute(alice, "group", new String[]{"create", "One"}, UtilityCommands.COMMANDS);
             chat.execute(alice, "group", new String[]{"create", "Two"}, UtilityCommands.COMMANDS);
+            assertEquals(List.of("Bob"), settingTargets(chat, "trusted add"));
+            settings(chat, alice, "trusted add Bob");
+            assertTrue(settingTargets(chat, "trusted add").isEmpty());
+            assertEquals(List.of("Bob"), settingTargets(chat, "trusted remove"));
+            settings(chat, alice, "trusted remove Bob");
+            assertEquals(java.util.Set.of("One", "Two"), java.util.Set.copyOf(settingTargets(chat, "invite")));
+            assertEquals(List.of("Bob"), settingTargets(chat, "invite Two send"));
             settings(chat, alice, "invite Two");
             var group = state.groupByName("Two").toCompletableFuture().join().orElseThrow();
             assertTrue(clicks.contains("Alice: /moonbase settings invite " + group.id() + " send " + bob.id()));
             denied.add("moonbase.settings.groups");
+            assertTrue(settingTargets(chat, "invite Two send").isEmpty());
+            assertTrue(settingTargets(chat, "invite").isEmpty());
             settings(chat, alice, "invite Two send Bob");
             assertTrue(state.invitations(bob.id(), clock.instant()).toCompletableFuture().join().isEmpty());
             denied.remove("moonbase.settings.groups");
             settings(chat, alice, "invite Two send Bob");
             assertEquals(1, state.invitations(bob.id(), clock.instant()).toCompletableFuture().join().size());
             assertEquals("One", state.groupForMember(alice.id()).toCompletableFuture().join().orElseThrow().group().name());
+            assertTrue(settingTargets(chat, "invite Two send").isEmpty());
             settings(chat, alice, "groups Two off");
             assertFalse(chat.receives(alice.id(), "group-" + group.id()));
-            online.remove(bob);
-            settings(chat, alice, "friends view Bob");
-            settings(chat, alice, "friends trust Bob");
-            assertTrue(commands.teleportPreferences().get(alice.id()).trusted().contains(bob.id()));
-            settings(chat, alice, "friends remove Bob");
-            assertTrue(state.friends(alice.id(), bob.id()).toCompletableFuture().join());
-            settings(chat, alice, "friends remove Bob confirm");
-            assertFalse(state.friends(alice.id(), bob.id()).toCompletableFuture().join());
-            assertTrue(commands.teleportPreferences().get(alice.id()).trusted().isEmpty());
             assertTrue(dialogs.isEmpty());
             chat.close();
             commands.close();
@@ -1103,6 +1438,46 @@ class UtilityCommandsFeedbackTest {
             denied.add("moonbase.settings.friends");
             chat.execute(alice, "moonbase", new String[]{"settings", "friendacceptalerts", "on"}, UtilityCommands.COMMANDS);
             assertFalse(chat.receives(alice.id(), Friendship.ACCEPT_ALERTS));
+            chat.close();
+            commands.close();
+        }
+    }
+
+    @Test
+    void friendPresenceTogglesAreIndependentOfGeneralNoticesAndRequireAcceptedFriends() throws Exception {
+        try (var link = BackendLink.start(settings.get(), MoonbaseLog.NONE)) {
+            var commands = commands();
+            var chat = chat(link, commands);
+            chat.joined(alice);
+            chat.joined(bob);
+            var state = commands.social;
+            assertFalse(chat.receives(alice.id(), Friendship.JOIN_ALERTS));
+            assertFalse(chat.receives(alice.id(), Friendship.LEAVE_ALERTS));
+            settings(chat, alice, "joins off");
+            settings(chat, alice, "leaves off");
+            commands.dialogClick(alice, DialogActions.OPEN + "settings", (k, type) -> null, chat, ignored -> {});
+            click(commands, chat, alice, "Friends Settings");
+            click(commands, chat, alice, "Friend Join Alerts");
+            assertTrue(chat.receives(alice.id(), Friendship.JOIN_ALERTS));
+            assertFalse(chat.receives(alice.id(), Friendship.LEAVE_ALERTS));
+            state.friendship(alice.id(), bob.id(), Friendship.REQUEST).toCompletableFuture().join();
+            assertTrue(chat.friendPresence(bob.id(), "Bob", true).isEmpty());
+            state.friendship(bob.id(), alice.id(), Friendship.ACCEPT).toCompletableFuture().join();
+            assertTrue(chat.friendPresence(bob.id(), "Bob", false).isEmpty());
+            assertEquals(java.util.Set.of(alice.id()), chat.friendPresence(bob.id(), "Bob", true));
+            assertTrue(addressed.contains("Alice: Your friend Bob joined the game."));
+            settings(chat, alice, "friendleavealerts on");
+            settings(chat, alice, "friendjoinalerts off");
+            assertFalse(chat.receives(alice.id(), "joins"));
+            assertFalse(chat.receives(alice.id(), "leaves"));
+            assertTrue(chat.friendPresence(bob.id(), "Bob", true).isEmpty());
+            assertEquals(java.util.Set.of(alice.id()), chat.friendPresence(bob.id(), "Bob", false));
+            assertTrue(addressed.contains("Alice: Your friend Bob left the game."));
+            denied.add("moonbase.settings.friends");
+            settings(chat, alice, "friendjoinalerts on");
+            assertFalse(chat.receives(alice.id(), Friendship.JOIN_ALERTS));
+            state.friendship(alice.id(), bob.id(), Friendship.REMOVE).toCompletableFuture().join();
+            assertTrue(chat.friendPresence(bob.id(), "Bob", false).isEmpty());
             chat.close();
             commands.close();
         }
@@ -1434,7 +1809,7 @@ class UtilityCommandsFeedbackTest {
             chat.joined(bob);
             chat.execute(alice, "moonbase", new String[]{"settings"}, UtilityCommands.COMMANDS);
             assertTrue(dialogs.getLast().contains("moonbase:menu/open/groups"));
-            assertTrue(dialogs.getLast().contains("moonbase:menu/open/friends"));
+            assertFalse(dialogs.getLast().contains("moonbase:menu/open/friends"));
             commands.dialogClick(alice, "moonbase:menu/open/groups", (k, type) -> null, chat, ignored -> {});
             commands.dialogClick(alice, button(0), (k, type) -> null, chat, ignored -> {});
             commands.dialogClick(alice, button(0), (k, type) -> k.equals("access") ? "public" : "Crew", chat, ignored -> {});
@@ -1621,6 +1996,11 @@ class UtilityCommandsFeedbackTest {
                 "repair-enchanted", "false"));
         var commands = commands();
 
+        for (String alias : List.of("walkspeed", "wspeed", "speed")) {
+            assertTrue(commands.suggestions(alice, alias, List.of()).contains("4"));
+            assertFalse(commands.suggestions(alice, alias, List.of()).contains("5"));
+        }
+        assertEquals(List.of("0", "1", "2", "3", "4"), commands.suggestions(alice, "speed", List.of("walk")));
         commands.execute(alice, "item", new String[]{"diamond", "32"});
         commands.execute(alice, "give", new String[]{"Bob", "bedrock"});
         commands.execute(alice, "speed", new String[]{"5"});
@@ -1824,7 +2204,7 @@ class UtilityCommandsFeedbackTest {
     }
 
     @Test
-    void anUnsafeHomeWithNowhereToLandIsRefused() throws Exception {
+    void anUnsafeHomeRequiresOneExplicitConfirmationFromTheTraveler() throws Exception {
         var commands = commands();
         commands.execute(alice, "sethome", new String[]{"base"});
         output.clear();
@@ -1833,7 +2213,163 @@ class UtilityCommandsFeedbackTest {
         commands.execute(alice, "home", new String[]{"base"});
 
         assertEquals(List.of(), teleports);
-        assertEquals(List.of("That destination is not safe, and there is no safe place to land near it."), output);
+        assertEquals("That destination is not safe, and there is no safe place to land near it.", output.getFirst());
+        String code = overrideCode(alice);
+        commands.execute(bob, "tpunsafe", new String[]{code});
+        commands.execute(alice, "tpunsafe", new String[]{"wrong"});
+        commands.execute(alice, "tpunsafe", new String[]{code, "Bob"});
+        assertTrue(teleports.isEmpty());
+        commands.execute(alice, "tpunsafe", new String[]{code});
+        commands.execute(alice, "tpunsafe", new String[]{code});
+        assertEquals(List.of(position.get()), teleports);
+        assertTrue(output.getLast().contains("no longer available"));
+    }
+
+    private String overrideCode(Player player) {
+        String prefix = player.name() + ": /moonbase:tpunsafe ";
+        assertTrue(clicks.getLast().startsWith(prefix), clicks::toString);
+        String code = clicks.getLast().substring(prefix.length());
+        assertTrue(code.matches("[1-9][0-9]{3}"), code);
+        assertTrue(addressed.stream().anyMatch(line -> line.startsWith(player.name() + ": ")
+                && line.contains("/tpunsafe " + code + " (30s)")), addressed::toString);
+        return code;
+    }
+
+    @Test
+    void shortCodesCannotReuseAnEarlierWarningDuringItsLifetime() {
+        var confirmations = new LandingConfirmations<Player>(clock);
+        var codes = new java.util.HashSet<String>();
+        for (int i = 0; i < 250; i++) {
+            String code = confirmations.offer(alice.id(), alice, () -> {});
+            assertTrue(code.matches("[1-9][0-9]{3}"));
+            assertTrue(codes.add(code));
+            if (i % 2 == 0) assertTrue(confirmations.confirm(alice.id(), alice, code));
+        }
+    }
+
+    @Test
+    void overridesExpireAndCannotFollowChangedHomesOrSurviveLogout() throws Exception {
+        var commands = commands();
+        unsafe.add(position.get());
+        commands.execute(alice, "sethome", new String[]{"base"});
+        commands.execute(alice, "home", new String[]{"base"});
+        String expired = overrideCode(alice);
+        advance(30_000);
+        commands.execute(alice, "tpunsafe", new String[]{expired});
+        commands.execute(alice, "home", new String[]{"base"});
+        String stale = overrideCode(alice);
+        commands.disconnected(alice);
+        commands.execute(alice, "tpunsafe", new String[]{stale});
+        commands.execute(alice, "home", new String[]{"base"});
+        String changed = overrideCode(alice);
+        position.set(new UtilityCommands.Position("world", 4, 80, 4, 0, 0));
+        commands.execute(alice, "sethome", new String[]{"base"});
+        commands.execute(alice, "tpunsafe", new String[]{changed});
+        assertTrue(teleports.isEmpty());
+    }
+
+    @Test
+    void confirmingAnUnsafeWarpPreservesWarmupCooldownAndBack() throws Exception {
+        configure(utilities("teleport.delay-seconds", "2", "teleport.cooldown-seconds", "30"));
+        var commands = commands();
+        var spot = position.get();
+        unsafe.add(spot);
+        commands.execute(alice, "setwarp", new String[]{"base"});
+        var start = new UtilityCommands.Position("world", 8, 72, 10, 0, 0);
+        position.set(start);
+        commands.execute(alice, "warp", new String[]{"base"});
+        commands.execute(alice, "tpunsafe", new String[]{overrideCode(alice)});
+        assertTrue(teleports.isEmpty());
+        advance(2000);
+        assertEquals(List.of(spot), teleports);
+        assertEquals(start, commands.previous(alice).position());
+        commands.execute(alice, "warp", new String[]{"base"});
+        assertTrue(output.getLast().contains("wait 30"));
+    }
+
+    @Test
+    void revokedAccessAndDisabledOverridesAreRespected() throws Exception {
+        var commands = commands();
+        unsafe.add(position.get());
+        commands.execute(alice, "sethome", new String[]{"base"});
+        commands.execute(alice, "sharehome", new String[]{"base", "Bob"});
+        commands.execute(bob, "sharedhome", new String[]{"Alice", "base"});
+        String code = overrideCode(bob);
+        commands.execute(alice, "unsharehome", new String[]{"base", "Bob"});
+        commands.execute(bob, "tpunsafe", new String[]{code});
+        clicks.clear();
+        denied.add("moonbase.command.tpunsafe");
+        commands.execute(alice, "home", new String[]{"base"});
+        assertTrue(clicks.isEmpty());
+        assertTrue(teleports.isEmpty());
+    }
+
+    @Test
+    void unsafeSummonChecksTheTargetAgainAfterConfirmation() throws Exception {
+        configure(utilities("teleport.delay-seconds", "1"));
+        var commands = commands();
+        unsafe.add(position.get());
+        commands.execute(alice, "tpahere", new String[]{"Bob"});
+        commands.execute(bob, "tpaccept", new String[0]);
+        commands.execute(bob, "tpunsafe", new String[]{overrideCode(bob)});
+        position.set(new UtilityCommands.Position("another", 1, 64, 2, 0, 0));
+        advance(1000);
+        assertTrue(teleports.isEmpty());
+    }
+
+    @Test
+    void aLinkedHomeSendsTheOfferToVelocityAndOnlyAcceptsItsCurrentCode() throws Exception {
+        var commands = linkedCommands();
+        denied.add("moonbase.command.tpunsafe"); // This permission is registered only on the proxy.
+        unsafe.add(position.get());
+        commands.execute(alice, "sethome", new String[]{"base"});
+        commands.execute(alice, "home", new String[]{"base"});
+        commands.execute(alice, "home", new String[]{"base"});
+        assertEquals(2, landingNotices.size());
+        assertTrue(clicks.isEmpty());
+        commands.teleportAction(alice, Type.CONFIRM_LANDING, landingNotices.getFirst());
+        commands.teleportAction(bob, Type.CONFIRM_LANDING, landingNotices.getLast());
+        assertTrue(teleports.isEmpty());
+        commands.teleportAction(alice, Type.CONFIRM_LANDING, landingNotices.getLast());
+        commands.teleportAction(alice, Type.CONFIRM_LANDING, landingNotices.getLast());
+        assertEquals(List.of(position.get()), teleports);
+    }
+
+    @Test
+    void linkedLandingRepliesBindTheRetryToTheCheckedSpot() throws Exception {
+        var commands = linkedCommands();
+        var spot = position.get();
+        unsafe.add(spot);
+        String target = bob.id() + " ";
+        assertEquals("unsafe " + spot.encode(), commands.teleportAction(bob, Type.LANDING, "check"));
+        assertEquals("unsafe " + spot.encode(), commands.teleportAction(alice, Type.TELEPORT_SAFE, target + "check"));
+        assertTrue(clicks.isEmpty());
+        position.set(new UtilityCommands.Position("world", 3, 64, 2, 0, 0));
+        assertNull(commands.teleportAction(bob, Type.LANDING, spot.encode()));
+        assertNull(commands.teleportAction(alice, Type.TELEPORT_SAFE, target + spot.encode()));
+        assertTrue(teleports.isEmpty());
+        position.set(spot);
+        assertEquals("", commands.teleportAction(bob, Type.LANDING, spot.encode()));
+        UUID.fromString(commands.teleportAction(alice, Type.TELEPORT_SAFE, target + spot.encode()));
+        assertEquals(List.of(spot), teleports);
+    }
+
+    @Test
+    void linkedGroupHomesRequireTheSameLocationOnRetry() throws Exception {
+        var commands = linkedCommands();
+        UUID group = UUID.randomUUID();
+        var spot = position.get();
+        unsafe.add(spot);
+        var save = new GroupHome(group, true, "sethome", "mine").encode();
+        var go = new GroupHome(group, false, "home", "mine").encode() + "\n";
+        commands.teleportAction(alice, Type.GROUP_HOME, save);
+        assertEquals("mine", commands.teleportAction(bob, Type.GROUP_HOME_NAMES, group.toString()));
+        assertEquals("", commands.teleportAction(bob, Type.GROUP_HOME_NAMES, UUID.randomUUID().toString()));
+        assertEquals("unsafe " + spot.encode(), commands.teleportAction(bob, Type.GROUP_HOME, go + "check"));
+        position.set(new UtilityCommands.Position("world", 3, 64, 2, 0, 0));
+        commands.teleportAction(alice, Type.GROUP_HOME, save);
+        assertEquals("refused", commands.teleportAction(bob, Type.GROUP_HOME, go + spot.encode()));
+        assertTrue(teleports.isEmpty());
     }
 
     @Test
@@ -1877,6 +2413,8 @@ class UtilityCommandsFeedbackTest {
         assertTrue(addressed.contains(
                 "Bob: Alice could not teleport to you because there is no safe place to land near you."),
                 addressed::toString);
+        commands.execute(alice, "tpunsafe", new String[]{overrideCode(alice)});
+        assertEquals(List.of(position.get()), teleports);
     }
 
     @Test
@@ -1889,7 +2427,12 @@ class UtilityCommandsFeedbackTest {
         commands.execute(alice, "warp", new String[]{"spot", "Bob"});
 
         assertEquals(List.of(), teleports);
-        assertEquals(List.of("There is no safe place for Bob to land at that destination."), output);
+        assertEquals("There is no safe place for Bob to land at that destination.", output.getLast());
+        String code = overrideCode(bob);
+        commands.execute(alice, "tpunsafe", new String[]{code});
+        assertTrue(teleports.isEmpty());
+        commands.execute(bob, "tpunsafe", new String[]{code});
+        assertEquals(List.of(position.get()), teleports);
     }
 
     @Test
@@ -2091,8 +2634,40 @@ class UtilityCommandsFeedbackTest {
         assertEquals(List.of("Alice", "Bob"), commands.suggestions(alice, "msg", List.of()));
         assertEquals(List.of(), commands.suggestions(alice, "msg", List.of("Bob", "hello")));
 
+        assertEquals(List.of("Bob"), commands.suggestions(alice, "call", List.of("!confirm")));
+        assertEquals(List.of("l:", "d:"), commands.suggestions(alice, "pt", List.of()));
+        assertTrue(commands.suggestions(alice, "pt", List.of("heal")).isEmpty());
+        denied.add("moonbase.command.exp.change");
+        assertEquals(List.of("show", "query"), commands.suggestions(alice, "xp", List.of()));
         denied.add("moonbase.command.heal.others");
-        assertEquals(List.of(), commands.suggestions(alice, "heal", List.of()));
+        assertEquals(List.of("*"), commands.suggestions(alice, "heal", List.of()));
+        denied.add("moonbase.command.heal.all");
+        assertTrue(commands.suggestions(alice, "heal", List.of()).isEmpty());
+        for (String name : List.of("tp", "tpo")) {
+            denied.add("moonbase.command." + name + ".others");
+            assertTrue(commands.suggestions(alice, name, List.of("Bob")).isEmpty());
+        }
+        denied.add("moonbase.command.playtime.others");
+        assertEquals(List.of("Alice"), commands.suggestions(alice, "playtime", List.of()));
+        assertEquals(List.of("local"), commands.suggestions(alice, "playtime", List.of("Alice")));
+    }
+
+    @Test
+    void channelSuggestionsRespectSendAccessAndSelectedMembership() throws Exception {
+        try (var link = BackendLink.start(settings.get(), MoonbaseLog.NONE)) {
+            var commands = commands();
+            var chat = chat(link, commands);
+            chat.joined(alice);
+            chat.execute(alice, "group", new String[]{"create", "One"}, UtilityCommands.COMMANDS);
+            chat.execute(alice, "group", new String[]{"create", "Two"}, UtilityCommands.COMMANDS);
+            var channel = CommandSyntax.slot("ch", List.of());
+            assertEquals(List.of("local", "global", "group", "One", "Two"), chat.suggestions(alice, "ch", List.of(), channel));
+            denied.addAll(List.of("moonbase.command.channel.others", "moonbase.bypass.channel_restrictions",
+                    "moonbase.channel.group.send", "moonbase.channel.local.send"));
+            assertEquals(List.of("global"), chat.suggestions(alice, "ch", List.of(), channel));
+            chat.close();
+            commands.close();
+        }
     }
 
     @Test
@@ -2117,7 +2692,7 @@ class UtilityCommandsFeedbackTest {
         assertEquals(List.of(), CommandSyntax.slots("hat"));
         assertEquals(CommandSyntax.Kind.ITEM, CommandSyntax.slot("give", List.of("Bob")).kind());
         assertEquals(CommandSyntax.Kind.WORLD, CommandSyntax.slot("tppos", List.of("1", "2", "3")).kind());
-        assertEquals(CommandSyntax.Kind.PLAYER, CommandSyntax.slot("tp", List.of("Bob")).kind());
+        assertEquals(CommandSyntax.Kind.TARGET, CommandSyntax.slot("tp", List.of("Bob")).kind());
         assertEquals("y", CommandSyntax.slot("tp", List.of("10")).name());
     }
 
@@ -2281,6 +2856,9 @@ class UtilityCommandsFeedbackTest {
                         yield null;
                     }
                     case "idleMillis" -> args[0] == alice ? idleMillis : 0L;
+                    case "dimension" -> "overworld";
+                    case "biome" -> "dark_forest";
+                    case "time" -> 18000L;
                     case "gear" -> gear;
                     case "actionBar" -> { actionBars.add((String) args[1]); yield null; }
                     case "environment" -> { environments.add((Gameplay) args[2]); yield null; }
@@ -2291,6 +2869,8 @@ class UtilityCommandsFeedbackTest {
                     case "allowed" -> !denied.contains((String) args[1]);
                     case "operation" -> true;
                     case "teleport" -> teleports.add((UtilityCommands.Position) args[1]);
+                    case "unsafeLanding" -> landingNotices.add((String) args[1]);
+                    case "signTarget" -> signTarget;
                     case "closeDialog" -> { closedDialogs++; yield null; }
                     case "dialog" -> dialogs.add((String) args[1]);
                     case "fullbright" -> {

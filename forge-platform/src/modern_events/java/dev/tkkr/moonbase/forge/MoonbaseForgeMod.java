@@ -4,6 +4,7 @@ import dev.tkkr.moonbase.link.BackendLink;
 import dev.tkkr.moonbase.minecraft.MinecraftUtilities;
 import dev.tkkr.moonbase.minecraft.forwarding.ModernForwarding;
 import net.minecraftforge.event.RegisterCommandsEvent;
+import net.minecraftforge.event.entity.player.PlayerInteractEvent.RightClickBlock;
 import net.minecraftforge.event.server.ServerStartingEvent;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.event.entity.player.PlayerEvent;
@@ -14,6 +15,7 @@ import net.minecraftforge.event.ServerChatEvent;
 import net.minecraftforge.eventbus.api.listener.Priority;
 import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.fml.loading.FMLEnvironment;
+import net.minecraft.world.InteractionHand;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -33,7 +35,10 @@ public final class MoonbaseForgeMod {
             MinecraftUtilities.start(event.getServer(), LOGGER, "forge",
                     id -> net.minecraftforge.fml.ModList.getModContainerById(id)
                             .map(mod -> mod.getModInfo().getVersion().toString()).orElse(null),
-                    MoonbaseForgeMod::modsOf, ForgePlaceholderBridge::sendAction);
+                    MoonbaseForgeMod::modsOf, ForgePlaceholderBridge::sendAction, (player, hit) -> {
+                        var click = new RightClickBlock(player, InteractionHand.MAIN_HAND, hit.getBlockPos(), hit);
+                        return !RightClickBlock.BUS.post(click) && !click.getUseBlock().isDenied();
+                    });
         });
         ServerStoppingEvent.BUS.addListener(event -> MinecraftUtilities.stop());
         RegisterCommandsEvent.BUS.addListener(event -> MinecraftUtilities.register(event.getDispatcher()));

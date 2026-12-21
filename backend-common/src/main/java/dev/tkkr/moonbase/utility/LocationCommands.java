@@ -29,6 +29,26 @@ final class LocationCommands<P> extends UtilityContext<P> {
         return locations.list("home/" + platform.id(player) + "/");
     }
 
+    List<String> homeSuggestions(P player, String command, String partial) {
+        boolean existing = !command.equals("homes") && !command.equals("sethome");
+        boolean others = !command.equals("sharehome") && platform.allowed(player, "moonbase.command." + command + ".others");
+        int colon = partial.indexOf(':');
+        if (colon >= 0) {
+            if (!others || !existing) return List.of();
+            var owners = matches(player, partial.substring(0, colon));
+            if (owners.size() != 1) return List.of();
+            String prefix = partial.substring(0, colon + 1);
+            return homes(owners.getFirst()).stream().map(name -> prefix + name).toList();
+        }
+        var names = new java.util.ArrayList<String>();
+        if (existing) names.addAll(homes(player));
+        if (others && (!partial.isEmpty() || !existing)) {
+            platform.players().stream().filter(other -> !same(player, other) && platform.canSee(player, other))
+                    .map(other -> platform.name(other) + ":").sorted(String.CASE_INSENSITIVE_ORDER).forEach(names::add);
+        }
+        return names;
+    }
+
     List<String> warps(P player) {
         return locations.list("warp/").stream().filter(warp -> warpAllowed(player, warp)).toList();
     }
@@ -41,11 +61,21 @@ final class LocationCommands<P> extends UtilityContext<P> {
         return String.join(", ", homes.stream().limit(4).toList()) + (homes.size() > 4 ? " …" : "");
     }
 
+    List<String> shareSuggestions(P player, boolean incoming, List<String> typed) {
+        var grants = locations.shares(platform.id(player), incoming).stream();
+        if (typed.isEmpty()) {
+            return grants.map(s -> incoming ? s.ownerName() : s.home()).distinct().toList();
+        }
+        String first = typed.getFirst();
+        return grants.filter(s -> incoming ? s.matches(true, first) : s.home().equalsIgnoreCase(first))
+                .map(s -> incoming ? s.home() : s.guestName()).distinct().toList();
+    }
+
     void sharing(P player, String command, String[] args) throws IOException {
         UUID id = platform.id(player);
         boolean incoming = command.startsWith("shared");
-        List<UtilityLocations.Share> grants = locations.shares(id, incoming);
         if (command.equals("sharedhomes") || (command.equals("sharehome") && args.length < 2)) {
+            var grants = locations.shares(id, incoming);
             var page = ChatPage.of(grants, args.length == 0 ? "1" : args[0]);
             respond(player, incoming ? "shares-in" : "shares-out", incoming
                     ? "<gold>Homes shared with you · <count></gold>" : "<gold>Homes you share · <count></gold>",
@@ -95,16 +125,16 @@ final class LocationCommands<P> extends UtilityContext<P> {
             }
             return;
         }
-        var matches = grants.stream().filter(s -> s.home().equals(name)
-                && ((incoming ? s.ownerName() : s.guestName()).equalsIgnoreCase(target)
-                || (incoming ? s.owner() : s.guest()).toString().equals(target))).toList();
+        var matches = locations.shares(id, incoming).stream()
+                .filter(s -> s.home().equals(name) && s.matches(incoming, target)).toList();
         if (matches.size() != 1) {
             respond(player, missing.key(), missing.fallback());
             return;
         }
         var grant = matches.getFirst();
         if (incoming) {
-            teleports.travel(player, () -> locations.shared(grant) ? locations.get(grant.key()) : null, missing,
+            teleports.travel(player, () -> accessible(player, "sharedhome") && locations.shared(grant)
+                    ? locations.get(grant.key()) : null, missing,
                     new Feedback("shares-arrived", "<green>Teleported to <owner>'s home <home>.</green>",
                             Map.of("owner", grant.ownerName(), "home", name)), TeleportCommands.QUIETLY);
         } else {
@@ -114,11 +144,15 @@ final class LocationCommands<P> extends UtilityContext<P> {
         }
     }
 
-    boolean groupHome(P player, GroupHome request, java.util.function.BooleanSupplier member) throws IOException {
+    List<String> groupHomeNames(UUID group) {
+        return locations.list("group/" + group + "/");
+    }
+
+    String groupHome(P player, GroupHome request, java.util.function.BooleanSupplier member, String check) throws IOException {
         int limit = utilities().groupHomeLimit();
         if (limit == 0 || !settings.get().utilitiesEnabled() || utilities().disabled("group")) {
             respond(player, "group-home-disabled", "<red>Group homes are disabled here.</red>");
-            return false;
+            return "refused";
         }
         String prefix = "group/" + request.group() + "/";
         String key = prefix + request.name();
@@ -127,11 +161,11 @@ final class LocationCommands<P> extends UtilityContext<P> {
         var arrived = new Feedback("group-home-arrived", "<green>Teleported to group home <home>.</green>", values);
         if (request.command().equals("home")) {
             if (networked) {
-                // Velocity already completed the warmup and rechecked membership on this connection.
-                return teleports.move(player, locations.get(key), missing, arrived, TeleportCommands.QUIETLY, true);
+                return teleports.groupLanding(player, locations.get(key), missing, arrived, check);
             }
-            teleports.travel(player, () -> member.getAsBoolean() ? locations.get(key) : null, missing, arrived, TeleportCommands.QUIETLY);
-            return true;
+            teleports.travel(player, () -> accessible(player, "group") && utilities().groupHomeLimit() > 0
+                    && member.getAsBoolean() ? locations.get(key) : null, missing, arrived, TeleportCommands.QUIETLY);
+            return "";
         }
         List<String> saved = locations.list(prefix);
         if (request.command().equals("homes")) {
@@ -152,7 +186,7 @@ final class LocationCommands<P> extends UtilityContext<P> {
         } else if (request.command().equals("sethome")) {
             if (locations.get(key) == null && saved.size() >= limit) {
                 respond(player, "group-home-limit", "<red>This group can have <limit> homes on this server.</red>", values);
-                return false;
+                return "refused";
             }
             locations.put(key, platform.position(player));
             respond(player, "group-home-set", "<green>Saved group home <home>.</green>", values);
@@ -161,11 +195,20 @@ final class LocationCommands<P> extends UtilityContext<P> {
         } else {
             respond(player, missing.key(), missing.fallback(), values);
         }
-        return true;
+        return "";
     }
 
     void location(P player, String command, String[] args, boolean home) throws IOException {
         String name = args.length == 0 ? "" : args[0];
+        int maxArgs = switch (command) {
+            case "warp", "renamehome" -> 2;
+            case "homes" -> name.endsWith(":") ? 2 : 1;
+            default -> 1;
+        };
+        if (args.length > maxArgs) {
+            respond(player, "location-arguments", "<red>Too many arguments for /<command>.</red>", Map.of("command", command));
+            return;
+        }
         P owner = player;
         P traveler = player;
         if (home && name.contains(":")) {
@@ -202,7 +245,9 @@ final class LocationCommands<P> extends UtilityContext<P> {
                 return;
             }
             if (saved.isEmpty()) {
-                if (!utilities().homes().bedOrSpawnFallback()) {
+                if (!same(player, owner)) {
+                    respond(player, "home-missing", "<red>Home <home> doesn't exist!</red>", Map.of("home", "home"));
+                } else if (!utilities().homes().bedOrSpawnFallback()) {
                     respond(player, "home-none", "<red>You have not set a home. Use "
                             + ClickArguments.run("/sethome", "white") + " to set one.</red>");
                 } else if (platform.bed(player) == null) {
@@ -218,7 +263,7 @@ final class LocationCommands<P> extends UtilityContext<P> {
         }
         if (command.equals("home") && name.equalsIgnoreCase("bed") && locations.get(namespace + "bed") == null) {
             P bedOwner = owner;
-            teleports.travel(player, () -> platform.bed(bedOwner), BED_MISSING, TELEPORTED_BED);
+            teleports.travel(player, () -> canVisit(player, bedOwner) ? platform.bed(bedOwner) : null, BED_MISSING, TELEPORTED_BED);
             return;
         }
         if (!NAME.matcher(name).matches()) {
@@ -280,20 +325,28 @@ final class LocationCommands<P> extends UtilityContext<P> {
         } else if (!home && !same(traveler, player) && teleports.teleportDisabled(traveler)) {
             respond(player, "target-unavailable", "<red>That player is not online or cannot be targeted.</red>");
         } else if (home) {
-            teleports.travel(traveler, () -> locations.get(key), missing,
+            P homeOwner = owner;
+            teleports.travel(traveler, () -> canVisit(player, homeOwner) ? locations.get(key) : null, missing,
                     new Feedback("teleported-home", "<green>Teleported you to home <home> at <coords> in <world>.</green>", named),
                     TeleportCommands.QUIETLY);
         } else if (same(traveler, player)) {
-            teleports.travel(player, () -> locations.get(key), missing,
+            teleports.travel(player, () -> accessible(player, "warp") && warpAllowed(player, named.get("warp"))
+                    ? locations.get(key) : null, missing,
                     new Feedback("teleported-warp", "<green>Teleported you to warp <warp> at <coords> in <world>.</green>", named),
                     TeleportCommands.QUIETLY);
-        } else if (teleports.move(traveler, locations.get(key), missing,
-                new Feedback("teleported-warp", "<green>Teleported you to warp <warp> at <coords> in <world>.</green>", named),
-                () -> respond(player, "landing-unsafe-other",
-                        "<red>There is no safe place for <player> to land at that destination.</red>",
-                        Map.of("player", travelerName)), false)) {
-            respond(player, "teleported-other-warp", "<green>Teleported <player> to warp <warp>.</green>",
-                    Map.of("player", platform.name(traveler), "warp", name));
+        } else {
+            P moving = traveler;
+            if (teleports.warpOther(moving, () -> platform.find(platform.id(player)) == player
+                    && accessible(player, "warp") && platform.allowed(player, "moonbase.command.warp.others")
+                    && warpAllowed(player, named.get("warp")) && platform.canSee(player, moving)
+                    && !teleports.teleportDisabled(moving) ? locations.get(key) : null, missing,
+                    new Feedback("teleported-warp", "<green>Teleported you to warp <warp> at <coords> in <world>.</green>", named),
+                    () -> respond(player, "landing-unsafe-other",
+                            "<red>There is no safe place for <player> to land at that destination.</red>",
+                            Map.of("player", travelerName)))) {
+                respond(player, "teleported-other-warp", "<green>Teleported <player> to warp <warp>.</green>",
+                        Map.of("player", travelerName, "warp", name));
+            }
         }
     }
 
@@ -328,6 +381,11 @@ final class LocationCommands<P> extends UtilityContext<P> {
     private Position spawnPosition(P player) {
         Position configured = locations.get("spawn");
         return configured == null ? platform.spawn(player) : configured;
+    }
+
+    private boolean canVisit(P player, P owner) {
+        return accessible(player, "home") && (owner == player || platform.find(platform.id(owner)) == owner
+                && platform.canSee(player, owner) && platform.allowed(player, "moonbase.command.home.others"));
     }
 
     private void destinations(P player, P owner, boolean home, List<String> saved, String[] args) {

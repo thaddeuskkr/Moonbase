@@ -27,8 +27,10 @@ public final class CommandSyntax {
         PLAYER,
         /** A visible online player other than the sender, which needs {@code moonbase.command.<command>.others}. */
         TARGET,
-        /** One of the sender's homes. */
+        /** A home argument, optionally qualified by its owner. */
         HOME,
+        /** An owner, guest or home from the sender's saved shares. */
+        SHARE,
         /** A warp the sender may use. */
         WARP,
         /** An item ID from the platform registry. */
@@ -43,6 +45,8 @@ public final class CommandSyntax {
         GROUP,
         /** A player named by a group record, including offline members, invitees and banned players. */
         GROUP_PLAYER,
+        /** Eligible new contacts or people in the caller's own list for this action. */
+        FRIEND_PLAYER,
         /**
          * A chat channel. Standalone servers offer the slot's choices, their fixed channels; Velocity offers the
          * channels it has configured that the sender may use.
@@ -50,7 +54,12 @@ public final class CommandSyntax {
         CHANNEL
     }
 
-    public record Slot(String name, Kind kind, List<String> choices) {
+    public record Slot(String name, Kind kind, List<String> choices, boolean chat) {
+        public Slot(String name, Kind kind, List<String> choices) {
+            this(name, kind, choices, false);
+        }
+
+
         static Slot of(String name, Kind kind) {
             return new Slot(name, kind, List.of());
         }
@@ -66,7 +75,7 @@ public final class CommandSyntax {
          */
         public boolean plainWord() {
             return switch (kind) {
-                case CHOICE, PLAYER, TARGET, VALUE, GROUP, CHANNEL -> !COORDINATES.contains(name);
+                case CHOICE, PLAYER, TARGET, VALUE, GROUP, FRIEND_PLAYER, CHANNEL -> !COORDINATES.contains(name);
                 default -> false;
             };
         }
@@ -75,11 +84,13 @@ public final class CommandSyntax {
     /** The syntax of {@code /moonbase help [command]} on Velocity. */
     public static final String MOONBASE_HELP = "moonbase-help";
 
-    private static final Set<String> COORDINATES = Set.of("x", "y", "z", "yaw|world", "pitch", "player|x", "player|y",
-            "player:");
+    private static final Set<String> COORDINATES = Set.of("x", "y", "z", "yaw|world", "pitch", "player|x", "player|y");
 
+    private static final Slot MESSAGE = new Slot("message", Kind.TEXT, List.of(), true);
     private static final Slot TARGET = Slot.of("player", Kind.TARGET);
     private static final Slot PLAYER = Slot.of("player", Kind.PLAYER);
+    private static final Slot GROUP_COLOUR = Slot.choice("colour", "red", "gold", "yellow", "green", "aqua",
+            "blue", "light_purple", "white", "gray", "dark_green", "dark_aqua", "dark_purple", "off");
     private static final Slot GENERIC = Slot.of("args", Kind.TEXT);
     private static final List<String> MODES = List.of("survival", "creative", "adventure", "spectator");
     private static final List<String> SPEEDS = List.of("0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10");
@@ -103,8 +114,8 @@ public final class CommandSyntax {
             Map.entry("flyspeed", List.of(new Slot("speed", Kind.CHOICE, SPEEDS), TARGET)),
             Map.entry("speed", List.of(Slot.of("walk|fly|speed", Kind.CHOICE), Slot.of("speed|player", Kind.CHOICE),
                     TARGET)),
-            Map.entry("time", List.of(Slot.choice("set|value", "set", "day", "noon", "night", "midnight"),
-                    Slot.choice("value", "day", "noon", "night", "midnight"))),
+            Map.entry("time", List.of(Slot.choice("set|value", "set", "day", "sunrise", "noon", "night", "sunset", "midnight"),
+                    Slot.choice("value", "day", "sunrise", "noon", "night", "sunset", "midnight"))),
             Map.entry("day", List.of()),
             Map.entry("night", List.of()),
             Map.entry("weather", List.of(Slot.choice("type", "clear", "rain", "thunder"), Slot.of("seconds", Kind.VALUE))),
@@ -113,23 +124,22 @@ public final class CommandSyntax {
             Map.entry("item", List.of(Slot.of("item", Kind.ITEM), Slot.of("amount", Kind.VALUE))),
             Map.entry("back", List.of(Slot.of("confirmation", Kind.VALUE))),
             Map.entry("bed", List.of(Slot.of("confirmation", Kind.VALUE))),
-            Map.entry("discord", List.of(Slot.choice("action", "link", "unlink"))),
             Map.entry("staff", List.of(Slot.choice("control", "vanish", "socialspy"), Slot.choice("state", "on", "off"))),
             Map.entry("itemdb", List.of(Slot.of("item", Kind.ITEM))),
             Map.entry("unlimited", List.of(Slot.of("item|list|clear", Kind.ITEM))),
-            Map.entry("exp", List.of(Slot.choice("show|reset|set|give", "show", "reset", "set", "give"),
+            Map.entry("exp", List.of(Slot.choice("show|reset|set|give", "show", "query", "reset", "set", "give", "add"),
                     Slot.of("player|levels", Kind.TARGET), Slot.of("levels", Kind.VALUE))),
             Map.entry("enchant", List.of(Slot.of("enchantment", Kind.ENCHANTMENT), Slot.of("level", Kind.VALUE))),
             Map.entry("itemname", List.of(Slot.of("name", Kind.TEXT))),
             Map.entry("home", List.of(Slot.of("home", Kind.HOME))),
             Map.entry("sharehome", List.of(Slot.of("home", Kind.HOME), PLAYER)),
-            Map.entry("unsharehome", List.of(Slot.of("home", Kind.HOME), Slot.of("player", Kind.VALUE))),
-            Map.entry("sharedhome", List.of(Slot.of("owner", Kind.VALUE), Slot.of("home", Kind.VALUE))),
+            Map.entry("unsharehome", List.of(Slot.of("home", Kind.SHARE), Slot.of("player", Kind.SHARE))),
+            Map.entry("sharedhome", List.of(Slot.of("owner", Kind.SHARE), Slot.of("home", Kind.SHARE))),
             Map.entry("sharedhomes", List.of(Slot.of("page", Kind.VALUE))),
             Map.entry("delhome", List.of(Slot.of("home", Kind.HOME))),
-            Map.entry("sethome", List.of(Slot.of("name", Kind.VALUE))),
+            Map.entry("sethome", List.of(Slot.of("name", Kind.HOME))),
             Map.entry("renamehome", List.of(Slot.of("home", Kind.HOME), Slot.of("name", Kind.VALUE))),
-            Map.entry("homes", List.of(Slot.of("player:|page", Kind.VALUE), Slot.of("page", Kind.VALUE))),
+            Map.entry("homes", List.of(Slot.of("player:|page", Kind.HOME), Slot.of("page", Kind.VALUE))),
             Map.entry("warp", List.of(Slot.of("warp", Kind.WARP), Slot.of("player", Kind.TARGET))),
             Map.entry("delwarp", List.of(Slot.of("warp", Kind.WARP))),
             Map.entry("warpinfo", List.of(Slot.of("warp", Kind.WARP))),
@@ -142,6 +152,7 @@ public final class CommandSyntax {
             Map.entry("tpahere", List.of(PLAYER)),
             Map.entry("tpaall", List.of(TARGET)),
             Map.entry("tpaccept", List.of(PLAYER)),
+            Map.entry("tpunsafe", List.of(Slot.of("code", Kind.VALUE))),
             Map.entry("tpdeny", List.of(PLAYER)),
             Map.entry("tpacancel", List.of(PLAYER)),
             Map.entry("tpauto", List.of(Slot.of("player|on|off", Kind.TARGET), new Slot("on|off", Kind.CHOICE, TOGGLE))),
@@ -149,10 +160,12 @@ public final class CommandSyntax {
             Map.entry("tp", List.of(Slot.of("player|x", Kind.PLAYER), Slot.of("player|y", Kind.PLAYER),
                     Slot.of("z", Kind.VALUE), Slot.of("yaw|world", Kind.WORLD), Slot.of("pitch", Kind.VALUE),
                     Slot.of("world", Kind.WORLD))),
-            Map.entry("tpo", List.of(PLAYER, Slot.of("destination", Kind.PLAYER))),
+            Map.entry("tpo", List.of(PLAYER, Slot.of("destination", Kind.TARGET))),
             Map.entry("tphere", List.of(PLAYER)),
             Map.entry("tpohere", List.of(PLAYER)),
             Map.entry("tpall", List.of(PLAYER)),
+            Map.entry("nethercoords", List.of(Slot.of("x", Kind.VALUE), Slot.of("z", Kind.VALUE),
+                    Slot.choice("source", "overworld", "nether"))),
             Map.entry("tppos", List.of(Slot.of("x", Kind.VALUE), Slot.of("y", Kind.VALUE), Slot.of("z", Kind.VALUE),
                     Slot.of("yaw|world", Kind.WORLD), Slot.of("pitch", Kind.VALUE), Slot.of("world", Kind.WORLD))),
             Map.entry("tpoffline", List.of(Slot.of("player", Kind.VALUE))),
@@ -166,32 +179,39 @@ public final class CommandSyntax {
             Map.entry("getpos", List.of(TARGET)),
             Map.entry("ping", List.of(TARGET)),
             Map.entry("invsee", List.of(PLAYER)),
-            Map.entry("powertool", List.of(Slot.of("command", Kind.TEXT))),
+            Map.entry("powertool", List.of(Slot.choice("command", "l:", "d:"))),
             Map.entry("sudo", List.of(PLAYER, Slot.of("command", Kind.TEXT))),
-            Map.entry("message", List.of(PLAYER, Slot.of("message", Kind.TEXT))),
-            Map.entry("reply", List.of(Slot.of("message", Kind.TEXT))),
-            Map.entry("me", List.of(Slot.of("action", Kind.TEXT))),
-            Map.entry("broadcast", List.of(Slot.of("message", Kind.TEXT))),
-            Map.entry("serverbroadcast", List.of(Slot.of("servers", Kind.SERVERS), Slot.of("message", Kind.TEXT))),
-            Map.entry("global", List.of(Slot.of("message", Kind.TEXT))),
-            Map.entry("local", List.of(Slot.of("message", Kind.TEXT))),
-            Map.entry("groupchat", List.of(Slot.of("message", Kind.TEXT))),
+            Map.entry("message", List.of(PLAYER, MESSAGE)),
+            Map.entry("reply", List.of(MESSAGE)),
+            Map.entry("me", List.of(new Slot("action", Kind.TEXT, List.of(), true))),
+            Map.entry("broadcast", List.of(MESSAGE)),
+            Map.entry("serverbroadcast", List.of(Slot.of("servers", Kind.SERVERS), MESSAGE)),
+            Map.entry("global", List.of(MESSAGE)),
+            Map.entry("local", List.of(MESSAGE)),
+            Map.entry("groupchat", List.of(MESSAGE)),
             Map.entry("ignore", List.of(PLAYER)),
             Map.entry("socialspy", List.of(new Slot("on|off", Kind.CHOICE, TOGGLE))),
             Map.entry("fullbright", List.of(new Slot("on|off", Kind.CHOICE, TOGGLE))),
             Map.entry("afk", List.of(new Slot("on|off", Kind.CHOICE, TOGGLE))),
             Map.entry("vanish", List.of(new Slot("on|off", Kind.CHOICE, TOGGLE))),
-            Map.entry("channel", List.of(new Slot("channel", Kind.CHANNEL, List.of("local", "global", "group")), TARGET)),
+            Map.entry("channel", List.of(Slot.of("channel", Kind.CHANNEL), TARGET)),
             Map.entry("clearchat", List.of(new Slot("channel", Kind.CHANNEL, List.of("local", "global")))),
-            Map.entry("moonbase", List.of(Slot.choice("command", "help", "reload"), Slot.of("args", Kind.TEXT))),
             Map.entry(MOONBASE_HELP, List.of(Slot.of("command", Kind.VALUE))));
+
+    private static final List<Slot> ALERT = List.of(Slot.of("seconds", Kind.VALUE),
+            new Slot("colour", Kind.CHOICE, Alert.COLOURS), new Slot("outputs", Kind.CHOICE, Alert.OUTPUTS),
+            Slot.of("message", Kind.TEXT));
 
     /**
      * Commands whose first argument chooses a subcommand with its own arguments. Platforms register each subcommand as
      * a literal, so clients show {@code /group invite <player>} rather than one argument list shared by every action.
      */
     private static final Map<String, Map<String, List<Slot>>> BRANCHES = Map.of(
+            "discord", ordered(Map.entry("link", List.of()), Map.entry("unlink", List.of()),
+                    Map.entry("notifications", List.of(new Slot("state", Kind.CHOICE, TOGGLE)))),
+            "alert", ordered(Map.entry("show", ALERT), Map.entry("countdown", ALERT), Map.entry("stop", List.of())),
             "settings", settings(),
+            "friends", friends(),
             "mail", ordered(
                     Map.entry("read", List.of(Slot.of("page", Kind.VALUE))),
                     Map.entry("send", List.of(PLAYER, Slot.of("message", Kind.TEXT))),
@@ -201,7 +221,7 @@ public final class CommandSyntax {
                     Map.entry("set", List.of(Slot.of("line", Kind.VALUE), Slot.of("text", Kind.TEXT))),
                     Map.entry("clear", List.of())),
             "group", ordered(
-            Map.entry("create", List.of(Slot.of("name", Kind.VALUE), Slot.of("password", Kind.VALUE))),
+            Map.entry("create", List.of(Slot.of("name", Kind.VALUE), Slot.choice("password", "--invite-only"))),
             Map.entry("list", List.of(Slot.of("page", Kind.VALUE))),
             Map.entry("members", List.of(Slot.of("page", Kind.VALUE))),
             Map.entry("settings", List.of()),
@@ -210,10 +230,9 @@ public final class CommandSyntax {
             Map.entry("home", List.of(Slot.of("name", Kind.VALUE))),
             Map.entry("sethome", List.of(Slot.of("name", Kind.VALUE))),
             Map.entry("delhome", List.of(Slot.of("name", Kind.VALUE))),
-            Map.entry("tag", List.of(Slot.of("tag|off", Kind.VALUE))),
-            Map.entry("colour", List.of(Slot.choice("colour", "red", "gold", "yellow", "green", "aqua", "blue",
-                    "light_purple", "white", "gray", "dark_green", "dark_aqua", "dark_purple", "off"))),
-            Map.entry("color", List.of(Slot.of("colour|off", Kind.VALUE))),
+            Map.entry("tag", List.of(Slot.choice("tag|off", "off"))),
+            Map.entry("colour", List.of(GROUP_COLOUR)),
+            Map.entry("color", List.of(GROUP_COLOUR)),
             Map.entry("join", List.of(Slot.of("group", Kind.GROUP), Slot.of("password", Kind.VALUE))),
             Map.entry("invite", List.of(PLAYER)),
             Map.entry("accept", List.of(Slot.of("invitation", Kind.GROUP))),
@@ -229,7 +248,7 @@ public final class CommandSyntax {
             Map.entry("bans", List.of(Slot.of("page", Kind.VALUE))),
             Map.entry("mine", List.of()),
             Map.entry("switch", List.of(Slot.of("membership", Kind.GROUP))),
-            Map.entry("send", List.of(Slot.of("membership", Kind.GROUP), Slot.of("message", Kind.TEXT))),
+            Map.entry("send", List.of(Slot.of("membership", Kind.GROUP), MESSAGE)),
             Map.entry("rename", List.of(Slot.of("name", Kind.VALUE))),
             Map.entry("disband", List.of(Slot.of("confirmation", Kind.VALUE))),
             Map.entry("kick", List.of(Slot.of("player", Kind.GROUP_PLAYER))),
@@ -237,7 +256,21 @@ public final class CommandSyntax {
             Map.entry("demote", List.of(Slot.of("player", Kind.GROUP_PLAYER))),
             Map.entry("transfer", List.of(Slot.of("player", Kind.GROUP_PLAYER))),
             Map.entry("leave", List.of()),
-            Map.entry("chat", List.of(Slot.of("message", Kind.TEXT)))));
+            Map.entry("chat", List.of(MESSAGE))));
+
+    private static Map<String, List<Slot>> friends() {
+        var entries = new java.util.LinkedHashMap<String, List<Slot>>();
+        for (String action : List.of("list", "online", "available", "requests", "received", "sent", "previous")) {
+            entries.put(action, List.of(Slot.of("page", Kind.VALUE)));
+        }
+        var player = Slot.of("player", Kind.FRIEND_PLAYER);
+        for (String action : List.of("add", "request", "accept", "decline", "cancel", "view", "trust", "untrust", "forget")) {
+            entries.put(action, List.of(player));
+        }
+        entries.put("remove", List.of(player, Slot.choice("confirmation", "confirm")));
+        entries.put("help", List.of());
+        return java.util.Collections.unmodifiableMap(entries);
+    }
 
     private static Map<String, List<Slot>> settings() {
         var entries = new java.util.LinkedHashMap<String, List<Slot>>();
@@ -255,14 +288,11 @@ public final class CommandSyntax {
         entries.put("timeout", List.of(Slot.choice("minutes", "reset")));
         entries.put("threshold", List.of(Slot.choice("percent", "reset")));
         SettingsPanel.CYCLES.forEach((key, choices) -> entries.put(key, List.of(new Slot("value", Kind.CHOICE,
-                choices.stream().map(choice -> choice.toLowerCase(Locale.ROOT)).toList()))));
+                concat(choices.stream().map(choice -> choice.toLowerCase(Locale.ROOT)).toList(), List.of("reset"))))));
         entries.put("channels", List.of(Slot.of("channel", Kind.VALUE), toggle));
         entries.put("groups", List.of(Slot.of("group", Kind.VALUE), toggle));
         entries.put("trusted", List.of(Slot.choice("action|page", "add", "remove"), Slot.of("player", Kind.VALUE)));
         entries.put("ignored", List.of(Slot.choice("action|page", "remove"), Slot.of("player", Kind.VALUE)));
-        entries.put("friends", List.of(Slot.choice("action", "list", "available", "request", "received", "sent",
-                "previous", "accept", "decline", "cancel", "forget", "view", "trust", "untrust", "remove"),
-                Slot.of("player|page", Kind.VALUE), Slot.of("confirmation", Kind.VALUE)));
         entries.put("invite", List.of(Slot.of("group", Kind.VALUE), Slot.choice("action|page", "send"), Slot.of("player", Kind.VALUE)));
         entries.put("teleport", List.of(Slot.of("page", Kind.VALUE)));
         return java.util.Collections.unmodifiableMap(entries);
@@ -272,19 +302,22 @@ public final class CommandSyntax {
      * Commands whose first argument names another command, which takes that command's own arguments. Velocity builds
      * its {@code /moonbase} subcommands from the commands it registers instead.
      */
-    private static final Map<String, Map<String, String>> SUBCOMMANDS = Map.of("moonbase", ordered(
-            Map.entry("settings", "settings"), Map.entry("staff", "staff"),
-            Map.entry("doctor", "doctor"), Map.entry("debug", "debug"), Map.entry("network", "network"),
-            Map.entry("help", "help"), Map.entry("reload", "reload"), Map.entry("channel", "channel"),
-            Map.entry("message", "message"), Map.entry("reply", "reply"), Map.entry("me", "me"),
-            Map.entry("group", "group"), Map.entry("groupchat", "groupchat"), Map.entry("ignore", "ignore"),
-            Map.entry("dmtoggle", "dmtoggle"), Map.entry("broadcast", "broadcast"), Map.entry("clearchat", "clearchat"),
-            Map.entry("socialspy", "socialspy"), Map.entry("global", "global"), Map.entry("local", "local"),
-            Map.entry("mail", "mail")));
+    private static final Map<String, Map<String, String>> SUBCOMMANDS = Map.of(
+            "moonbase", standaloneCommands());
+
+    private static Map<String, String> standaloneCommands() {
+        var commands = new java.util.LinkedHashMap<String, String>();
+        for (String name : List.of("settings", "staff", "doctor", "debug", "network", "help", "reload")) {
+            commands.put(name, name);
+        }
+        ChatCommandNames.COMMANDS.stream().filter(name -> !name.equals("moonbase")).sorted()
+                .forEach(name -> commands.put(name, ChatCommandNames.canonical(name)));
+        return java.util.Collections.unmodifiableMap(commands);
+    }
 
     /** Commands that take no arguments at all. Anything not listed here or in {@link #SLOTS} keeps a free-form tail. */
     private static final Set<String> NO_ARGUMENTS = Set.of("doctor", "reload", "top", "bottom", "jump", "list",
-            "near", "motd", "rules", "help", "repair", "more", "hat", "serverinfo", "compass", "depth", "dmtoggle",
+            "near", "motd", "rules", "help", "repair", "more", "hat", "serverinfo", "compass", "depth", "sit", "sign", "dmtoggle",
             "enderchest", "workbench", "anvil", "grindstone", "stonecutter", "cartographytable", "smithingtable", "loom",
             "wastebin", "suicide", "kittycannon", "powertooltoggle");
 
@@ -297,7 +330,7 @@ public final class CommandSyntax {
      */
     public static List<Slot> slots(String alias) {
         String command = command(alias);
-        if (BRANCHES.containsKey(command)) {
+        if (BRANCHES.containsKey(command) || SUBCOMMANDS.containsKey(command)) {
             return List.of();
         }
         List<Slot> slots = NO_ARGUMENTS.contains(command) ? List.of() : SLOTS.getOrDefault(command, List.of(GENERIC));
@@ -333,11 +366,13 @@ public final class CommandSyntax {
      */
     public static Slot slot(String alias, List<String> typed) {
         String command = command(alias);
+        typed = travelArguments(command, typed);
         List<String> args = IMPLIED.contains(alias) ? prepend("", typed) : typed;
         int index = args.size();
         String first = args.isEmpty() ? "" : args.getFirst().toLowerCase(Locale.ROOT);
         Map<String, String> subcommands = SUBCOMMANDS.get(command);
-        if (subcommands != null && index > 0) {
+        if (subcommands != null) {
+            if (index == 0) return new Slot("command", Kind.CHOICE, List.copyOf(subcommands.keySet()));
             String syntax = subcommands.get(first);
             return syntax == null ? null : slot(syntax, args.subList(1, args.size()));
         }
@@ -384,13 +419,10 @@ public final class CommandSyntax {
                 return index == 1 && !TOGGLE.contains(first) ? new Slot("on|off", Kind.CHOICE, TOGGLE) : null;
             }
             case "tp" -> {
-                if (index < 2 && !isNumber(first)) {
-                    return index == 0 ? new Slot("player|x", Kind.PLAYER, List.of()) : Slot.of("player", Kind.PLAYER);
-                }
-                return coordinates(index);
-            }
-            case "tppos" -> {
-                return coordinates(index);
+                if (index == 0) return SLOTS.get("tp").getFirst();
+                if (!COORDINATE.matcher(first).matches()) return index == 1 ? TARGET : null;
+                var coordinates = SLOTS.get("tppos");
+                return index < coordinates.size() ? coordinates.get(index) : null;
             }
             default -> {
                 List<Slot> slots = SLOTS.get(command);
@@ -405,20 +437,11 @@ public final class CommandSyntax {
         }
     }
 
-    private static Slot coordinates(int index) {
-        return switch (index) {
-            case 0 -> Slot.of("x", Kind.VALUE);
-            case 1 -> Slot.of("y", Kind.VALUE);
-            case 2 -> Slot.of("z", Kind.VALUE);
-            case 3 -> Slot.of("yaw|world", Kind.WORLD);
-            case 4 -> Slot.of("pitch", Kind.VALUE);
-            case 5 -> Slot.of("world", Kind.WORLD);
-            default -> null;
-        };
-    }
+    private static final java.util.regex.Pattern COORDINATE = java.util.regex.Pattern.compile("[~^]?-?[0-9]*([.][0-9]+)?");
 
-    private static boolean isNumber(String value) {
-        return value.matches("[~^]?-?\\d*(\\.\\d+)?") && !value.isEmpty();
+    static List<String> travelArguments(String command, List<String> typed) {
+        return !typed.isEmpty() && typed.getFirst().equals("!confirm") && TravelDialogs.personal(command)
+                ? typed.subList(1, typed.size()) : typed;
     }
 
     @SafeVarargs

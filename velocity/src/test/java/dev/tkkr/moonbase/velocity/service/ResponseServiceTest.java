@@ -18,6 +18,7 @@ import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutionException;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ResponseServiceTest {
     @TempDir
@@ -88,6 +89,22 @@ class ResponseServiceTest {
     }
 
     @Test
+    void discordCodeCanBeReadOnHoverOrCopiedWithoutAppearingInPlainChat() throws Exception {
+        var responses = new ResponseService("", new ConfigLoader().load(directory).messages);
+        String code = "K7MP-9XRT";
+        Component prompt = responses.message(ResponseKey.DISCORD_CODE, ResponseService.text("code", code));
+        assertTrue(!plain(prompt).contains(code));
+        assertEquals(List.of(ClickEvent.copyToClipboard(code)), clicks(prompt));
+        assertTrue(showsOnHover(prompt, code));
+    }
+
+    private static boolean showsOnHover(Component component, String code) {
+        var hover = component.hoverEvent();
+        if (hover != null && hover.value() instanceof Component text && plain(text).equals(code)) return true;
+        return component.children().stream().anyMatch(child -> showsOnHover(child, code));
+    }
+
+    @Test
     void suggestedCommandsRunWithTheirPlaceholdersWhenClicked() throws Exception {
         AppConfig config = new ConfigLoader().load(directory);
         ResponseService responses = new ResponseService("", config.messages);
@@ -142,6 +159,11 @@ class ResponseServiceTest {
                 clicks(letter));
         List<Component> messages = new ArrayList<>();
         Dashboard.Output out = responses.dashboard(messages::add);
+        Dashboard.FRIENDS.send(out, java.util.Map.of("incoming", "2", "outgoing", "1"));
+        assertEquals(List.of("/friends online", "/friends available", "/friends requests", "/friends sent")
+                .stream().map(ClickEvent::runCommand).toList(), clicks(messages.getLast()));
+        assertTrue(plain(messages.getLast()).endsWith("[Online] [Add] [Requests: 2] [Sent: 1]"));
+        messages.clear();
         Dashboard.PROMOTE.send(out, java.util.Map.of("player", "Alex", "role", "member"));
         assertEquals(List.of(ClickEvent.runCommand("/profile Alex"), ClickEvent.suggestCommand("/group promote Alex"), ClickEvent.suggestCommand("/group kick Alex"),
                 ClickEvent.suggestCommand("/group ban Alex")), clicks(messages.getFirst()));
@@ -160,11 +182,11 @@ class ResponseServiceTest {
         Dashboard.menu(out, "tkkr", command -> !command.equals("staff"), summary);
         assertEquals(List.of(
                 "━━━━━━━━━━ Moonbase ━━━━━━━━━━\n  Welcome back, tkkr!",
-                "  CHAT & SOCIAL\n  [Groups 2]  [Channels]  [Mail 3]  [Discord]",
+                "  CHAT & SOCIAL\n  [Groups 2]  [Friends]  [Channels]  [Mail 3]  [Discord]",
                 "  TRAVEL\n  [Homes]  [Warps]  [Spawn]",
                 "  PLAYER\n  [Profile]  [Playtime]  [Settings]  [Help]",
                 "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"), lines.stream().map(ResponseServiceTest::plain).toList());
-        assertEquals(List.of("/group", "/channel", "/mail", "/discord", "/homes", "/warps", "/spawn", "/profile", "/playtime",
+        assertEquals(List.of("/group", "/friends", "/channel", "/mail", "/discord", "/homes", "/warps", "/spawn", "/profile", "/playtime",
                 "/moonbase settings", "/moonbase help").stream().map(ClickEvent::runCommand).toList(),
                 lines.stream().flatMap(line -> clicks(line).stream()).toList());
 

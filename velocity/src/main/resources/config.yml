@@ -58,7 +58,7 @@ discord:
   #     advancements: true # Public announcements only (default false)
   #     lifecycle: true # Backend availability changes (default false)
   #     status-channel: '423456789012345678' # One persistent embed. Does not enable commands.
-  #     broadcasts: true # /broadcast (default false)
+  #     broadcasts: true # /broadcast and /alert with Discord output (default false)
   #     server-broadcasts: true # /serverbroadcast (default false)
   #     command-channels: ['323456789012345678']
   #     talkback:
@@ -94,8 +94,9 @@ utilities:
     back-on-death: true
     # Check where accepted teleport requests, /home, and /warp land. When the destination is unsafe, such as
     # inside a wall, over lava, or above a long fall, the player lands at the nearest safe spot within
-    # safe-landing-radius blocks instead, or the teleport is refused. Creative and spectator players skip the
-    # check, and players who may fly start flying instead of falling.
+    # safe-landing-radius blocks instead. If none exists, only the traveler can confirm with /tpunsafe
+    # within 30 seconds. Deny moonbase.command.tpunsafe to prevent overrides. Creative and spectator
+    # players skip the check, and players who may fly start flying instead of falling.
     safe-landing: true
     safe-landing-radius: 3
     # Teleports between servers, such as a /tpa to a player on another server. Teleports within one server are not
@@ -153,7 +154,8 @@ utilities:
   timezone: UTC
   # Mark idle players AFK after this many seconds (0 disables automatic AFK, /afk still works).
   afk-seconds: 300
-  # PvP damage resets this timer for both players. Leaving the backend before it ends causes a normal death.
+  # PvP damage resets this timer for both players. It blocks teleports and linked server switches.
+  # Leaving the backend before it ends causes a normal death.
   # Set to 0 to disable, or 1 to 3600 seconds. Grant moonbase.bypass.combat_log to exempt a player.
   combat-log-seconds: 15
   # Players listed on each /playtimetop page.

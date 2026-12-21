@@ -16,6 +16,11 @@ import java.util.Set;
 
 public final class UtilityLocations {
     record Share(UUID owner, String home, UUID guest, String ownerName, String guestName) {
+        boolean matches(boolean incoming, String target) {
+            return (incoming ? ownerName : guestName).equalsIgnoreCase(target)
+                    || (incoming ? owner : guest).toString().equals(target);
+        }
+
         String key() {
             return "home/" + owner + "/" + home;
         }

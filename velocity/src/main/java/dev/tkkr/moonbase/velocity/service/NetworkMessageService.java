@@ -8,6 +8,8 @@ import dev.tkkr.moonbase.core.model.ChannelDefinition;
 import dev.tkkr.moonbase.core.model.ChannelScope;
 import dev.tkkr.moonbase.core.model.RouteKind;
 import dev.tkkr.moonbase.core.service.MessageTransport;
+import dev.tkkr.moonbase.utility.Alert;
+import dev.tkkr.moonbase.utility.ChatTokens;
 
 import java.time.Instant;
 import java.util.Set;
@@ -38,7 +40,8 @@ public final class NetworkMessageService {
             if (!(source instanceof Player player)) {
                 return placeholders.enrich(source, null, message);
             }
-            return itemLinks.enrich(player, origin, message.withFormatting(formatting.allowed(player)))
+            return itemLinks.enrich(player, origin, message.withFormatting(formatting.allowed(player))
+                            .withContent(ChatTokens.expand(message.content(), player.getPing())))
                     .thenCompose(enriched -> coordinates.enrich(player, origin, enriched))
                     .thenCompose(enriched -> placeholders.enrich(player, origin, enriched));
         });
@@ -50,6 +53,15 @@ public final class NetworkMessageService {
     ) {
         this.transport = transport;
         this.broadcastEnricher = broadcastEnricher;
+    }
+
+    public CompletionStage<Void> alert(CommandSource source, Alert alert) {
+        var frame = message(source, RouteKind.ALERT, "alert", "Alert", "alert", ChannelScope.GLOBAL,
+                "", "", alert.encode(), origin(source));
+        var observer = onBroadcast.apply(source);
+        return transport.publish(frame).thenRun(() -> {
+            if (alert.sends("discord")) observer.accept(frame.withContent(alert.title(alert.seconds())));
+        });
     }
 
     public CompletionStage<Void> broadcast(CommandSource source, String content) {
@@ -106,7 +118,7 @@ public final class NetworkMessageService {
                 player.getUsername() + " joined the network.").asGlobalJoinMessage();
         ApprovedMessage local = lifecycleMessage(
                 player, serverId, "join", ChannelScope.SERVER,
-                player.getUsername() + " joined the server.").asJoinMessage();
+                player.getUsername() + " joined the server.").asJoinMessage().asLocalPresenceCopy();
         onPresence.accept(null, local);
         return publishAll(global, local);
     }
@@ -117,7 +129,7 @@ public final class NetworkMessageService {
                 player.getUsername() + " left the network.").asGlobalLeaveMessage();
         ApprovedMessage local = lifecycleMessage(
                 player, serverId, "leave", ChannelScope.SERVER,
-                player.getUsername() + " left the server.").asLeaveMessage();
+                player.getUsername() + " left the server.").asLeaveMessage().asLocalPresenceCopy();
         onPresence.accept(local, null);
         return publishAll(global, local);
     }

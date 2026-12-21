@@ -153,6 +153,11 @@ public final class DialogActions {
             session.buttons.clear();
             return new Selection("expired", List.of());
         }
+        // Sign text stays on this backend. Never parse it as a route or accept it over the link.
+        if (route.startsWith("sign ")) {
+            session.buttons.clear();
+            return new Selection("sign", List.of(route.substring(5).split(" ")));
+        }
         // Read only fields referenced by this button. For example, Back ignores incomplete text fields.
         String text = null;
         if (route.endsWith(" $(password)")) {

@@ -52,7 +52,7 @@ public final class MoonbaseCommand implements SimpleCommand {
     }
 
     private static final HelpEntry DISCORD = new HelpEntry("discord", Permissions.command("discord"),
-            new Help("/discord [link|unlink]", "Check your Discord link, get a code or disconnect.", List.of()));
+            new Help("/discord [link|unlink|notifications <on|off>]", "Check your Discord link, get a code or disconnect.", List.of()));
     private final boolean discordEnabled;
     private final Map<String, Child> children;
     private final Map<String, Child> helpTargets;
@@ -176,9 +176,15 @@ public final class MoonbaseCommand implements SimpleCommand {
                 Arrays.copyOfRange(arguments, 1, arguments.length)));
     }
 
-    boolean panelAvailable(CommandSource source, String name) {
-        Child panel = children.get(name);
-        return panel != null && canUse(source, panel);
+    boolean offersSetting(CommandSource source, String key) {
+        Child child = children.get("settings");
+        return source instanceof Player player && child != null && child.command() instanceof SettingsCommand settings
+                && settings.offersArgument(player, key);
+    }
+
+    boolean childAvailable(CommandSource source, String name) {
+        Child child = children.get(name);
+        return HELP_NAME.equals(name) || child != null && canUse(source, child);
     }
 
     private void showStatus(CommandSource source) {
@@ -187,7 +193,7 @@ public final class MoonbaseCommand implements SimpleCommand {
             settings.menu(player, (travel, summary) -> Dashboard.menu(responses.dashboard(source::sendMessage), player.getUsername(),
                     command -> switch (command) {
                         case "homes", "warps", "spawn" -> travel.contains(command);
-                        case "staff", "settings" -> panelAvailable(player, command);
+                        case "staff", "settings" -> childAvailable(player, command);
                         case "discord" -> offersDiscord(source);
                         case "playtime", "profile" -> settings.offers(player, command);
                         default -> children.containsKey(command) && canUse(source, children.get(command))
@@ -295,6 +301,7 @@ public final class MoonbaseCommand implements SimpleCommand {
     }
 
     private static boolean canUse(CommandSource source, Child child) {
+        if (child.command() instanceof FriendsCommand friends) return friends.available(source);
         if (child.command() instanceof SettingsCommand settings) {
             return source instanceof Player player && settings.available(player);
         }

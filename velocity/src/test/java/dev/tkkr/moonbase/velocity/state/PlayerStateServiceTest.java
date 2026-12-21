@@ -34,6 +34,19 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class PlayerStateServiceTest {
     @Test
+    void groupVoiceOnlyAutoJoinsAfterOptInAndRemembersTheChoice() {
+        var states = new PlayerStateService(new InMemorySocialRepository(), channels(channel("global")), "global");
+        UUID id = UUID.randomUUID();
+        for (boolean expected : List.of(false, true, false)) {
+            states.activate(id);
+            states.load(id).toCompletableFuture().join();
+            assertEquals(expected, states.enabled(id, "voiceautojoin"));
+            states.setPreference(id, "voiceautojoin", !expected).toCompletableFuture().join();
+            states.remove(id);
+        }
+    }
+
+    @Test
     void deathAndAdvancementChatStartOnAndRespectOptOuts(@TempDir Path directory) throws Exception {
         var defaults = new ConfigLoader().load(directory).utilities.settings().preferencesOff();
         var states = new PlayerStateService(new InMemorySocialRepository(), channels(channel("global")), "global");
@@ -326,6 +339,29 @@ class PlayerStateServiceTest {
         assertTrue(cachedGroup.members().contains(playerId));
         assertEquals(1, readsAfterLogin);
         assertEquals(readsAfterLogin, chatStateReads.get());
+    }
+
+    @Test
+    void voiceFollowsExplicitDefaultGroupChangesButNeverChatChannelChanges() {
+        UUID player = UUID.randomUUID();
+        var repository = new InMemorySocialRepository();
+        var first = repository.createGroup(player, "First", GroupVisibility.PUBLIC, null).toCompletableFuture().join();
+        var second = repository.createGroup(player, "Second", GroupVisibility.PUBLIC, null).toCompletableFuture().join();
+        var states = new PlayerStateService(repository, channels(channel("global")), "global");
+        var switches = new java.util.ArrayList<UUID>();
+        states.onGroupSwitch((id, group, saved) -> saved.thenRun(() -> switches.add(group.id())));
+        states.activate(player);
+        states.load(player).toCompletableFuture().join();
+        states.selectGroup(player, second, false).toCompletableFuture().join();
+        states.setPreference(player, "voiceautojoin", true).toCompletableFuture().join();
+        states.setActiveGroup(player, second).toCompletableFuture().join();
+        states.setActiveGroup(player, first).toCompletableFuture().join();
+        states.selectGroup(player, first, false).toCompletableFuture().join();
+        assertTrue(switches.isEmpty());
+        states.selectGroup(player, second, false).toCompletableFuture().join();
+        states.setActiveGroup(player, first).toCompletableFuture().join();
+        states.setActiveChannel(player, "global").toCompletableFuture().join();
+        assertEquals(List.of(second.id()), switches);
     }
 
     @Test

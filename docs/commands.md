@@ -4,7 +4,7 @@
 
 Start with `/moonbase` for clickable controls, `/help` for the server's quick reference or `/moonbase help` for available commands. Try `/sethome camp`, then `/home camp` to return. To teleport to a friend, send `/tpa Alex` and wait for Alex to run `/tpaccept`.
 
-[Menu and settings](#menu-and-settings) · [Chat and mail](#chat-and-mail) · [Groups](#groups) · [Teleport requests](#teleport-requests) · [Direct teleports](#direct-teleports) · [Homes and warps](#homes-and-warps) · [Activity](#activity) · [Player controls](#player-controls) · [World](#world) · [Inventory](#inventory) · [Staff](#staff) · [Discord](#discord)
+[Menu and settings](#menu-and-settings) · [Chat and mail](#chat-and-mail) · [Friends](#friends-by-command) · [Groups](#groups) · [Teleport requests](#teleport-requests) · [Direct teleports](#direct-teleports) · [Homes and warps](#homes-and-warps) · [Activity](#activity) · [Player controls](#player-controls) · [World](#world) · [Signs](#sign-formatting) · [Inventory](#inventory) · [Staff](#staff) · [Discord](#discord)
 
 ## Reading the syntax
 
@@ -13,7 +13,15 @@ Start with `/moonbase` for clickable controls, `/help` for the server's quick re
 - Use a visible online Minecraft name for `<player>` unless the entry allows an offline player. Use full names for stored records. Group, home and warp names take 1–32 letters (A–Z), digits, underscores or hyphens and ignore case.
 - **Target** means a visible player on this backend, a unique name prefix, `@s` or `@p` for yourself, or `*` for all visible online players including you. An omitted target means yourself except for lightning. `*` is literal. It requires special permission. Only commands marked `target` and the separate `/channel` wildcard support it. Ordinary single-player utility lookups also accept unique prefixes and the self selectors.
 - **Network** describes linked servers on Velocity. Standalone commands operate on one server. Network chat, activity and player-to-player teleports can span backends. World, inventory, homes, warps, spawn and player effects operate on the current backend.
-- If a name conflicts, use `/moonbase:<command>`, for example `/moonbase:tp Alex`. `/minecraft:<command>` selects vanilla where available. Server settings and permissions decide which handles a bare name. Paper also has `/bukkit:help`. Server-defined [aliases](configuration.md#command-aliases) have their own usage.
+- If a name conflicts, use `/moonbase:<command>`, for example `/moonbase:tp Alex`. `/minecraft:<command>` selects vanilla where available. Server settings and permissions decide which handles a bare name. On mod loaders, vanilla owns `/item` and `/return`. Use `/i` or `/moonbase:item` to get an item, and `/back` or `/moonbase:return` to go back. Paper also has `/bukkit:help`. Server-defined [aliases](configuration.md#command-aliases) have their own usage.
+
+### Tab completion
+
+Press **Tab** after a command or the start of a word. For example, try `/moonbase settings visits `, `/group join ` or `/mail send Al`. Aliases and `/moonbase:` names use the same argument hints as the full command. Use `/moonbase help` to find commands and the [permission guide](permissions.md) to check each grant. Standalone servers also require `moonbase.command.moonbase` for every `/moonbase` subcommand.
+
+Suggestions depend on the argument. An online lookup respects visibility. Saved lists such as shares, ignored players and pending friend requests can include offline names. Settings suggest channels you can receive and groups you belong to. Type free text, new names, passwords and confirmation codes yourself.
+
+For `/group home` and `/group delhome`, Tab lists homes of your selected group on the current server. Only members who can manage those homes get deletion suggestions. In a chat message, start a word with `:` for emoji or `[` for `[ping]`. For example, try `/msg Alex Hello :sku`. In `/alert countdown 30 green bar,c`, Tab completes the output list to `bar,chat`.
 
 ## Menu and settings
 
@@ -30,7 +38,7 @@ The Groups and Mail buttons count pending invitations and unread letters. Hover 
 
 ### Full command names under /moonbase
 
-The forms below use the same arguments and permissions as the [chat commands](#chat-and-mail). Standalone also accepts chat aliases after `/moonbase`. Use the full name on Velocity.
+The forms below use the same arguments and permissions as the [chat commands](#chat-and-mail). Standalone also accepts chat aliases after `/moonbase`, such as `/moonbase msg Alex Hi`. Use the full name on Velocity.
 
 | Purpose | Syntax |
 | --- | --- |
@@ -38,15 +46,17 @@ The forms below use the same arguments and permissions as the [chat commands](#c
 | Switch or send once | `/moonbase local [message]`, `/moonbase global [message]` or `/moonbase <channel-id> [message]` for a configured channel |
 | Send privately | `/moonbase message <player> <message>`, `/moonbase reply <message>` |
 | Send an action | `/moonbase me <action>` |
+| [Friends](#friends-by-command) | `/moonbase friends [subcommand…]` |
 | Groups | `/moonbase group [subcommand…]`, `/moonbase groupchat [message]` |
 | Privacy | `/moonbase ignore <player>`, `/moonbase dmtoggle` |
 | Mail | `/moonbase mail [subcommand…]` |
 | Staff chat tools | `/moonbase broadcast <message>`, `/moonbase clearchat <channel>`, `/moonbase socialspy [on\|off]` |
+| Network alert | `/moonbase alert <show\|countdown> <seconds> <colour> <outputs> <message>`, `/moonbase alert stop` |
 | Targeted announcement on Velocity | `/moonbase serverbroadcast <server[,server...]> <message>` |
 
 ### Settings panels
 
-Press **Esc** and select **Moonbase**, or look under **Custom Options** when several menus are installed. The server can [rename and organize the menu](configuration.md#player-settings-menu) and [restrict access to individual sections](permissions.md#settings-menu). You can also type `/moonbase settings`. Hover over a button for a short explanation. Each click on a toggle saves that row immediately. Green shows the current choice and red means **OFF**. Use **Back** to return to the previous page or **Esc** to dismiss the menu. Personal forms expire after five minutes or when you open a new page. Reopen the menu if a button has expired.
+Press **Esc** and select **Moonbase**, or look under **Custom Options** when several menus are installed. The server can [rename and organize the menu](configuration.md#player-settings-menu) and [restrict access to individual sections](permissions.md#settings-menu). For personal preferences, type `/moonbase settings`. Manage friendships separately through the pause menu or `/friends`. Hover over a button for a short explanation. Each click on a toggle saves that row immediately. Green shows the current choice and red means **OFF**. Use **Back** to return to the previous page or **Esc** to dismiss the menu. Personal forms expire after five minutes or when you open a new page. Reopen the menu if a button has expired.
 
 | Section | What you can do |
 | --- | --- |
@@ -54,13 +64,13 @@ Press **Esc** and select **Moonbase**, or look under **Custom Options** when sev
 | Player Stats | View your profile or type another player's name. Profiles show kills, deaths, mobs killed, distance on foot and jumps when available. Offline profiles use the last saved counters from the player’s last visible server. Playtime follows your existing permissions. |
 | Leaderboards | Compare playtime for today, this week, this month or all time. Select a period and choose **View Rankings**. Each page shows up to 10 players. Calendar periods use UTC. |
 | Teleport | Pick an online player, then choose **Ask to Teleport to Them** or **Ask Them to Teleport to You**. Only available directions appear. The list excludes vanished players and anyone who cannot receive either request from you. Choose **Refresh** to update it. |
-| Friends | Manage friend requests and see who is online. Select a friend to send a message, request a teleport, invite them to a group or view their stats. |
+| Friends (pause menu) | Manage friend requests and see who is online. Select a friend to send a message, request a teleport, invite them to a group or view their stats. |
 | Groups | Create a public, invite-only or password-protected group, browse listed groups, respond to invitations and manage your groups. |
 | Change Channel | Choose where to send chat directly from the main menu. You can also find this shortcut in Chat Settings. |
 | Settings → Teleport Settings | Choose who can ask in each direction and configure global auto-accept and travel confirmation. |
-| Settings → Friends Settings | Switch off new friend requests, alerts for incoming requests or alerts when someone accepts your request. All three start on. Existing friends and pending requests stay in place. |
-| Settings → Chat Settings | Choose where you send messages, mute or restore each channel and group in **Subscribed Channels**, manage private messages, invitations and ignored players, and adjust mentions, join, leave, death and advancement notices. Muting incoming messages leaves your sending channel unchanged. |
-| Settings → Gameplay Settings | Adjust automatic AFK detection and its timeout, durability warnings, combat timer, coordinates HUD, personal time and weather. Toggle Night Vision (Fullbright), private death coordinates and power tools. |
+| Settings → Friends Settings | New friend requests, request alerts and acceptance alerts start on. **Friend Join Alerts** and **Friend Leave Alerts** start off. Each switch saves separately. Existing friends and pending requests stay in place. |
+| Settings → Chat Settings | Choose where you send messages, mute or restore each channel and group in **Subscribed Channels**, manage private messages, invitations, group voice auto-join and ignored players, and adjust mentions, join, leave, death and advancement notices. Muting incoming messages leaves your sending channel unchanged. |
+| Settings → Gameplay Settings | Adjust automatic AFK detection and its timeout, durability warnings, combat timer, HUD fields, hotbar refill, click to sit, personal time and weather. Toggle Night Vision (Fullbright), private death coordinates and power tools. |
 
 **Choose who can contact you.** Private messages (including mail), group invitations, **Teleport Requests** (they come to you) and **Teleport-Here Requests** (you go to them) each have five choices.
 
@@ -72,7 +82,9 @@ Press **Esc** and select **Moonbase**, or look under **Custom Options** when sev
 | Friends or Group | Any confirmed friend or member of a shared group |
 | OFF | Nobody |
 
-**Friends.** Each friend’s button shows their head, name and online status. Online friends appear first, just below the online and total counts. Choose **Send Friend Request…** below the list, then select an online player to send the request. The picker shows only eligible players. It skips vanished players, existing friends and pending requests in either direction. Choose **Refresh** to update the list. Open **Friend Requests** to accept or decline, or **Sent Requests** to cancel. Requests survive logout. Either player can remove a friendship by choosing the other player and confirming **Remove Friend**, even while the other player is offline. Choose **Refresh** to update the list. Vanished players appear offline to anyone who cannot see them.
+**Friends.** Each friend’s button shows their head, name and online status. Online friends appear first, just below the online and total counts. Choose **Send Friend Request…** below the list, then select an online player to send the request. The picker shows only eligible players. It skips vanished players, existing friends and pending requests in either direction. Choose **Refresh** to update the list. Open **Friend Requests** to accept or decline, or **Sent Requests** to cancel. Requests survive logout. Either player can remove a friendship by choosing the other player and confirming **Remove Friend**, even while the other player is offline. Vanished players appear offline to anyone who cannot see them.
+
+**Friend alerts.** Open **Settings → Friends Settings** to turn on **Friend Join Alerts** or **Friend Leave Alerts**. To hear only about friends, turn off the general **Join Messages** and **Leave Messages** under **Chat Settings → Notifications**. If both types are on, you see one message for each friend. Ignored players and pending requests do not trigger friend alerts. On a network, friends can be on any backend. Switching servers does not trigger a friend alert. Vanishing counts as leaving and reappearing counts as joining.
 
 Choose an online friend to **Send Message**, **Ask to Teleport to Them**, **Ask Them to Teleport to You**, **Invite to Group** or **View Stats**. You can type a private message directly in the menu. The invitation picker lists your groups that the friend hasn’t joined. Sending an invitation leaves your active group and chat channel unchanged. **Back** on a profile, invitation or message draft returns to that friend. The usual privacy, teleport confirmation and cooldown settings apply.
 
@@ -86,8 +98,9 @@ Each player can have 100 friends, 100 incoming requests and 100 outgoing request
 
 - **AFK Timeout** opens a slider from 1 to 60 minutes. Choose **Set Timeout** to save or **Use Server Default** to follow the server again. The **Automatic AFK Detection** switch takes precedence. Manual `/afk` still works with detection OFF. While AFK, you’re left out of the sleep percentage.
 - **Durability Warnings** start OFF. Turn them ON for a private warning when gear in either hand or worn armour reaches the selected percentage remaining. **Durability Threshold** lets you pick 1–50% or reset to 10%. A low item in the same slot won't repeat the warning every tick.
-- **Combat Timer** starts ON. PvP damage starts a countdown above the hotbar for both players. Each hit resets it. Wait for it to end before disconnecting or switching servers. Leaving early causes a normal death, even with the display OFF. If you enable coordinates, both appear together. Servers can disable combat logging or exempt individual players.
-- **Coordinates HUD** starts OFF. Turn it ON to show your block coordinates in the action bar. It shares that space with other action bar messages.
+- **Combat Timer** starts ON. PvP damage starts a countdown above the hotbar for both players. Each hit resets it. Teleports and linked server switches are blocked until it ends. A refusal shows the remaining seconds. Leaving early causes a normal death, even with the display OFF. If you enable coordinates, both appear together. Servers can disable combat logging or exempt individual players.
+- **HUD** settings start OFF. Choose coordinates, compass direction, biome and 24-hour world time independently. They share one line above the hotbar with the combat countdown. Personal Time leaves this clock unchanged.
+- **Hotbar Refill** and **Click to Sit** start OFF. Refill moves one matching stack from your main inventory when you use the last stackable item in your main hand. It preserves item data and skips creative mode. Right-click a nearby lower slab or stair with both hands empty to sit. You can still use `/sit` in place with Click to Sit off. Sneak to stand or bypass sitting.
 - **Personal Time** cycles through Server, Dawn, Noon, Sunset and Midnight. **Personal Weather** cycles through Server, Clear and Rain. Both start on Server. These change how the world looks to you. The actual day cycle, weather and other players' views stay unchanged. The visible effect depends on your dimension and biome.
 
 **Managing groups.** Open **Groups** and choose a group. The star marks the selected group. Browsing a different group leaves the selection alone. Use **Select Group** to change it. Members can invite players and leave. Under **Members**, choose a player to see the actions your role allows. Managers can remove regular members and revoke invitations. Owners can also ban or unban players, promote or demote managers, transfer ownership, rename the group or disband it.
@@ -104,6 +117,8 @@ Each player can have 100 friends, 100 incoming requests and 100 outgoing request
 
 Use `/moonbase settings text` to see your settings in chat. To keep using chat, run **`/moonbase settings textmode on`**. This saves your choice across sessions. Both `/moonbase settings` and travel confirmations then use chat. Type the command shown beside **Confirm** or click it to proceed. Use `/moonbase settings textmode off` to restore dialogs on supported clients. The pause menu remains available on clients that support it.
 
+A travel prompt repeats your command with a confirmation marker, for example `/moonbase:home !confirm camp` or `/moonbase:tpa !confirm Alex`. For a group home it adds `!confirm-<group-uuid>` after the name to keep the destination tied to that group. Use the exact command in the prompt. This preference is separate from the single-use [unsafe landing code](#homes-and-warps).
+
 All of the following work by typing commands, even when the server has disabled the native menu. Each player needs the relevant [permissions](permissions.md#settings-menu). Use full player names. Where a name is ambiguous, the chat buttons use the stored identifier.
 
 | Task | Commands |
@@ -115,20 +130,6 @@ All of the following work by typing commands, even when the server has disabled 
 | Save, rename, visit or delete a home | [`/homes`](#homes-and-warps), `/sethome camp`, `/renamehome camp base`, `/home base`, `/delhome base`, `/bed` |
 | Check stats and rankings | [`/profile [player]`](#activity), `/playtimetop [page]` or `/playtimetop <-today\|-week\|-month> [page]` |
 | Choose where to chat | [`/channel [channel]`](#chat-and-mail) |
-
-#### Friends by command
-
-| Command | Result |
-| --- | --- |
-| `/moonbase settings friends`, `/moonbase settings friends list [page]` | List accepted friends with online friends first. |
-| `/moonbase settings friends available [page]` | List eligible online players. |
-| `/moonbase settings friends request <player>` | Send a friend request. |
-| `/moonbase settings friends received [page]`, `/moonbase settings friends sent [page]` | Review incoming and outgoing requests. |
-| `/moonbase settings friends <accept\|decline\|cancel> <player>` | Answer an incoming request or cancel one you sent. |
-| `/moonbase settings friends view <player>` | Check a friend's status, last seen and available actions. Use `/msg`, `/mail send`, `/profile`, `/tpa`, `/tpahere` or the group invitation commands above. |
-| `/moonbase settings friends <trust\|untrust> <player>` | Allow or stop automatic visits from an accepted friend, even while they're offline. |
-| `/moonbase settings friends remove <player>` | Review the removal. Add `confirm` to remove the friendship and revoke both individual auto-accept grants. |
-| `/moonbase settings friends previous [page]`, `/moonbase settings friends forget <player>` | Review or forget previous contacts. Use `request` to send a new request. |
 
 #### Other chat panels
 
@@ -151,13 +152,17 @@ Use lower-case options. For example, `/moonbase settings visits friends` allows 
 | Syntax | Accepted values and effect |
 | --- | --- |
 | `/moonbase settings <dmtoggle\|invites\|visits\|summons> <anyone\|friends\|group\|both\|off\|on>` | Choose who may send private messages and mail, group invitations, visit requests or summons. `both` allows friends **or** anyone in a shared group. |
+| `/moonbase settings voiceautojoin <on\|off>` | Join voice at login and when you change your default group. Off by default. Requires access to `/group` and the [Plasmo Voice integration](configuration.md#optional-integrations). |
 | `/moonbase settings timeout <minutes\|reset>` | Set the automatic AFK timeout to 1–60 minutes or restore the server default. |
 | `/moonbase settings threshold <percent\|reset>` | Set the durability warning to 1–50 percent remaining or restore 10 percent. |
 | `/moonbase settings personaltime <server\|dawn\|noon\|sunset\|midnight>` | Choose the time you see. |
 | `/moonbase settings personalweather <server\|clear\|rain>` | Choose the weather you see. |
 | `/moonbase settings <tptoggle\|tpauto\|fullbright> <on\|off>` | `tptoggle` permits teleport requests, `tpauto` accepts requests automatically and `fullbright` gives client-side Night Vision. |
 | `/moonbase settings <friendrequests\|friendrequestalerts\|friendacceptalerts> <on\|off>` | Allow new friend requests, notify you of incoming requests or notify you when a request is accepted. |
+| `/moonbase settings <friendjoinalerts\|friendleavealerts> <on\|off>` | Get a chat alert when a friend joins or leaves the game. Both start off and work independently of general join and leave messages. |
 | `/moonbase settings combattimer <on\|off>` | Show or hide the PvP countdown above the hotbar. |
+| `/moonbase settings <direction\|biome\|clock> <on\|off>` | Toggle each additional HUD field. |
+| `/moonbase settings <refill\|sitting> <on\|off>` | Toggle Hotbar Refill or Click to Sit. |
 | `/moonbase settings <coordinates\|durability> <on\|off>` | Toggle the coordinates HUD or low durability warnings. |
 | `/moonbase settings <deathcoords\|powertooltoggle> <on\|off>` | Enable or disable private death coordinates or power tools. |
 | `/moonbase settings <tpconfirm\|autoafk> <on\|off>` | Set travel confirmation or automatic AFK detection. |
@@ -167,6 +172,27 @@ Use lower-case options. For example, `/moonbase settings visits friends` allows 
 | `/moonbase settings ignored [page]`, `/moonbase settings ignored remove <player>` | List or unblock an ignored player. |
 | `/moonbase settings trusted [page]`, `/moonbase settings trusted add <player>`, `/moonbase settings trusted remove <player>` | List individual auto-accept settings, add a visible player by exact name or remove an existing entry, including offline players. |
 | `/moonbase staff <vanish\|socialspy> <on\|off>` | Set the corresponding staff control explicitly. |
+
+## Friends by command
+
+Use `/friends` or choose **Friends** under **Chat & Social** in `/moonbase`. For example, run `/friend add Alex`. Alex can click **View requests** or type `/friends accept Sam` if your name is Sam. Once accepted, the friendship appears in both players’ lists and the pause menu. Manage requests and contacts here. To change request and alert preferences, use `/moonbase settings friends-settings`.
+
+Use `/friend` or `/moonbase friends` for the same actions as `/friends`. Use `/moonbase:friends` or `/moonbase:friend` if another plugin uses the short name. Type a full player name or click a button. Tab completion suggests eligible players for new requests and names from the relevant list for other actions.
+
+| Command | Result |
+| --- | --- |
+| `/friends`, `/friends list [page]` | Show online friends first, followed by offline friends. Click a name for actions. The buttons show incoming and outgoing request counts. |
+| `/friends online [page]` | Show only friends you can see online. |
+| `/friends available [page]` | Choose an eligible online player to add. |
+| `/friend add [player]`, `/friend request [player]` | Send a request or open the player picker if you omit the name. |
+| `/friends requests [page]`, `/friends received [page]` | Review incoming requests. |
+| `/friends sent [page]` | Review requests you sent. |
+| `/friend <accept\|decline> <player>`, `/friend cancel <player>` | Answer a request or cancel one you sent. Pending requests survive logout. |
+| `/friend view <player>` | Check status and available actions, including messaging, mail, stats, teleports, group invitations and last seen. |
+| `/friend <trust\|untrust> <player>` | Allow or stop automatic visits from an accepted friend, even while they’re offline. This applies to `/tpa` only. |
+| `/friend remove <player> [confirm]` | Review the removal. Add `confirm` to remove the friendship and revoke both individual auto-accept grants. |
+| `/friends previous [page]`, `/friend forget <player>` | Review or forget one-way contacts imported from older versions. Use `add` to send a new request. |
+| `/friends help` | Show the command options in chat. |
 
 ## Chat and mail
 
@@ -181,14 +207,28 @@ Use lower-case options. For example, `/moonbase settings visits friends` allows 
 | `/ignore <player>` | `/block` | Toggle ignoring a player. Use the Ignored panel to unblock offline. |
 | `/dmtoggle` | `/msgtoggle` | Toggle incoming private messages and mail. |
 | `/groupchat [message]` | `/gc`, `/pc` | Route ordinary chat to your selected group, or send just one message to it. |
+| `/alert <show\|countdown> <seconds> <colour> <outputs> <message>`, `/alert stop` | — | Replace or remove the current network alert. See below. |
 | `/broadcast <message>` | `/bc`, `/bcast`, `/shout` | Announce to the entire network or standalone server. |
 | `/serverbroadcast <server[,server...]> <message>` | `/sbc`, `/sbcast` | Velocity only. Comma-separated backend names, without spaces. Example `/sbc lobby,survival Restart in 5 minutes`. |
 | `/clearchat <channel>` | — | Push earlier chat out of view with blank lines. Use a public channel ID or alias. Global reaches everyone, server scope stays local. Exempt viewers keep history. |
 | `/socialspy [on\|off]` | `/spy` | Monitor eligible messages you would otherwise miss, including private and group chat. Requires staff access. |
 
+**Alerts.** Use `/alert countdown 300 red all Dragon fight` for a five-minute countdown or `/alert show 0 blue bar Welcome!` for a persistent bar. Seconds run from 1 to 86400, with 0 allowed for an indefinite **show**. Colours are blue, green, pink, purple, red, white and yellow. Outputs are `bar`, `chat`, `discord`, `bar,chat`, `bar,discord`, `chat,discord` and `all`. Standalone supports bar and chat. The bar updates live and appears for late joiners. Chat and Discord broadcast webhooks receive the initial notice once. Each new alert replaces the previous bar. Alerts do not execute commands.
+
 Velocity also handles `/minecraft:msg <player> <message>`, `/minecraft:tell <player> <message>`, `/minecraft:w <player> <message>` and `/minecraft:me <action>` through Moonbase. Use the exact player name. These follow the same private message and action checks. Standalone chat accepts up to 256 characters without control characters.
 
 Velocity registers `/<channel-id> [message]` and each configured alias like `/g`. The two defaults above can change. `/channel group *` uses each player's own selection. `/channel Crew *` only works for members of Crew. Standalone has fixed channels.
+
+Type `[ping]` to share your latency in milliseconds. It shows `N/A` before the first measurement. Emoji codes include `:rofl:`, `:sob:`, `:skull:`, `:heart:`, `:fire:`, `:joy:`, `:wave:` and `:+1:`. Unknown codes remain unchanged. Emoji appearance depends on your client font.
+
+<details>
+<summary>All emoji codes</summary>
+
+- Faces include `:rofl:`, `:joy:`, `:sob:`, `:smile:`, `:grin:`, `:laughing:`, `:cry:`, `:wink:`, `:thinking:`, `:sweat_smile:`, `:pleading_face:`, `:sunglasses:`, `:heart_eyes:`, `:rage:`, `:scream:`, `:clown:` and `:saluting_face:`.
+- Gestures include `:wave:`, `:clap:`, `:pray:`, `:ok_hand:`, `:thumbsup:`, `:+1:`, `:thumbsdown:`, `:-1:`, `:muscle:` and `:shrug:`.
+- Other reactions include `:skull:`, `:heart:`, `:broken_heart:`, `:fire:`, `:eyes:`, `:tada:`, `:sparkles:`, `:star:`, `:100:`, `:rocket:`, `:poop:`, `:check:` and `:x:`.
+
+</details>
 
 On Velocity, use `@Alex` to mention someone, `[item]` or `<item>` to show your held item and `[coords]` or `<coords>` to share your location with everyone reading the message. Tokens and limits depend on [chat settings](configuration.md#chat). Tab suggests visible names after the mention prefix. Clients older than 1.19.1 only get command suggestions. LibertyBans mutes, link permissions, ignores and player preferences can affect delivery.
 
@@ -222,7 +262,7 @@ Players can belong to 10 groups and own up to 3 of those. They receive chat from
 | `/group members [page]` | Browse members and pending invitations. Managers and owners see controls for eligible players. |
 | `/group settings` | Review your role and group access, manage new invitations, or leave. Owners can change access, rename, transfer, review bans or prepare to disband. |
 | `/group mine` | Lists your groups and roles. A star marks the selected group. |
-| `/group switch <name>` | Selects the group for management commands and `/gc`. Ordinary chat follows if you were chatting in a group. Local and global chat stay as they were. |
+| `/group switch <name>` | Selects the group for management commands and `/gc`. Ordinary chat follows if you were chatting in a group. Local and global chat stay as they were. Voice follows if **Auto-Join Group Voice** is on. |
 | `/channel <name>` | Selects a group by name and routes ordinary chat to it. Use `/gc` without a message to chat in the selected group. |
 | `/gc <message>` or `/group chat <message>` | Sends to the selected group. |
 | `/group send <name> <message>` | Sends one message to another group without switching. |
@@ -246,7 +286,11 @@ Players can belong to 10 groups and own up to 3 of those. They receive chat from
 
 On standalone servers, `/group status` also opens the overview and `/group chat` with no message selects group chat. On Velocity use `/group` and `/gc` respectively.
 
-Joining or selecting a chat group never connects you to voice. In **Groups**, **Join Group Voice** connects you immediately to the starred group. Open a different group's details to join its voice channel without switching text groups. The button appears when the voice integration is available and you are visible. You can also use the voice buttons in `/group` or the commands above. Leaving the group, being kicked or banned, disbanding, vanishing or disconnecting ends voice access. After reconnecting or leaving vanish, join voice again explicitly. With MariaDB, each proxy rechecks occupied channels every five seconds for membership changes made elsewhere.
+In **Groups**, **Join Group Voice** connects you immediately to the starred group. Open a different group's details to join its voice channel without switching text groups. The button appears when the voice integration is available and you are visible. You can also use the voice buttons in `/group` or the commands above. Leaving the group, being kicked or banned, disbanding, vanishing or disconnecting ends voice access. With MariaDB, each proxy rechecks occupied channels every five seconds for membership changes made elsewhere.
+
+**Auto-Join Group Voice** is off by default. Enable it under **Settings → Chat Settings** or with `/moonbase settings voiceautojoin on`. Moonbase joins your starred group’s voice channel at login. When you change your default group with **Select Group** or `/group switch <name>`, Moonbase moves you to its voice channel as soon as Plasmo Voice is connected.
+
+Use `/group voice leave` to stay out until you change your default group or log in again. Turn auto-join off to keep voice independent of chat. Switching between global, local and group chat leaves voice alone, even when you use `/channel <group>` to chat in a different group. Joining a group, sending a one-off message and switching servers also leave voice alone. Moonbase skips automatic joins while you are vanished and leaves unrelated Plasmo rooms alone.
 
 Passwords must be 4–64 characters with no whitespace or control characters. `--invite-only` is a literal creation flag in place of a password. A password check is limited to five attempts per player per minute across groups on each proxy or standalone server. An invitation still works. Use the exact group name for disband confirmation. Group home names follow the same rules as personal homes. Omitting a name selects `home` for saving and deletion too.
 
@@ -266,6 +310,7 @@ Losing the selected group clears the selection. Use `/group switch <name>` to ch
 | `/tpahere <player>` | — | Ask that player to teleport to you. |
 | `/tpaall [player]` | — | Ask eligible players to come to you, or to the named destination player on their behalf. One request cooldown covers the batch. |
 | `/tpaccept [player]` | `/tpyes` | Accept the newest pending request, or the one from that sender. |
+| `/tpunsafe <code>` | — | Confirm your own unsafe landing once. Use the four-digit code in the warning within 30 seconds, e.g. `/tpunsafe 4821`. |
 | `/tpdeny [player]` | `/tpno` | Decline the newest pending request, or the one from that sender. |
 | `/tpacancel [player]` | `/tpcancel` | Withdraw all your outgoing requests or only the one to that recipient. |
 | `/tptoggle [player] [on\|off]` | — | Allow (`on`) or block (`off`) incoming requests and ordinary direct teleports. Staff may change another player's setting. |
@@ -304,9 +349,9 @@ Coordinates are numbers within ±30,000,000. Use `~` for the current value or `~
 | `/delhome [name]` | `/remhome`, `/rmhome` | Delete a home and its shares. Defaults to `home`. |
 | `/renamehome <old> <new>` | — | Rename a saved home to an unused name and retain shares. |
 | `/sharehome [page]` | — | List outgoing shares. Use `/sharehome <home> <player>` to grant access by full online name on this backend. |
-| `/unsharehome <home> <player>` | — | Revoke by saved guest name or UUID, even offline. Use the Revoke button after a name change. |
+| `/unsharehome <home> <player>` | — | Revoke by saved guest name or UUID, even offline. Tab suggests guests for the selected home. Use the Revoke button after a name change. |
 | `/sharedhomes [page]` | — | List homes other players have shared with you. |
-| `/sharedhome <owner> <home>` | — | Visit a shared home by saved owner name or UUID and home name. The owner can be offline. |
+| `/sharedhome <owner> <home>` | — | Visit a shared home by saved owner name or UUID and home name. Tab suggests owners and then the homes each shared with you. The owner can be offline. |
 | `/warp [name] [player]` | — | Without a name, browse warps. With a name, go there or send the second player there, subject to opt-out. |
 | `/warps [page]` | — | List warps you can access. |
 | `/warpinfo <name>` | — | Show the warp's world, coordinates and facing. |
@@ -316,11 +361,13 @@ Coordinates are numbers within ±30,000,000. Use `~` for the current value or `~
 | `/setspawn` | — | Save your position as this server's spawn. |
 | `/bed` | — | Return to your bed or respawn location. |
 
-Staff may use `/homes <player>: [page]`, `/home <player>:<name>`, `/sethome <player>:<name>`, `/delhome <player>:<name>` or `/renamehome <player>:<old> <new>` for a visible online owner on this backend. Keep the colon attached, e.g. `/homes Alex: 2`. `/sethome Alex:camp` saves **your** position for Alex. Each command has a separate grant.
+Staff may use `/homes <player>: [page]`, `/home <player>:<name>`, `/sethome <player>:<name>`, `/delhome <player>:<name>` or `/renamehome <player>:<old> <new>` for a visible online owner on this backend. Keep the colon attached, e.g. `/homes Alex: 2`. Type the start of a player’s name and press Tab to complete the owner. After the colon, Tab lists saved homes for travel, deletion and renaming. `/sethome Alex:camp` saves **your** position for Alex. Each command has a separate grant.
 
 Shares follow player IDs through renames and home updates. A replacement after deletion needs a new grant.
 
-**Landing safety.** Accepted requests, personal, shared and group homes, and `/warp` check where the player will land. If the spot is in blocks, lava, fire, or a portal, outside the world border, or over a fall of more than three blocks, the player lands at the nearest safe spot or the teleport is refused. Creative and spectator players skip the check. Staff teleports go exactly where they are told.
+**Landing safety.** Accepted requests, personal, shared and group homes, and `/warp` check where the player will land. If the spot is in blocks, lava, fire, or a portal, outside the world border, or over a fall of more than three blocks, Moonbase looks for the nearest safe spot. Creative and spectator players skip the check. Direct staff teleports go exactly where they are told.
+
+When there is nowhere safe to land, only the player who would move can click **Teleport anyway** or type `/tpunsafe <code>` within 30 seconds. For `/tpa` this is the sender. For `/tpahere` this is the recipient, even with auto-accept. Ignoring the warning leaves you where you are. Confirming risks injury or death. The code works once for the original spot. If the destination moves, start a new trip. Warmups and cooldowns still apply.
 
 ## Activity
 
@@ -328,7 +375,7 @@ Shares follow player IDs through renames and home updates. A replacement after d
 | --- | --- | --- |
 | `/afk [on\|off]` | — | Set or toggle away status. The server default is five minutes. Change your timeout under **Settings → Gameplay Settings**. Movement, interaction, chat, other commands, switching servers or reconnecting clear it. Manual and automatic AFK both exclude you from the sleep percentage. AFK time still counts toward playtime. |
 | `/profile [player]` | — | Open your card or a known player's. Online cards show AFK status and available counters from the current backend, refreshed about every three seconds. Offline cards use the most recent saved public counters. |
-| `/playtime [player] [server]` | — | Show lifetime and per-server time plus UTC day, week and month totals. A server filter requires the player first, even for yourself. Example `/playtime Alex survival`. |
+| `/playtime [player] [server]` | — | Show lifetime and per-server time plus UTC day, week and month totals. A server filter requires the player first, even for yourself. Example `/playtime Alex survival`. Use `local` on standalone servers. |
 | `/playtimetop [server] [page]` | `/ptop` | Rank everyone and see your own rank. One number means a page. Substitute `-today`, `-week` or `-month` for the server to rank across the network, e.g. `/ptop -week 2`. |
 | `/seen <player>` | — | Look up a known player's current server or last public logout, with relative and local time. |
 | `/whois <player>` | — | Show presence or last logout plus lifetime playtime. |
@@ -337,6 +384,8 @@ Shares follow player IDs through renames and home updates. A replacement after d
 | `/near` | `/nearby` | List visible players in your world within the configured radius (default 200 blocks). |
 | `/getpos [player]` | `/coords`, `/position`, `/whereami`, `/getlocation`, `/getloc` | Show world, coordinates, yaw and pitch for yourself or one player here. |
 | `/depth` | `/height` | Show height relative to sea level. |
+| `/nethercoords [x z [overworld\|nether]]` | — | Convert your current X/Z or a pair of coordinates to the other dimension. The last argument overrides the **source** dimension. Overworld to Nether divides by eight, the reverse multiplies by eight. Results round down, including negatives. Y is unchanged. |
+| `/sit` | — | Sit where you stand. Sneak to stand up. |
 | `/compass` | `/direction` | Show your facing direction and bearing. |
 | `/serverinfo` | `/mem`, `/memory` | Show used and maximum JVM memory on this backend. |
 
@@ -386,6 +435,27 @@ Weeks start on Monday. Moonbase retains 31 UTC days of daily counters. Lifetime 
 `/sun [seconds]` selects clear skies. `/rain [seconds]` and `/storm [seconds]` both select rain. Time and weather affect the current world.
 
 Use a loaded dimension ID such as `minecraft:the_nether`, or a Paper world name. Shortcuts include `world`, `overworld` and `normal` for the Overworld, `nether`, `the_nether` and `world_nether` for the Nether, and `end`, `the_end` and `world_the_end` for the End.
+
+## Sign formatting
+
+Type formatting directly into a normal or hanging sign, on either side. Mix Minecraft `&` codes and MiniMessage on the same line. For example, `&a<b>Shop` makes **Shop** green and bold. Formatting appears when you finish editing. Each line starts fresh.
+
+For more room, look at an editable sign within reach and run `/sign` to open the side facing you. If you aren’t looking at a sign, you have 30 seconds to right-click one. Choose one line, enter the text and select a color or style. Choose both **Color** and **Gradient end** for a two-color gradient.
+
+The top of the editor shows the current line. Press **Preview** after each edit to refresh the formatted text and keep your draft and selections. The preview shows text styles only. Sign width, dye and glow can affect how it looks in the world. **Save** updates just that line. Clear the field and save to erase it. **Back** discards the draft. The dialog expires after two minutes.
+
+| Effect | Minecraft code | MiniMessage |
+| --- | --- | --- |
+| Named colors | `&0`–`&9`, `&a`–`&f` | `<gold>Town`, `<color:gold>Town` |
+| Hex color | `&#ff8800Sale` | `<#ff8800>Sale` |
+| Bold, italic, underline | `&l`, `&o`, `&n` | `<bold>`, `<italic>`, `<underlined>` |
+| Strikethrough, obfuscated | `&m`, `&k` | `<strikethrough>`, `<obfuscated>` |
+| Reset | `&r` | `<reset>` |
+| Gradient or rainbow | — | `<gradient:red:gold>Market`, `<rainbow>Open` |
+
+When you choose a line in `/sign`, the text field shows the formatting codes you have permission to use. For example, `&a<b>Shop` can reopen as `&a&lShop`. Change just `Shop` to `Store` to keep the green, bold text. Minecraft saves the styles, so the spelling can change. The editor restores matching two-color gradients and rainbows as tags. Other color patterns may appear as individual color codes.
+
+The vanilla editor still opens with plain text. Both editors preserve unchanged lines. The dialog accepts 256 characters including codes and warns you if the formatting is too long to show. Keep visible text short, especially on hanging signs. Waxed signs cannot be edited. See [sign permissions](permissions.md#sign-formatting).
 
 ## Inventory
 
@@ -474,16 +544,20 @@ These commands require the [Velocity Discord bot](configuration.md#discord). Lin
 | In Minecraft | Result |
 | --- | --- |
 | `/discord` | Check your link. Use the top-level command even if you found it through `/moonbase help discord`. |
-| `/discord link` | Generate a single-use code valid for five minutes. Stay online and visible on a backend linked to that Discord server. A new code replaces the old one. |
+| `/discord link` | Hover over **Link code** to read your code or click to copy it. It works once within five minutes. Stay online and visible on a backend linked to that Discord server. A new code replaces the old one. |
+| `/discord notifications <on\|off>` | Opt into private Discord copies of whispers, friend presence alerts you receive in game and new mail notices. Off by default. Unlinking clears consent. |
 | `/discord unlink` | Disconnect your account and cancel pending codes. |
 
 In Discord, select the slash command and fill its named options. Replies are private. The Discord server's routes limit the backends shown. Administrators can restrict each command by Discord role.
 
 | In Discord | Result |
 | --- | --- |
-| `/link code:<code>` | Paste the current code from Minecraft. Each account can have one link. |
+| `/link code:<code>` | Enter the eight characters from Minecraft. For example, `K7MP-9XRT`, `k7mp9xrt` and `K7MP 9XRT` all work. After five failed attempts in a minute, wait up to a minute before retrying. Each account can have one link. |
 | `/unlink` | Remove your own link. |
 | `/list [server:<name>]` | Show visible player names and counts on all linked backends or one, e.g. `/list server:survival`. |
+| `/seen [player:<name>]` | Show the current server or last public logout within this Discord server's routes. Omit the name for yourself. |
+| `/whisper player:<name> message:<text>` | Send a private message as your linked Minecraft player to an online player. |
+| `/mail player:<name> message:<text>` | Leave Minecraft mail as your linked player, including for offline recipients. |
 | `/status` | Check reachability and visible counts by backend. |
 | `/profile [player:<name>]` | Show a Minecraft player's public profile, availability and reported statistics. Omit the name to use your linked account. |
 | `/playtime [player:<name>]` | Show total and per-server playtime for the given name or your linked account. |

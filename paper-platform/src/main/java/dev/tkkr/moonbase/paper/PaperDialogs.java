@@ -52,7 +52,8 @@ final class PaperDialogs {
         var label = Component.text(input.get("label").getAsString());
         String key = input.get("key").getAsString();
         return switch (input.get("type").getAsString()) {
-            case "minecraft:text" -> DialogInput.text(key, 260, label, true, "", input.get("max_length").getAsInt(), null);
+            case "minecraft:text" -> DialogInput.text(key, 260, label, true,
+                    input.has("initial") ? input.get("initial").getAsString() : "", input.get("max_length").getAsInt(), null);
             case "minecraft:number_range" -> DialogInput.numberRange(key, label,
                     input.get("start").getAsFloat(), input.get("end").getAsFloat())
                     .width(260).initial(input.get("initial").getAsFloat()).step(input.get("step").getAsFloat()).build();

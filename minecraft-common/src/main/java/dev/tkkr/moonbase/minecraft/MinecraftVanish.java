@@ -202,12 +202,18 @@ public final class MinecraftVanish {
         if (notice == null) {
             return false;
         }
+        Set<UUID> notified = Set.of();
         if (notice.equals("joins") || notice.equals("leaves")) {
             if (dev.tkkr.moonbase.link.BackendLink.configured()) {
                 return false;
             }
             if (suppressed(message)) {
                 return true;
+            }
+            UUID id = subject(text);
+            if (id != null && text.getArgs()[0] instanceof Component display) {
+                String name = display.getStyle().getInsertion();
+                notified = MinecraftUtilities.friendPresence(id, name == null ? display.getString() : name, notice.equals("joins"));
             }
         }
         Set<UUID> named = hiddenNamed(message);
@@ -220,12 +226,12 @@ public final class MinecraftVanish {
         if (!named.isEmpty() && notice.equals("deaths")) {
             return true;
         }
-        if (named.isEmpty() && server.getPlayerList().getPlayers().stream().allMatch(p -> MinecraftUtilities.receives(p, notice))) {
+        if (notified.isEmpty() && named.isEmpty() && server.getPlayerList().getPlayers().stream().allMatch(p -> MinecraftUtilities.receives(p, notice))) {
             return false;
         }
         server.sendSystemMessage(message);
         for (ServerPlayer viewer : server.getPlayerList().getPlayers()) {
-            if (MinecraftUtilities.receives(viewer, notice) && canSeeAll(server, viewer, named)) {
+            if (!notified.contains(viewer.getUUID()) && MinecraftUtilities.receives(viewer, notice) && canSeeAll(server, viewer, named)) {
                 viewer.sendSystemMessage(message);
             }
         }
@@ -394,9 +400,10 @@ public final class MinecraftVanish {
     private static void announce(ServerPlayer player, Component message) {
         MinecraftServer server = player.level().getServer();
         server.sendSystemMessage(message);
+        boolean joined = message.getContents() instanceof TranslatableContents t && t.getKey().equals(JOINED);
+        var notified = MinecraftUtilities.friendPresence(player.getUUID(), player.getGameProfile().name(), joined);
         for (ServerPlayer viewer : server.getPlayerList().getPlayers()) {
-            if (viewer != player && MinecraftUtilities.receives(viewer,
-                    message.getContents() instanceof TranslatableContents t && t.getKey().equals(LEFT) ? "leaves" : "joins")) {
+            if (viewer != player && !notified.contains(viewer.getUUID()) && MinecraftUtilities.receives(viewer, joined ? "joins" : "leaves")) {
                 viewer.sendSystemMessage(message);
             }
         }

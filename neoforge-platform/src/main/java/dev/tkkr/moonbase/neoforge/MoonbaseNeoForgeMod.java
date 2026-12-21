@@ -12,6 +12,7 @@ import net.neoforged.neoforge.event.ServerChatEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.server.ServerStartingEvent;
 import net.neoforged.neoforge.event.server.ServerStoppingEvent;
+import net.minecraft.world.InteractionHand;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -34,7 +35,11 @@ public final class MoonbaseNeoForgeMod {
         MinecraftUtilities.start(event.getServer(), LOGGER, "neoforge",
                 id -> net.neoforged.fml.ModList.get().getModContainerById(id)
                         .map(mod -> mod.getModInfo().getVersion().toString()).orElse(null),
-                MoonbaseNeoForgeMod::modsOf, NeoForgeProxyPayload::sendAction);
+                MoonbaseNeoForgeMod::modsOf, NeoForgeProxyPayload::sendAction, (player, hit) -> {
+                    var click = net.neoforged.neoforge.common.CommonHooks.onRightClickBlock(
+                            player, InteractionHand.MAIN_HAND, hit.getBlockPos(), hit);
+                    return !click.isCanceled() && !click.getUseBlock().isFalse();
+                });
     }
 
     private void stop(ServerStoppingEvent event) {

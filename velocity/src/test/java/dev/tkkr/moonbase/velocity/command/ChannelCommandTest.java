@@ -147,6 +147,9 @@ class ChannelCommandTest {
         var target = fixture.target().id();
         fixture.repository().createGroup(target, "Builders", GroupVisibility.PRIVATE, "test-password").toCompletableFuture().join();
         fixture.states().load(target).toCompletableFuture().join();
+        assertEquals(List.of("group"), fixture.command().suggest(invocation(fixture.actor().player(), "channel", "gr")));
+        assertEquals(List.of(), fixture.command().suggest(invocation(fixture.actor().player(), "channel", "b")));
+        assertEquals(List.of("builders"), fixture.command().suggest(invocation(fixture.target().player(), "channel", "b")));
         fixture.command().execute(invocation(fixture.actor().player(), "channel", "group", "*"));
         assertEquals("global", fixture.states().activeChannel(fixture.actor().id()));
         assertEquals("Builders", fixture.states().activeDisplayName(target));

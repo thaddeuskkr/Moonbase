@@ -11,12 +11,14 @@ import dev.tkkr.moonbase.core.model.Coordinates;
 import dev.tkkr.moonbase.core.model.GroupVisibility;
 import dev.tkkr.moonbase.core.model.RouteKind;
 import dev.tkkr.moonbase.core.service.ChannelRegistry;
+import dev.tkkr.moonbase.core.service.Friendship;
 import dev.tkkr.moonbase.core.service.InMemorySocialRepository;
 import dev.tkkr.moonbase.velocity.Permissions;
 import dev.tkkr.moonbase.velocity.config.AppConfig;
 import dev.tkkr.moonbase.velocity.config.ConfigLoader;
 import dev.tkkr.moonbase.velocity.config.DiscordSettings;
 import dev.tkkr.moonbase.velocity.service.PlayerFormattingService;
+import dev.tkkr.moonbase.velocity.service.ResponseService;
 import dev.tkkr.moonbase.velocity.state.PlayerStateService;
 import dev.tkkr.moonbase.velocity.state.SocialSpyService;
 import net.kyori.adventure.sound.Sound;
@@ -92,7 +94,7 @@ class VelocityDeliveryServiceTest {
                         : permission.equals(Permissions.channelReceive("global"))
                                 || permission.equals(Permissions.channelReceive("builders")),
                 config.formats, config.notifications, config.mentions, config.itemLinks, config.coordinates,
-                new PlayerFormattingService(), states, new SocialSpyService(), 50, Duration.ofSeconds(30));
+                new PlayerFormattingService(), states, new SocialSpyService(), 50, Duration.ofSeconds(30), null);
         delivery.deliverDiscord(config.discord.talkback().get("123456789012345679"),
                 "<red>Alice", "<click:run_command:'/op Alice'>hello");
         assertEquals("[Discord] G <red>Alice » <click:run_command:'/op Alice'>hello",
@@ -221,7 +223,7 @@ class VelocityDeliveryServiceTest {
                     return permissions.contains(permission);
                 },
                 config.formats, config.notifications, config.mentions, config.itemLinks, config.coordinates,
-                new PlayerFormattingService(), states, spies, 50, Duration.ofSeconds(30));
+                new PlayerFormattingService(), states, spies, 50, Duration.ofSeconds(30), null);
 
         delivery.deliver(new ApprovedMessage(
                 UUID.randomUUID(), Instant.now(), RouteKind.CHANNEL,
@@ -271,7 +273,13 @@ class VelocityDeliveryServiceTest {
         VelocityDeliveryService delivery = new VelocityDeliveryService(
                 proxy, channels, (player, permission) -> permission.equals(Permissions.command("socialspy")),
                 config.formats, config.notifications, config.mentions, config.itemLinks, config.coordinates,
-                new PlayerFormattingService(), states, spies, 50, Duration.ofSeconds(30));
+                new PlayerFormattingService(), states, spies, 50, Duration.ofSeconds(30), null);
+        var notices = new ArrayList<UUID>();
+        delivery.onPrivateNotice((id, from, text) -> {
+            assertEquals(senderId, from);
+            assertTrue(text.contains("psst"));
+            notices.add(id);
+        });
         spies.set(recipientId, true);
         var conversations = delivery.conversations();
         java.util.function.Supplier<ApprovedMessage> direct = () -> new ApprovedMessage(
@@ -294,6 +302,16 @@ class VelocityDeliveryServiceTest {
 
         delivery.deliver(message);
 
+        delivery.deliver(message);
+        assertEquals(List.of(recipientId), notices);
+        var alerts = new ArrayList<ApprovedMessage>();
+        delivery.onAlert(alerts::add);
+        var alert = new ApprovedMessage(UUID.randomUUID(), Instant.now(), RouteKind.ALERT,
+                "alert", "Alert", "alert", ChannelScope.GLOBAL, senderId, "Alice", "survival",
+                "", "", "show 0 blue bar Test", Set.of(), null, Set.of());
+        delivery.deliver(alert);
+        delivery.deliver(alert);
+        assertEquals(List.of(alert), alerts);
         assertEquals(Optional.of(senderId), conversations.partner(recipientId));
         assertEquals(Optional.of(recipientId), conversations.partner(senderId));
         assertTrue(conversations.partner(spy.getUniqueId()).isEmpty());
@@ -323,7 +341,7 @@ class VelocityDeliveryServiceTest {
                 proxy, channels, (player, permission) -> player == bypassViewer
                         && permission.equals(Permissions.BYPASS_CHAT_CLEAR),
                 config.formats, config.notifications, config.mentions, config.itemLinks, config.coordinates,
-                new PlayerFormattingService(), null, null, 3, Duration.ofSeconds(30));
+                new PlayerFormattingService(), null, null, 3, Duration.ofSeconds(30), null);
 
         delivery.deliver(new ApprovedMessage(
                 UUID.randomUUID(), Instant.now(), RouteKind.CHAT_CLEAR,
@@ -362,7 +380,7 @@ class VelocityDeliveryServiceTest {
         AppConfig config = new AppConfig();
         var delivery = new VelocityDeliveryService(proxy, channels, (player, permission) -> true,
                 config.formats, config.notifications, config.mentions, config.itemLinks, config.coordinates,
-                new PlayerFormattingService(), states, spies, 50, Duration.ofSeconds(30));
+                new PlayerFormattingService(), states, spies, 50, Duration.ofSeconds(30), null);
 
         Runnable send = () -> delivery.deliver(new ApprovedMessage(UUID.randomUUID(), Instant.now(), RouteKind.GROUP,
                 group.id().toString(), group.name(), "group", ChannelScope.GLOBAL, owner,
@@ -432,6 +450,66 @@ class VelocityDeliveryServiceTest {
     }
 
     @Test
+    void friendAlertsReplaceGeneralNoticesAndSkipServerTransfers(@TempDir Path directory) throws Exception {
+        var local = new ArrayList<Component>();
+        var remote = new ArrayList<Component>();
+        Player here = recordingPlayer("lobby", local);
+        Player there = recordingPlayer("survival", remote);
+        var viewers = List.of(here, there);
+        var proxy = (ProxyServer) Proxy.newProxyInstance(ProxyServer.class.getClassLoader(),
+                new Class<?>[]{ProxyServer.class}, (ignored, method, args) -> method.getName().equals("getAllPlayers")
+                        ? viewers : defaultValue(method.getReturnType()));
+        var config = new ConfigLoader().load(directory);
+        var channels = new ChannelRegistry(config.channelDefinitions());
+        var repository = new InMemorySocialRepository();
+        var states = new PlayerStateService(repository, channels, config.defaultChannel, true);
+        UUID sender = UUID.randomUUID();
+        for (Player player : viewers) {
+            UUID id = player.getUniqueId();
+            repository.friendship(sender, id, Friendship.REQUEST).toCompletableFuture().join();
+            repository.friendship(id, sender, Friendship.ACCEPT).toCompletableFuture().join();
+            states.activate(id);
+            states.load(id).toCompletableFuture().join();
+            assertFalse(states.enabled(id, Friendship.JOIN_ALERTS));
+            states.setPreference(id, Friendship.JOIN_ALERTS, true).toCompletableFuture().join();
+            states.setPreference(id, "leaves", false).toCompletableFuture().join();
+        }
+        states.setPreference(there.getUniqueId(), "joins", false).toCompletableFuture().join();
+        states.setPreference(here.getUniqueId(), Friendship.LEAVE_ALERTS, true).toCompletableFuture().join();
+        var delivery = new VelocityDeliveryService(proxy, channels, (player, permission) -> true,
+                config.formats, config.notifications, config.mentions, config.itemLinks, config.coordinates,
+                new PlayerFormattingService(), states, new SocialSpyService(), 50, Duration.ofSeconds(30),
+                new ResponseService("", config.messages));
+        java.util.function.Supplier<ApprovedMessage> event = () -> new ApprovedMessage(UUID.randomUUID(), Instant.now(),
+                RouteKind.CHANNEL, "join", "join", "presence", ChannelScope.SERVER,
+                sender, "Alex", "lobby", "", "", "fallback", Set.of(), null, Set.of());
+        delivery.deliver(event.get().asGlobalJoinMessage());
+        delivery.deliver(event.get().asJoinMessage().asLocalPresenceCopy());
+        assertEquals(List.of("Your friend Alex joined the game."), local.stream().map(VelocityDeliveryServiceTest::plain).toList());
+        assertEquals(local, remote);
+        local.clear();
+        remote.clear();
+        delivery.deliver(event.get().asLeaveMessage());
+        delivery.deliver(event.get().asJoinMessage().asServerSwitchMessage());
+        assertTrue(local.isEmpty());
+        assertTrue(remote.isEmpty());
+        delivery.deliver(event.get().asGlobalLeaveMessage());
+        delivery.deliver(event.get().asLeaveMessage().asLocalPresenceCopy());
+        assertEquals(List.of("Your friend Alex left the game."), local.stream().map(VelocityDeliveryServiceTest::plain).toList());
+        assertTrue(remote.isEmpty());
+
+        // A different proxy can remove a friendship without updating the viewer's local preference cache.
+        repository.friendship(sender, here.getUniqueId(), Friendship.REMOVE).toCompletableFuture().join();
+        states.setIgnoring(there.getUniqueId(), sender, true).toCompletableFuture().join();
+        local.clear();
+        delivery.deliver(event.get().asGlobalJoinMessage());
+        delivery.deliver(event.get().asJoinMessage().asLocalPresenceCopy());
+        assertEquals(1, local.size());
+        assertFalse(plain(local.getFirst()).contains("Your friend"));
+        assertTrue(remote.isEmpty());
+    }
+
+    @Test
     void lifecycleFormatsRespectServerScopeWithoutDuplicateGlobalMessages() {
         UUID senderId = UUID.randomUUID();
         AtomicReference<Component> localReceived = new AtomicReference<>();
@@ -461,7 +539,7 @@ class VelocityDeliveryServiceTest {
                 proxy, channels, null, formats, notifications, new AppConfig.Mentions(),
                 new AppConfig.ItemLinks(), new AppConfig.Coordinates(),
                 new PlayerFormattingService(), new PlayerStateService(new InMemorySocialRepository(), channels, "global"), null, 50,
-                Duration.ofSeconds(30));
+                Duration.ofSeconds(30), null);
         ApprovedMessage message = new ApprovedMessage(
                 UUID.randomUUID(), Instant.now(), RouteKind.CHANNEL,
                 "join", "join", "presence", ChannelScope.SERVER,
@@ -652,7 +730,7 @@ class VelocityDeliveryServiceTest {
                 proxy, channels, null, formats, notifications, new AppConfig.Mentions(),
                 new AppConfig.ItemLinks(), new AppConfig.Coordinates(),
                 new PlayerFormattingService(), new PlayerStateService(new InMemorySocialRepository(), channels, "global"), null, 50,
-                Duration.ofSeconds(30));
+                Duration.ofSeconds(30), null);
 
         delivery.deliver(new ApprovedMessage(
                 UUID.randomUUID(), Instant.now(), RouteKind.CHANNEL,
@@ -735,7 +813,7 @@ class VelocityDeliveryServiceTest {
         VelocityDeliveryService delivery = new VelocityDeliveryService(
                 proxy, channels, null, formats, new AppConfig.Notifications(), mentions,
                 new AppConfig.ItemLinks(), coordinateConfig, new PlayerFormattingService(),
-                null, null, 50, Duration.ofSeconds(30));
+                null, null, 50, Duration.ofSeconds(30), null);
         ApprovedMessage message = new ApprovedMessage(
                 UUID.randomUUID(), Instant.now(), RouteKind.BROADCAST,
                 "broadcast", "Broadcast", "broadcast", ChannelScope.GLOBAL,
@@ -771,7 +849,7 @@ class VelocityDeliveryServiceTest {
                         "global", "Global", ChannelScope.GLOBAL,
                         "send", "receive", "bypass", List.of("g"), "<message>"))), null, formats, new AppConfig.Notifications(), mentions,
                 new AppConfig.ItemLinks(), new AppConfig.Coordinates(), new PlayerFormattingService(),
-                null, null, 50, Duration.ofSeconds(30));
+                null, null, 50, Duration.ofSeconds(30), null);
         ApprovedMessage message = new ApprovedMessage(
                 UUID.randomUUID(), Instant.now(), RouteKind.SERVER_BROADCAST,
                 "alpha,gamma", "Broadcast", "broadcast", ChannelScope.SERVER,
@@ -803,7 +881,7 @@ class VelocityDeliveryServiceTest {
                         "global", "Global", ChannelScope.GLOBAL,
                         "send", "receive", "bypass", List.of("g"), "<message>"))), null, formats, new AppConfig.Notifications(), mentions,
                 new AppConfig.ItemLinks(), new AppConfig.Coordinates(), new PlayerFormattingService(),
-                null, null, 50, Duration.ofSeconds(30));
+                null, null, 50, Duration.ofSeconds(30), null);
 
         delivery.deliver(new ApprovedMessage(
                 UUID.randomUUID(), Instant.now(), RouteKind.BROADCAST,
@@ -850,7 +928,7 @@ class VelocityDeliveryServiceTest {
         VelocityDeliveryService delivery = new VelocityDeliveryService(
                 proxy, channels, null, config.formats, config.notifications,
                 config.mentions, config.itemLinks, config.coordinates, new PlayerFormattingService(),
-                states, null, 50, Duration.ofSeconds(30));
+                states, null, 50, Duration.ofSeconds(30), null);
         delivery.deliver(new ApprovedMessage(
                 UUID.randomUUID(), Instant.now(), RouteKind.BROADCAST,
                 "broadcast", "Broadcast", "broadcast", ChannelScope.GLOBAL,
@@ -937,6 +1015,7 @@ class VelocityDeliveryServiceTest {
         return (Player) Proxy.newProxyInstance(
                 Player.class.getClassLoader(), new Class<?>[]{Player.class},
                 (ignored, method, arguments) -> switch (method.getName()) {
+                    case "isActive" -> true;
                     case "getUniqueId" -> playerId;
                     case "getCurrentServer" -> Optional.of(connection);
                     case "sendMessage" -> {

@@ -1,7 +1,9 @@
 package dev.tkkr.moonbase.utility;
 
 import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonPrimitive;
 
 import java.util.UUID;
 
@@ -76,10 +78,13 @@ public final class DialogPage {
     }
 
     DialogPage line(DialogIcon icon, String text) {
+        return component(icon == null ? new JsonPrimitive(text) : icon.before(literal(text)));
+    }
+
+    DialogPage component(JsonElement contents) {
         JsonObject line = new JsonObject();
         line.addProperty("type", "minecraft:plain_message");
-        if (icon == null) line.addProperty("contents", text);
-        else line.add("contents", icon.before(literal(text)));
+        line.add("contents", contents);
         line.addProperty("width", 310);
         body.add(line);
         return this;
@@ -141,7 +146,12 @@ public final class DialogPage {
     }
 
     DialogPage text(String key, String label, int length) {
+        return text(key, label, length, "");
+    }
+
+    DialogPage text(String key, String label, int length, String initial) {
         var input = input("text", key, label);
+        if (!initial.isEmpty()) input.addProperty("initial", initial);
         input.addProperty("max_length", length);
         input.addProperty("width", 260);
         return this;

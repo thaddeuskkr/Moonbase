@@ -108,7 +108,7 @@ Edit the `utilities` section of `config.yml` on Velocity for a linked network or
 | `teleport.cancel-on-move` | `true` | Cancel the warmup when the player walks away. Jumping in place and looking around are allowed |
 | `teleport.cooldown-seconds` | `0` | Wait between those teleports |
 | `teleport.back-on-death` | `true` | Let `/back` return to a death location for players with `moonbase.command.back.death` |
-| `teleport.safe-landing` | `true` | Check where accepted teleport requests, `/home`, and `/warp` land, and move players away from unsafe spots |
+| `teleport.safe-landing` | `true` | Look for safe landings for accepted requests, homes and warps. If none exists, the traveler can confirm once. Deny `moonbase.command.tpunsafe` to prevent overrides |
 | `teleport.safe-landing-radius` | `3` | How far, in blocks from 0 to 16, to look for a safe spot. `0` only accepts the destination itself |
 | `group-home-limit` | `2` | Homes per group on each backend, from 0 to 100. Zero disables group homes. Lowering the limit keeps existing locations. |
 | `homes.default-limit` | `3` | Homes each player can set |
@@ -124,7 +124,7 @@ Edit the `utilities` section of `config.yml` on Velocity for a linked network or
 | `motd-on-join` | `false` | Show the motd when a player joins the network or a standalone server |
 | `timezone` | `UTC` | Display zone for activity and mail. Use a zone ID such as `Asia/Singapore` or `America/New_York`. Daylight saving changes apply automatically. Playtime periods stay on UTC. |
 | `afk-seconds` | `300` | Default seconds of inactivity before automatic AFK, from 0 to 86400. Players can pick 1–60 minutes in Gameplay settings. Zero disables automatic detection and personal overrides, keeping manual `/afk` only. Add `afk` to `disabled-commands` to disable both. The `players_sleeping_percentage` rule excludes manual and automatic AFK players. With four players, one AFK and a 50% rule, two of the three active players must sleep. |
-| `combat-log-seconds` | `15` | Each PvP hit that deals health damage resets both players’ timers. Set 1–3600 seconds, or 0 to disable. Leaving the backend during the countdown causes a normal death under that world's inventory and drop rules. This includes server switches, kicks and lost connections. Stopping the backend clears timers. |
+| `combat-log-seconds` | `15` | Each PvP hit that deals health damage resets both players’ timers. Set 1–3600 seconds, or 0 to disable. Leaving the backend during the countdown causes a normal death under that world's inventory and drop rules. Teleports and linked server switches are refused with the time remaining. Kicks and lost connections still count as leaving. Stopping the backend clears timers. |
 | `playtime-top-page-size` | `10` | Players on each `/playtimetop` page, from 1 to 50 |
 | `mail.max-messages` | `50` | Letters one mailbox holds, from 1 to 500 |
 | `mail.max-per-sender` | `10` | Letters one mailbox holds from a single sender |
@@ -161,6 +161,8 @@ utilities:
   preferences-off: [sounds, leaves]
 ```
 
+Add `sign` to `utilities.disabled-commands` to disable both the `/sign` dialog and direct sign formatting. If only `utilities.settings-menu.enabled` is false, players can still type formatting in the normal sign editor. Grant [sign formatting permissions](permissions.md#sign-formatting) on the backend.
+
 ## Player settings menu
 
 The native menu is on by default. Its buttons send native Minecraft clicks, so using the menu does not require command execution prompts. Moonbase still checks command permissions and restrictions. Chat links continue to use commands. Set `utilities.settings-menu` on Velocity for a network, or in the standalone server's `config.yml`. This example names the pause button and main screen **tkMC Settings** and enables Quick Actions.
@@ -185,11 +187,13 @@ utilities:
 ```
 
 - Choose one or two columns. Reorder the list, change the text after `=`, or remove a section. Keep at least one button and use each ID once. Titles and labels are plain text up to 48 characters without commas. Short names fit best in two columns. Icons follow section IDs when you rename or reorder buttons. Player heads use the player’s UUID and can show a default skin if a skin is unavailable. No resource pack is needed. Upgrading updates the original bundled lists and title. Custom lists and titles are preserved. If your custom list still says `teleport=Teleport Settings`, change it to `teleport=Teleport`.
-- Moonbase adds **Settings** automatically, followed by **Change Channel** when the Chat section is configured. It groups preferences in the order of the configured sections. `chat` and `gameplay` appear only inside Settings. `teleport` and `friends` each provide a main menu action and a preferences submenu. Removing either section removes both entries. Restart the backends after changing the pause menu.
+- Moonbase adds **Settings** automatically, followed by **Change Channel** when the Chat section is configured. It groups preferences in the order of the configured sections. `chat` and `gameplay` appear only inside Settings. `teleport` and `friends` each provide a pause-menu action and a preferences submenu. The Friends action opens friend management separately from `/moonbase settings`, which keeps request and alert preferences. Removing either section removes its two menu entries. Restart the backends after changing the pause menu.
 - Set `quick-actions: true` to add the same menu to Quick Actions (default key **G**). **If your server publishes Server Links, set `server-links: true`** to keep them accessible. Minecraft stops adding them automatically once the pause menu has a custom entry. Both switches default to false.
 - Minecraft shows the configured title directly when there is one pause entry. With several entries it lists the menu under **Custom Options**. The pause screen is shared, so players may see a section they cannot use. The server checks access again when a player opens a section or submits a change. Removing a button leaves the underlying commands and permissions intact.
 - Use [settings menu permissions](permissions.md#settings-menu) to restrict access by player or group. These permissions apply to both the native menu and chat panel.
 - Set `enabled: false` for the clickable chat panel. Players can use `/moonbase settings text` for one visit or `/moonbase settings textmode on` to keep settings and travel confirmations in chat. See [commands without dialogs](commands.md#playing-without-dialogs).
+
+**Friend alerts.** Players can opt into join and leave alerts separately under **Settings → Friends Settings**. These personal alerts work across backends independently of the general `notifications` switches and `preferences-off`. Customize `backend.friend-join` and `backend.friend-leave` in `messages.yml` using `<player>` for the friend’s name. An alert replaces the ordinary message for that viewer. Backend transfers never trigger friend alerts.
 
 **Upgrading Friends.** Players who previously added each other remain friends. One-way entries appear privately under **Previous Contacts**. Players can request a friendship or forget the entry. The upgrade sends no requests and these entries grant no Friends-only access.
 
@@ -286,6 +290,7 @@ command-aliases:
 - `run` is the command. It runs as if the player typed it, with their permissions, so it can be a Moonbase command, another Velocity plugin's, or one on the player's server. `command-restrictions` still apply to it.
 - In `usage`, `<name>` is required, `[name]` is optional, `[name=value]` is optional with a default, and `...` reads the rest of the line, as in `<message...>`. Optional arguments come after required ones, and only the last argument can use `...`. `run` names each argument as `<name>`. Other text in angle brackets, such as MiniMessage tags, stays as written. A missing optional argument without a default is left out.
 - Without `usage`, whatever the player types after the alias goes on the end of `run`, so `/hub` runs `/server lobby`. The short form `name: 'command'` is the same as a mapping with only `run`.
+- Tab suggests visible online players for a parameter named `player`. When a parameter fills a player or chat argument in a Moonbase command, it can also offer player names or chat tokens. Defaults and passwords are never suggested.
 - `permission` is needed to see and use the alias. Without it, everyone can.
 - An alias can't use the name of a Moonbase command or chat channel, or run another alias. It also has a `/moonbase:<name>` name. A player who leaves out a required argument sees the usage line from the `alias-usage` key in the `backend` section of `messages.yml`.
 - A command run on a backend arrives unsigned, so an alias can't run a vanilla command that needs signed chat, such as `/say`, on a server that enforces secure profiles.
@@ -293,6 +298,10 @@ command-aliases:
 On standalone servers, `/moonbase reload` updates existing aliases. Restart the server to add or remove an alias. On Fabric, Forge, and NeoForge, an alias whose name another command already has is only available as `/moonbase:<name>`.
 
 Use 1–32 lower-case letters, digits, underscores or hyphens for the alias name. The expansion is a single command, up to 255 characters. Declare each parameter once and use it in `run`. The examples give `/devmail <message>`, `/visit <player> [home]` and `/hub`. The first requires mail access. The second also needs `moonbase.command.home.others`. The last assumes a proxy command and a server called lobby.
+
+## Live alerts
+
+Use [`/alert`](commands.md#chat-and-mail) with `moonbase.command.alert` to set the colour, duration, text and outputs. For Discord delivery enable `broadcasts: true` on each desired webhook route. Use matching jars across the network. The live bar clears on shutdown. On Velocity, an administrator or the proxy console can start a countdown with `alert countdown 120 purple all Tournament starts`. On standalone servers an operator can use `/alert countdown 120 purple bar,chat Tournament starts` in game. Use `/alert stop` to cancel.
 
 ## Announcements
 
@@ -342,7 +351,7 @@ channels:
 
 | Channel field | Meaning |
 | --- | --- |
-| `id`, `aliases` | Unique command names of 1–32 letters, digits, underscores or hyphens. Use lower case and avoid command conflicts. `aliases` can be `[]`. Hyphens become underscores in permission nodes. |
+| `id`, `aliases` | Unique command names of 1–32 letters, digits, underscores or hyphens. Use lower case. A channel ID or alias cannot replace a built-in command such as `friend`, `pt` or `moonbase`. The default channel labels `local`, `global`, `l` and `g` can be reassigned. `aliases` can be `[]`. Hyphens become underscores in permission nodes. |
 | `display-name` | Player-facing label used by menus and channel placeholders. |
 | `scope` | `GLOBAL` for the network or `SERVER` for the sender's backend. |
 | `format` | In-game MiniMessage template for ordinary messages. Keep `<message>` visible. |
@@ -564,11 +573,15 @@ Discord's `/list` replies privately with an embed showing the online total, play
 
 The bot remembers its message ID across restarts and replaces a deleted message. Moving or removing a route stops updates to the old message. Delete it manually if desired. Check the timestamp if the proxy itself is offline.
 
-See [Discord command syntax](commands.md#discord) for the full set of named options. The six keys accepted under `command-roles` are `list`, `status`, `profile`, `playtime`, `link` and `unlink`.
+See [Discord command syntax](commands.md#discord) for the full set of named options. The keys accepted under `command-roles` are `seen`, `whisper`, `mail`, `list`, `status`, `profile`, `playtime`, `link` and `unlink`.
 
-**Linking accounts.** On the proxy running the bot, grant `moonbase.command.discord`. Run `/discord link` in Minecraft, click **Copy code** and paste the code into `/link` in Discord within five minutes. Stay online and visible on a backend linked to that Discord server. Keep the code private. A new code invalidates the previous one. Each account can have only one link. In Minecraft, use `/discord` to check your link or `/discord unlink` to disconnect and cancel pending codes. Linking does not change roles or permissions.
+**Linking accounts.** On the proxy running the bot, grant `moonbase.command.discord`. Run `/discord link` in Minecraft. Hover over **Link code** to read it or click to copy it. Enter the eight characters in Discord’s `/link` within five minutes. Capitalization and the middle hyphen are optional. Each Discord account gets five failed attempts per minute. Stay online and visible on a backend linked to that Discord server. Keep the code private. A new code invalidates the previous one. Each account can have only one link. In Minecraft, use `/discord` to check your link or `/discord unlink` to disconnect and cancel pending codes. Linking does not change roles or permissions.
 
 Back up the bot proxy's private `discord.properties` alongside player data. It stores completed Minecraft UUID to Discord ID links and status message IDs locally, including on networks using MariaDB. Codes are held only in memory. Ability to link depends on control of the in-game identity. Use authenticated Minecraft accounts.
+
+**Private messages.** Use `/discord notifications on` in Minecraft to receive private bot messages for whispers, new mail and enabled friend presence alerts. The bot sends a mail notice without the letter body. Discord privacy settings may prevent delivery. Unlinking resets this preference. The bot handles only its own proxy’s local notifications.
+
+Discord `/whisper` and `/mail` require an account link and the corresponding `moonbase.command.message` or `moonbase.command.mail` permission. The sender and recipient must be on servers linked to this guild, using the last public server for offline accounts. Offline senders need a recorded LibertyBans address for mute checks. Whispers require a visible recipient online on the bot proxy. Chat limits, ignores, private message audiences and mailbox limits still apply. Discord `/seen` shows only public activity within the guild’s routes.
 
 **Slash command roles.** To restrict `/list`, set `command-roles` inside the existing `discord` section of `config.yml`. Copy role IDs with Discord Developer Mode enabled. Use the command name without the slash. The rule applies across Discord servers, so include allowed role IDs from each server.
 

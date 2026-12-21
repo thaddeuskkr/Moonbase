@@ -170,12 +170,7 @@ public final class ChannelCommand implements SimpleCommand {
             String prefix = arguments.length == 0
                     ? ""
                     : arguments[0].toLowerCase(Locale.ROOT);
-            Stream<String> names = invocation.source() instanceof Player player
-                    ? (invocation.source().hasPermission(Permissions.CHANNEL_OTHERS)
-                    ? allSelectableNames(player)
-                    : selectableNames(player).stream())
-                    : configuredNames();
-            return names.filter(channel -> channel.startsWith(prefix)).toList();
+            return selectableNames(invocation.source()).filter(channel -> channel.startsWith(prefix)).toList();
         }
         if (arguments.length == 2
                 && invocation.source().hasPermission(Permissions.CHANNEL_OTHERS)) {
@@ -249,22 +244,18 @@ public final class ChannelCommand implements SimpleCommand {
                 ResponseService.text("channel", channel)));
     }
 
-    private List<String> selectableNames(Player player) {
-        Stream<String> configured = channels.all().stream()
-                .filter(channel -> canUse(player, channel))
+    private Stream<String> selectableNames(CommandSource source) {
+        boolean others = source.hasPermission(Permissions.CHANNEL_OTHERS);
+        Stream<String> names = channels.all().stream()
+                .filter(channel -> others || !(source instanceof Player player) || canUse(player, channel))
                 .flatMap(channel -> Stream.concat(Stream.of(channel.id()), channel.aliases().stream()));
-        Stream<String> group = states.groups(player.getUniqueId()).stream().map(Group::normalizedName);
-        return Stream.concat(configured, group).toList();
-    }
-
-    private Stream<String> configuredNames() {
-        return channels.all().stream()
-                .flatMap(channel -> Stream.concat(Stream.of(channel.id()), channel.aliases().stream()));
-    }
-
-    private Stream<String> allSelectableNames(Player player) {
-        Stream<String> group = states.groups(player.getUniqueId()).stream().map(Group::normalizedName);
-        return Stream.concat(configuredNames(), group).distinct();
+        if (others || source instanceof Player player && states.group(player.getUniqueId()).isPresent()) {
+            names = Stream.concat(names, Stream.of("group"));
+        }
+        if (source instanceof Player player) {
+            names = Stream.concat(names, states.groups(player.getUniqueId()).stream().map(Group::normalizedName));
+        }
+        return names.distinct();
     }
 
     private Component channelButtons(Player player) {

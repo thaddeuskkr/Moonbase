@@ -10,5 +10,6 @@ public enum RouteKind {
      * A broadcast to the players on the servers {@link ApprovedMessage#targetServers()} names. Proxies that predate it
      * cannot read the route and drop the message instead of showing it network-wide.
      */
-    SERVER_BROADCAST
+    SERVER_BROADCAST,
+    ALERT
 }

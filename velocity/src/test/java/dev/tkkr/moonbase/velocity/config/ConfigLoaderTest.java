@@ -115,6 +115,18 @@ class ConfigLoaderTest {
     }
 
     @Test
+    void previousDiscordCodePromptsUpgradeToTheReadableCode() throws Exception {
+        for (String action : java.util.List.of("then use <white>/link</white> in Discord",
+                "then paste it into the Discord bot’s <white>/link</white> command")) {
+            Files.writeString(directory.resolve("messages.yml"), """
+                    discord:
+                      code: '<gray><click:copy_to_clipboard:"<code>"><hover:show_text:"Copy your one-time code"><green>[Copy code]</green></hover></click> %s within 5 minutes. Stay online and keep the code private.</gray>'
+                    """.formatted(action));
+            assertTrue(new ConfigLoader().load(directory).messages.templates().get("discord.code").contains("Hover to read"));
+        }
+    }
+
+    @Test
     void discordFormatsFollowChannelIdsAndOnlyMissingFieldsAreAdded() throws Exception {
         Path path = directory.resolve("config.yml");
         Files.writeString(path, """
@@ -635,6 +647,16 @@ class ConfigLoaderTest {
                 .contains("<click:run_command:\"/tpaccept <player>\">"));
         assertEquals("<gray>Custom deny.</gray>", config.messages.templates().get("backend.request-deny-hint"));
         assertTrue(Files.readString(messagesPath).contains("<gray>Custom deny.</gray>"));
+    }
+
+    @Test
+    void channelAliasesCannotReplaceRegisteredCommands() throws Exception {
+        var config = new ConfigLoader().load(directory);
+        for (String alias : java.util.List.of("moonbase", "friend", "pt", "sbc")) {
+            config.channels.getFirst().aliases = java.util.List.of(alias);
+            assertEquals("Configured channel conflicts with /" + alias,
+                    assertThrows(IllegalArgumentException.class, config::validate).getMessage());
+        }
     }
 
     @Test

@@ -11,6 +11,7 @@ import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.api.DedicatedServerModInitializer;
 import net.fabricmc.fabric.api.message.v1.ServerMessageEvents;
 import net.minecraft.network.chat.contents.TranslatableContents;
+import net.minecraft.world.InteractionHand;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -23,7 +24,9 @@ public final class MoonbaseFabricMod implements DedicatedServerModInitializer {
         ServerLifecycleEvents.SERVER_STARTING.register(server -> MinecraftUtilities.start(server, LOGGER, "fabric",
                 id -> net.fabricmc.loader.api.FabricLoader.getInstance().getModContainer(id)
                         .map(mod -> mod.getMetadata().getVersion().getFriendlyString()).orElse(null),
-                FabricModOwners::of, FabricSignedInput::send));
+                FabricModOwners::of, FabricSignedInput::send,
+                (player, hit) -> net.fabricmc.fabric.api.event.player.UseBlockCallback.EVENT.invoker()
+                        .interact(player, player.level(), InteractionHand.MAIN_HAND, hit) == net.minecraft.world.InteractionResult.PASS));
         ServerLifecycleEvents.SERVER_STOPPED.register(server -> MinecraftUtilities.stop());
         CommandRegistrationCallback.EVENT.register((dispatcher, registries, environment) -> MinecraftUtilities.register(dispatcher, FabricCommandChecks::wrap, FabricCommandChecks.arguments()));
         ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> {

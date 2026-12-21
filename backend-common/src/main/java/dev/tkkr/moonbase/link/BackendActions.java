@@ -27,13 +27,15 @@ public final class BackendActions {
 
     /**
      * {@link Type#TELEPORT_SAFE} moves the carrier to a player with the safe-landing check, and {@link Type#LANDING}
-     * asks the carrier's server whether the carrier stands somewhere safe to land.
+     * asks the carrier's server whether the carrier stands somewhere safe to land. A check with "check" returns
+     * "unsafe " and the encoded position on refusal. A retry supplies that position in place of "check".
+     * Local trips send an UNSAFE_LANDING notice to Velocity, which can return the code via CONFIRM_LANDING.
      */
     public enum Type {
-        TELEPORT, TELEPORT_SAFE, LANDING, TELEPORT_POSITION, TELEPORT_COORDINATES,
+        TELEPORT, TELEPORT_SAFE, LANDING, UNSAFE_LANDING, CONFIRM_LANDING, TELEPORT_POSITION, TELEPORT_COORDINATES,
         TELEPORT_OFFLINE, TELEPORT_PUBLIC_LOGOUT, TELEPORT_PRIVATE_LOGOUT, POSITION, PREVIOUS, BACK,
         TRAVEL_START, TRAVEL_CHECK, TRAVEL_DONE, VANISH, COMMAND, SIGNED_INPUT, SUCCESS, FAILURE, DEATH, ADVANCEMENT, PREFERENCES, MENU, GROUP_HOME, PRESENCE,
-        HELD_ITEM, POWERTOOL_ITEMS, POWERTOOL_USE, POWERTOOL_RUN, DIALOG, HOME_MENU, HOME_ACTION, DIALOG_CLICK
+        HELD_ITEM, POWERTOOL_ITEMS, POWERTOOL_USE, POWERTOOL_RUN, DIALOG, HOME_MENU, HOME_ACTION, DIALOG_CLICK, COMBAT_CHECK, GROUP_HOME_NAMES
     }
 
     public record Action(UUID request, Type type, String value) {
@@ -186,7 +188,7 @@ public final class BackendActions {
     }
 
     private static boolean notice(Type type) {
-        return type == Type.DEATH || type == Type.ADVANCEMENT || type == Type.PRESENCE || type == Type.POWERTOOL_USE
-                || type == Type.DIALOG_CLICK;
+        return type == Type.UNSAFE_LANDING || type == Type.DEATH || type == Type.ADVANCEMENT
+                || type == Type.PRESENCE || type == Type.POWERTOOL_USE || type == Type.DIALOG_CLICK;
     }
 }

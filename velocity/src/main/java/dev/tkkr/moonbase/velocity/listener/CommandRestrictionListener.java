@@ -67,6 +67,10 @@ public final class CommandRestrictionListener {
         };
     }
 
+    public boolean blocksMoonbase(Player player, String name) {
+        return restrictions.blocks("moonbase:" + name, List.of("moonbase"), node -> permission.test(player, node));
+    }
+
     public void reconfigure(CommandRestrictions restrictions) {
         this.restrictions = Objects.requireNonNull(restrictions, "restrictions");
     }

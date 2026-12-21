@@ -16,6 +16,11 @@ abstract class UtilityTeleportMixin {
     @Unique private Position moonbase$beforeTransition;
     @Unique private Position moonbase$beforeTeleport;
 
+    @Inject(method = {"teleportTo(DDD)V", "teleportRelative(DDD)V"}, at = @At("HEAD"), cancellable = true)
+    private void moonbase$combatTravel(CallbackInfo callback) {
+        if (MinecraftUtilities.combatBlocked((ServerPlayer) (Object) this)) callback.cancel();
+    }
+
     @Inject(method = "die", at = @At("TAIL"))
     private void moonbase$rememberDeathPosition(DamageSource source, CallbackInfo callback) {
         ServerPlayer player = (ServerPlayer) (Object) this;
@@ -25,8 +30,12 @@ abstract class UtilityTeleportMixin {
     }
 
     @Inject(method = "teleport(Lnet/minecraft/world/level/portal/TeleportTransition;)Lnet/minecraft/server/level/ServerPlayer;",
-            at = @At("HEAD"))
+            at = @At("HEAD"), cancellable = true)
     private void moonbase$beforeTransition(CallbackInfoReturnable<ServerPlayer> callback) {
+        if (MinecraftUtilities.combatBlocked((ServerPlayer) (Object) this)) {
+            callback.setReturnValue(null);
+            return;
+        }
         moonbase$beforeTransition = MinecraftUtilities.capturePosition((ServerPlayer) (Object) this);
     }
 
@@ -39,8 +48,12 @@ abstract class UtilityTeleportMixin {
         moonbase$beforeTransition = null;
     }
 
-    @Inject(method = "teleportTo(Lnet/minecraft/server/level/ServerLevel;DDDLjava/util/Set;FFZ)Z", at = @At("HEAD"))
+    @Inject(method = "teleportTo(Lnet/minecraft/server/level/ServerLevel;DDDLjava/util/Set;FFZ)Z", at = @At("HEAD"), cancellable = true)
     private void moonbase$beforeTeleport(CallbackInfoReturnable<Boolean> callback) {
+        if (MinecraftUtilities.combatBlocked((ServerPlayer) (Object) this)) {
+            callback.setReturnValue(false);
+            return;
+        }
         moonbase$beforeTeleport = MinecraftUtilities.capturePosition((ServerPlayer) (Object) this);
     }
 

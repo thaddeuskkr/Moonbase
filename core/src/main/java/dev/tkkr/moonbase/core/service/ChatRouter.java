@@ -88,7 +88,16 @@ public final class ChatRouter {
             String recipientName,
             String content
     ) {
-        RouteDecision invalid = validate(sender, content);
+        if (!chatState.ready(sender.playerId())) {
+            return CompletableFuture.completedFuture(new RouteDecision.Denied(DenialReason.NOT_READY, ""));
+        }
+        return routeLinkedDirect(sender, recipientId, recipientName, content);
+    }
+
+    /** A verified account can send while offline. Direct routing needs only the recipient's social state. */
+    public CompletionStage<RouteDecision> routeLinkedDirect(SenderContext sender, UUID recipientId, String recipientName,
+                                                             String content) {
+        RouteDecision invalid = validateContent(content);
         if (invalid != null) {
             return CompletableFuture.completedFuture(invalid);
         }
@@ -164,6 +173,10 @@ public final class ChatRouter {
         if (!chatState.ready(sender.playerId())) {
             return new RouteDecision.Denied(DenialReason.NOT_READY, "");
         }
+        return validateContent(content);
+    }
+
+    private RouteDecision validateContent(String content) {
         if (content == null || content.isBlank() || content.length() > policy.maxMessageLength()) {
             return new RouteDecision.Denied(DenialReason.INVALID_MESSAGE, "");
         }

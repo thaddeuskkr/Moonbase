@@ -93,6 +93,7 @@ class NetworkMessageServiceTest {
         assertEquals(ChannelScope.SERVER, localJoin.channelScope());
         assertEquals("lobby", localJoin.senderServerId());
         org.junit.jupiter.api.Assertions.assertTrue(localJoin.hasJoinMarker());
+        org.junit.jupiter.api.Assertions.assertTrue(localJoin.hasLocalPresenceCopyMarker());
         org.junit.jupiter.api.Assertions.assertFalse(localJoin.hasServerSwitchMarker());
         assertEquals("Broadcaster joined the server.", localJoin.content());
 
@@ -104,6 +105,7 @@ class NetworkMessageServiceTest {
         assertEquals("Broadcaster left the network.", globalLeave.content());
         assertEquals("survival", localLeave.senderServerId());
         org.junit.jupiter.api.Assertions.assertTrue(localLeave.hasLeaveMarker());
+        org.junit.jupiter.api.Assertions.assertTrue(localLeave.hasLocalPresenceCopyMarker());
         org.junit.jupiter.api.Assertions.assertFalse(localLeave.hasServerSwitchMarker());
         assertEquals("Broadcaster left the server.", localLeave.content());
 
@@ -117,10 +119,12 @@ class NetworkMessageServiceTest {
         assertEquals(ChannelScope.SERVER, switchLeave.channelScope());
         assertEquals("survival", switchLeave.senderServerId());
         org.junit.jupiter.api.Assertions.assertTrue(switchLeave.hasLeaveMarker());
+        org.junit.jupiter.api.Assertions.assertFalse(switchLeave.hasLocalPresenceCopyMarker());
         org.junit.jupiter.api.Assertions.assertFalse(switchLeave.hasServerSwitchMarker());
         assertEquals(ChannelScope.SERVER, switchJoin.channelScope());
         assertEquals("minigames", switchJoin.senderServerId());
         org.junit.jupiter.api.Assertions.assertTrue(switchJoin.hasJoinMarker());
+        org.junit.jupiter.api.Assertions.assertFalse(switchJoin.hasLocalPresenceCopyMarker());
         org.junit.jupiter.api.Assertions.assertFalse(switchJoin.hasServerSwitchMarker());
         assertEquals(RouteKind.CHANNEL, switchSummary.routeKind());
         assertEquals(ChannelScope.SERVER, switchSummary.channelScope());

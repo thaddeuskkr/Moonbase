@@ -63,5 +63,7 @@ tasks {
 
 sourceSets.main {
     java.srcDir(rootProject.file("backend-common/src/main/java"))
+    java.srcDir(rootProject.file("format/src/main/java"))
+    java.srcDir(rootProject.file("backend-common/src/adventure/java"))
     java.srcDir(rootProject.file("core/src/main/java"))
 }

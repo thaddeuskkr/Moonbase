@@ -1,9 +1,7 @@
 package dev.tkkr.moonbase.utility;
 
 import com.mojang.brigadier.Command;
-import com.mojang.brigadier.arguments.ArgumentType;
 import com.mojang.brigadier.builder.ArgumentBuilder;
-import com.mojang.brigadier.builder.RequiredArgumentBuilder;
 
 import java.util.ArrayList;
 import java.util.Collection;
@@ -243,29 +241,37 @@ public final class CommandAliases {
         return aliases.isEmpty();
     }
 
-    /**
-     * Adds the argument nodes for {@code alias} under its command literal. Every argument but the last reads one word
-     * with {@code word}; the last reads the rest of the line with {@code greedy}, so extra words reach
-     * {@link Alias#expand} and get the usage message. Every node runs {@code executor}, which reads the typed text with
-     * {@link CommandTree#rest}.
-     */
-    public static <S> void attach(ArgumentBuilder<S, ?> literal, Alias alias, ArgumentType<?> word,
-                                  ArgumentType<?> greedy, Command<S> executor) {
-        List<String> names = alias.parameters() == null ? List.of("arguments")
-                : alias.parameters().stream().map(parameter -> parameter.name() + (parameter.rest() ? "..." : ""))
-                .toList();
-        RequiredArgumentBuilder<S, ?> next = null;
-        for (int index = names.size() - 1; index >= 0; index--) {
-            RequiredArgumentBuilder<S, ?> node = RequiredArgumentBuilder.<S, Object>argument(names.get(index),
-                    cast(index == names.size() - 1 ? greedy : word)).executes(executor);
-            if (next != null) {
-                node.then(next);
+    /** Keep operator-supplied field labels and the original, unexpanded text for execution. */
+    public static <S> void attach(ArgumentBuilder<S, ?> literal, Alias alias, CommandTree.Arguments<S> arguments,
+                                  Command<S> executor, java.util.function.BiFunction<S, String, List<String>> players) {
+        var slots = alias.parameters() == null ? List.of(CommandSyntax.Slot.of("arguments", CommandSyntax.Kind.TEXT))
+                : alias.parameters().stream().map(parameter -> CommandSyntax.Slot.of(
+                        parameter.name() + (parameter.rest() ? "..." : ""), CommandSyntax.Kind.VALUE)).toList();
+        var template = List.of(alias.run().split("\\s+"));
+        String target = root(template.getFirst());
+        var chain = CommandTree.chain(slots, 0, arguments, (source, typed, partial) -> {
+            List<String> prefix = template.subList(1, template.size());
+            if (alias.parameters() == null) {
+                prefix = new ArrayList<>(prefix);
+                prefix.addAll(typed);
+            } else {
+                int index = Math.min(typed.size(), slots.size() - 1);
+                var parameter = alias.parameters().get(index);
+                if (index < typed.size() && !parameter.rest()) return List.of();
+                if (parameter.name().equalsIgnoreCase("player")) return players.apply(source, partial);
+                int position = prefix.indexOf("<" + parameter.name() + ">");
+                if (position < 0) return List.of();
+                prefix = prefix.subList(0, position);
             }
-            next = node;
-        }
-        if (next != null) {
-            literal.then(next);
-        }
+            // Only infer public argument types from a fixed Moonbase command. Never suggest a configured
+            // default, a password, or the expansion itself.
+            if (!RESERVED.contains(target)) return List.of();
+            var slot = CommandSyntax.slot(target, prefix);
+            if (slot == null) return List.of();
+            if (slot.kind() == CommandSyntax.Kind.PLAYER) return players.apply(source, partial);
+            return slot.chat() ? ChatTokens.suggestions(partial) : List.of();
+        }, (context, ignored) -> executor.run(context));
+        if (chain != null) literal.then(chain);
     }
 
     /**
@@ -290,11 +296,6 @@ public final class CommandAliases {
         } else {
             dispatch.accept(command.get());
         }
-    }
-
-    @SuppressWarnings("unchecked")
-    private static ArgumentType<Object> cast(ArgumentType<?> type) {
-        return (ArgumentType<Object>) type;
     }
 
     /** The command an alias runs, lowercase and without a {@code moonbase:} namespace. */

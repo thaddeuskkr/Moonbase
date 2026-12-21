@@ -30,6 +30,7 @@ import dev.tkkr.moonbase.velocity.config.ConfigLoader;
 import dev.tkkr.moonbase.velocity.config.ConfigReloadResult;
 import dev.tkkr.moonbase.velocity.delivery.VelocityDeliveryService;
 import dev.tkkr.moonbase.velocity.discord.DiscordIntegration;
+import dev.tkkr.moonbase.velocity.discord.DiscordMessages;
 import dev.tkkr.moonbase.velocity.integration.ChatWarningSuppression;
 import dev.tkkr.moonbase.velocity.integration.PlasmoVoiceVanishIntegration;
 import dev.tkkr.moonbase.velocity.integration.TabVanishIntegration;
@@ -280,10 +281,17 @@ public final class MoonbasePlugin {
                     proxy, channels, access::hasPermission, config.formats, config.notifications,
                     config.mentions, config.itemLinks, config.coordinates,
                     formatting, states, spies, config.chat.clearLines,
-                    java.time.Duration.ofMillis(config.chat.maxDeliveryAgeMillis));
+                    java.time.Duration.ofMillis(config.chat.maxDeliveryAgeMillis), responses);
             registerRuntimeListener(delivery);
             globalChatFlush = proxy.getScheduler().buildTask(this, delivery::flushGlobalChat)
                     .repeat(java.time.Duration.ofMillis(100)).schedule();
+            announcements = new AnnouncementService(proxy, this, logger,
+                    (viewer, target) -> networkUtilities == null || networkUtilities.canSee(viewer, target),
+                    config.announcements.settings());
+            delivery.onAlert(message -> {
+                var service = announcements;
+                if (service != null) service.alert(message, responses);
+            });
             transport.start(delivery::deliver);
 
             ConversationTracker conversations = delivery.conversations();
@@ -362,13 +370,13 @@ public final class MoonbasePlugin {
                     target -> networkUtilities != null && networkUtilities.hidden(target), logger, config, networkUtilities);
             activityStore = null;
             registerRuntimeListener(networkActivity);
-            announcements = new AnnouncementService(proxy, this, logger,
-                    (viewer, target) -> networkUtilities == null || networkUtilities.canSee(viewer, target),
-                    config.announcements.settings());
+            commandRestrictions = new CommandRestrictionListener(CommandRestrictionListener.owners(proxy),
+                    access::hasPermission, config.commandRestrictions.settings());
             PlayerLifecycleListener lifecycle = new PlayerLifecycleListener(
                     this, proxy, logger, states, conversations, spies, chat,
                     networkMessages, responses, player -> networkUtilities != null && networkUtilities.hidden(player));
-            lifecycle.onVoiceDisconnect(voice::disconnect);
+            lifecycle.groupVoice(voice, player -> access.hasPermission(player, Permissions.command("group"))
+                    && !commandRestrictions.blocksMoonbase(player, "group"));
             registerRuntimeListener(lifecycle);
             if (networkUtilities != null) {
                 MentionCompletions completions = mentionCompletions;
@@ -380,8 +388,6 @@ public final class MoonbasePlugin {
             }
             registerRuntimeListener(new VanillaCommandBypassListener(
                     proxy, chat, states, responses));
-            commandRestrictions = new CommandRestrictionListener(CommandRestrictionListener.owners(proxy),
-                    access::hasPermission, config.commandRestrictions.settings());
             registerRuntimeListener(commandRestrictions);
             proxy.getAllPlayers().forEach(lifecycle::loadExisting);
             proxy.getAllPlayers().forEach(mentionCompletions::loadExisting);
@@ -397,6 +403,10 @@ public final class MoonbasePlugin {
             configureChatWarningSuppression(config.chat.suppressUnsecuredChatWarning);
             discord = new DiscordIntegration(proxy, delivery, player -> networkUtilities != null && networkUtilities.hidden(player),
                     logger, dataDirectory, responses, activity, networkUtilities);
+            discord.messaging(new DiscordMessages(access::linkedSender, chat, mail,
+                    config.commandRestrictions.settings()));
+            delivery.onPrivateNotice(discord::notifyPlayer);
+            mail.onDelivery(discord::notifyPlayer);
             discord.configure(config.discord);
             chat.onPublished(discord::observer);
             networkMessages.onBroadcast(discord::observer);
@@ -500,6 +510,8 @@ public final class MoonbasePlugin {
                     networkUtilities.syncPreferences(id);
                 }
             });
+            discord.messaging(new DiscordMessages(access::linkedSender, chat, mail,
+                    config.commandRestrictions.settings()));
             discord.configure(config.discord);
             CompletionStage<Void> repairs = states.reconfigure(
                     replacementChannels, config.defaultChannel);

@@ -4,7 +4,7 @@
 
 Use this guide to build roles. Start with a non-operator test account and grant only the actions it needs. In particular, broad wildcards can enable automatic vanish, private group access, social spy, mass inventory changes and permission bypasses.
 
-[Defaults](#defaults) · [Chat](#chat-and-groups) · [Travel](#travel) · [Activity](#activity-and-information) · [Gameplay](#gameplay) · [Inventory](#inventory) · [Staff](#staff-and-diagnostics) · [Target permissions](#target-permissions) · [Exceptions](#exceptions-and-bypasses) · [Formatting](#chat-formatting) · [Placeholders](#external-placeholders) · [Paper](#paper-and-purpur-vanilla-permissions) · [Fabric](#fabric-vanilla-permissions)
+[Defaults](#defaults) · [Chat](#chat-and-groups) · [Travel](#travel) · [Activity](#activity-and-information) · [Gameplay](#gameplay) · [Signs](#sign-formatting) · [Inventory](#inventory) · [Staff](#staff-and-diagnostics) · [Target permissions](#target-permissions) · [Exceptions](#exceptions-and-bypasses) · [Formatting](#chat-formatting) · [Placeholders](#external-placeholders) · [Paper](#paper-and-purpur-vanilla-permissions) · [Fabric](#fabric-vanilla-permissions)
 
 ## Defaults
 
@@ -61,6 +61,7 @@ For a support role, add `moonbase.command.doctor` and `moonbase.command.network`
 | `moonbase.command.mail` | Velocity | Standalone public | Read, send and clear your own mail and receive login reminders. |
 | `moonbase.command.group` | Velocity | Standalone public | Use `/group`, manage invitations and memberships, send through `/group chat` or `send`, use group voice and homes within your role. |
 | `moonbase.command.groupchat` | Velocity | Standalone public | Use `/groupchat` or `/gc` to switch or send to the selected group. |
+| `moonbase.command.alert` | Velocity | Restricted | Start, replace or stop network alerts. |
 | `moonbase.command.broadcast` | Velocity | Restricted | Send a server-wide or network-wide announcement. |
 | `moonbase.command.serverbroadcast` | Velocity | Restricted | Broadcast to named backends. Velocity only. |
 | `moonbase.command.clearchat` | Velocity | Restricted | Clear a configured channel's chat display within its scope. |
@@ -102,6 +103,7 @@ There are no separate group owner, manager, invitation, tag or voice grants. Mem
 | `moonbase.command.tpahere` | Velocity | Public | Ask a player to visit you. |
 | `moonbase.command.tpaall` | Velocity | Restricted | Invite all eligible players to you. |
 | `moonbase.command.tpaccept` | Velocity | Public | Accept an incoming request. |
+| `moonbase.command.tpunsafe` | Velocity | Public | Confirm your own unsafe landing once within 30 seconds of the warning. |
 | `moonbase.command.tpdeny` | Velocity | Public | Reject an incoming request. |
 | `moonbase.command.tpacancel` | Velocity | Public | Withdraw outgoing requests. |
 | `moonbase.command.tpauto` | Velocity | Public | Set global and per-friend teleport auto-accept. |
@@ -175,6 +177,9 @@ There are no separate group owner, manager, invitation, tag or voice grants. Mem
 | `moonbase.command.near` | Backend | Public | List nearby visible players. |
 | `moonbase.command.getpos` | Backend | Public | See your coordinates and facing. |
 | `moonbase.command.depth` | Backend | Public | Check height relative to sea level. |
+| `moonbase.command.nethercoords` | Backend | Public | Convert Overworld and Nether coordinates. |
+| `moonbase.command.sign` | Backend | Restricted | Open the [sign editor](#sign-formatting) for the sign in sight or the next sign you right-click. |
+| `moonbase.command.sit` | Backend | Public | Sit in place or use Click to Sit. |
 | `moonbase.command.compass` | Backend | Public | Read your direction and bearing. |
 | `moonbase.command.serverinfo` | Backend | Restricted | Inspect backend memory use. |
 
@@ -192,17 +197,19 @@ All nine menu permissions are **on by default**. On a linked network set them on
 | --- | --- |
 | `moonbase.settings` | Personal settings, including native pages, the chat panel and direct `/moonbase settings` changes |
 | `moonbase.settings.homes` | Homes and home management |
-| `moonbase.settings.friends` | Friends, friend requests and their notification preferences |
+| `moonbase.settings.friends` | The Friends menu, [`/friends` and `/friend`](commands.md#friends-by-command), friend requests, and request, acceptance, join and leave alerts |
 | `moonbase.settings.groups` | Groups, membership and group invitations from a friend’s page |
-| `moonbase.settings.chat` | Chat preferences, group subscriptions, notifications, ignored players, and messaging or mailing friends |
+| `moonbase.settings.chat` | Chat preferences, group voice auto-join (also requires `moonbase.command.group`), group subscriptions, notifications, ignored players, and messaging or mailing friends |
 | `moonbase.settings.teleport` | Teleport player list, requests, teleport preferences and per-friend auto-accept |
 | `moonbase.settings.gameplay` | Gameplay preferences and sliders |
 | `moonbase.settings.stats` | Player Stats and View Stats on a friend’s page |
 | `moonbase.settings.leaderboards` | Leaderboards (the `leaders` button in YAML) |
 
-Denying a section leaves its commands and saved preferences intact. For example, deny `moonbase.settings.homes` to restrict the menu while keeping `/home` and `/sethome` available to players with those command permissions. Travel confirmations for typed commands and the separate `/moonbase staff` panel keep their own checks. The shared pause menu can still display restricted buttons. The personalized menu hides them and the server checks access again on click.
+Both `moonbase.settings` and `moonbase.settings.friends` are required for [friend management](commands.md#friends-by-command) through `/friends`, `/friend`, `/moonbase friends` and the pause-menu Friends button. The same grants control request and alert preferences under `/moonbase settings friends-settings`.
 
-`/moonbase settings` checks the command behind each control. For example, per-friend auto-accept uses `tpauto`, invitations and group delivery use `group` and unblocking uses `ignore`. Notification switches depend on enabled features. Subscriptions require receive access. Players with Friends access can send and answer requests through the menu or `/moonbase settings friends`. The `textmode` command requires only the parent settings permission. The `invite` player list checks the Groups section and `group`, even for an inactive group. Both players must be visible to one another to send a friend request. Online friend actions require the corresponding menu section and permission. Messaging uses `message`, asking to teleport to them uses `tpa`, asking them to teleport to you uses `tpahere`, invitations use `group` and stats use `profile`. Group password and listing controls require group ownership. Offline friend actions check `mail`, `profile` and `seen` separately. Private death coordinates and the coordinates HUD require `getpos` and power tools use `powertooltoggle`. Direction and travel confirmation settings require `tptoggle`, automatic detection and the timeout slider require `afk`, stats use `profile` and leaderboards use `playtimetop`. The current backend checks `homes` and each individual home action. **Teleport to Bed** requires `moonbase.command.bed`.
+Denying a section preserves saved preferences and access to independently permissioned commands. For example, deny `moonbase.settings.homes` to restrict the menu while keeping `/home` and `/sethome` available to players with those command permissions. Travel confirmations for typed commands and the separate `/moonbase staff` panel keep their own checks. The shared pause menu can still display restricted buttons. The personalized menu hides them and the server checks access again on click.
+
+`/moonbase settings` checks the command behind each control. For example, per-friend auto-accept uses `tpauto`, invitations and group delivery use `group` and unblocking uses `ignore`. Notification switches depend on enabled features. Subscriptions require receive access. The `textmode` command requires only the parent settings permission. The `invite` player list checks the Groups section and `group`, even for an inactive group. Both players must be visible to one another to send a friend request. Online friend actions require the corresponding menu section and permission. Messaging uses `message`, asking to teleport to them uses `tpa`, asking them to teleport to you uses `tpahere`, invitations use `group` and stats use `profile`. Group password and listing controls require group ownership. Offline friend actions check `mail`, `profile` and `seen` separately. Private death coordinates and the coordinates HUD require `getpos` and power tools use `powertooltoggle`. Direction and travel confirmation settings require `tptoggle`, automatic detection and the timeout slider require `afk`, stats use `profile` and leaderboards use `playtimetop`. The current backend checks `homes` and each individual home action. **Teleport to Bed** requires `moonbase.command.bed`.
 
 ## Gameplay
 
@@ -218,6 +225,11 @@ Denying a section leaves its commands and saved preferences intact. For example,
 | `moonbase.command.feed` | Backend | Restricted | Restore hunger. |
 | `moonbase.command.rest` | Backend | Restricted | Reset time since rest. |
 | `moonbase.command.extinguish` | Backend | Restricted | Put out fire on a player. |
+| `moonbase.settings.direction` | Velocity | Public | Show compass direction. |
+| `moonbase.settings.biome` | Velocity | Public | Show biome. |
+| `moonbase.settings.clock` | Velocity | Public | Show world time. |
+| `moonbase.settings.refill` | Velocity | Public | Refill depleted stacks. |
+| `moonbase.settings.sitting` | Velocity | Public | Enable Click to Sit. The backend also checks `moonbase.command.sit` when you click. |
 | `moonbase.settings.durability` | Velocity | Public | Configure and receive private equipment warnings. |
 | `moonbase.settings.personaltime` | Velocity | Public | Choose a personal time of day. |
 | `moonbase.settings.personalweather` | Velocity | Public | Choose personal weather. |
@@ -270,11 +282,11 @@ Denying a section leaves its commands and saved preferences intact. For example,
 | `moonbase.command.sudo` | Velocity | Restricted | Dispatch a command as another player using that player's permissions. Treat as highly privileged. |
 | `moonbase.command.vanish` | Velocity | Restricted | Hide yourself or reappear. |
 
-`/moonbase staff` appears with access to at least one diagnostic, vanish or social spy. Discord slash commands use [Discord roles](configuration.md#discord) separately from Minecraft permissions.
+`/moonbase staff` appears with access to at least one diagnostic, vanish or social spy. `/moonbase staff vanish <on|off>` needs `moonbase.command.vanish` and `/moonbase staff socialspy <on|off>` needs `moonbase.command.socialspy`. Discord slash commands use [Discord roles](configuration.md#discord) separately from Minecraft permissions.
 
 ## Target permissions
 
-Grant the base permission first. The middle column allows a single **other** target. The last allows the literal `*` for all visible players on that backend, including the sender. These utilities check `.all` directly for a wildcard. Grant both for staff who should also see all target suggestions. `/channel` has its own stricter rule above.
+Grant the base permission first. The middle column allows a single **other** target. The last allows the literal `*` for all visible players on that backend, including the sender. These utilities check `.all` independently. Tab can suggest `*` even if the sender lacks `.others`. Grant both to staff who need individual names and the wildcard. [`/channel`](#channel-permissions) requires both grants for `*`.
 
 | Command | Single other player | All visible players |
 | --- | --- | --- |
@@ -305,7 +317,7 @@ The `.all` suffix is unrelated to `/tpall` or `/tpaall`. Those are commands with
 | `moonbase.vanish.see` | Velocity and applicable backends | See hidden players in visibility-filtered operations on the relevant platform. Check both proxy lookups and local visibility. |
 | `tab.seevanished` | Velocity with TAB | TAB's own visibility exception, also recognized by the TAB integration. Does not grant Moonbase lookup access. |
 | `moonbase.sudo.exempt` | Velocity | Protect the holder against `/sudo`. On standalone mod loaders operators get the normal operator fallback. |
-| `moonbase.bypass.combat_log` | Velocity | Exempt the holder from the PvP logout penalty and countdown. The other player still gets their own timer. Grant on the backend for standalone play. |
+| `moonbase.bypass.combat_log` | Velocity | Exempt the holder from the PvP logout penalty, countdown and combat travel restrictions. The other player still gets their own timer. Grant on the backend for standalone play. |
 | `moonbase.bypass.tpa_cooldown` | Velocity | Skip the outgoing request cooldown. |
 | `moonbase.bypass.teleport_delay` | Backend | Skip the teleport warmup for the moving player. |
 | `moonbase.bypass.teleport_cooldown` | Backend | Skip the movement cooldown. |
@@ -324,6 +336,35 @@ Restriction exceptions still require the underlying command permission. `utiliti
 2. Compare the player's current server context, operator status, explicit denials and bypasses. Test on the side that owns the command. For a linked home or warp, that is the backend.
 3. Check utility switches and restriction rules for the label and owner. A hidden command can still run. A visible button can still fail if eligibility changed since the menu opened.
 4. For chat, check send and receive separately, plus membership, mute, ignore and preference state. `/moonbase debug <player>` shows the active route and selected permissions. `/moonbase network` shows whether the backend has current settings.
+
+## Sign formatting
+
+Grant `moonbase.command.sign` for the interactive [sign editor](commands.md#sign-formatting). Direct entry in the vanilla editor only needs the relevant formatting nodes. All are **Restricted** and checked on the backend, including on Velocity networks. Chat permissions are independent. With LuckPerms, `moonbase.sign.format.*` grants every sign style.
+
+| Code | Permission | Code | Permission |
+| --- | --- | --- | --- |
+| `&0` | `moonbase.sign.format.black` | `&8` | `moonbase.sign.format.dark_gray` |
+| `&1` | `moonbase.sign.format.dark_blue` | `&9` | `moonbase.sign.format.blue` |
+| `&2` | `moonbase.sign.format.dark_green` | `&a` | `moonbase.sign.format.green` |
+| `&3` | `moonbase.sign.format.dark_aqua` | `&b` | `moonbase.sign.format.aqua` |
+| `&4` | `moonbase.sign.format.dark_red` | `&c` | `moonbase.sign.format.red` |
+| `&5` | `moonbase.sign.format.dark_purple` | `&d` | `moonbase.sign.format.light_purple` |
+| `&6` | `moonbase.sign.format.gold` | `&e` | `moonbase.sign.format.yellow` |
+| `&7` | `moonbase.sign.format.gray` | `&f` | `moonbase.sign.format.white` |
+
+| Permission | Effect |
+| --- | --- |
+| `moonbase.sign.format.bold` | Bold |
+| `moonbase.sign.format.italic` | Italic |
+| `moonbase.sign.format.underlined` | Underline |
+| `moonbase.sign.format.strikethrough` | Strikethrough |
+| `moonbase.sign.format.obfuscated` | Scrambled characters |
+| `moonbase.sign.format.reset` | Reset |
+| `moonbase.sign.format.hex` | Hex colors |
+| `moonbase.sign.format.gradient` | Gradient, also requires the supplied colors |
+| `moonbase.sign.format.rainbow` | Rainbow |
+
+Unsupported and denied tags stay literal. Clicks, hover events, selectors, line breaks and custom fonts are unavailable even with all sign permissions.
 
 ## Chat formatting
 

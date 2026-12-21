@@ -34,6 +34,7 @@ import java.util.stream.Stream;
  * argument names and suggestions of the version they will run.
  */
 final class VanillaOverrides {
+    static final List<String> CHAT = List.of("msg", "tell", "w", "me");
     static final List<String> NAMES = Stream.concat(UtilityCommands.VANILLA_OVERRIDES.stream(), Stream.of("teleport"))
             .toList();
 
@@ -46,11 +47,20 @@ final class VanillaOverrides {
     }
 
     /** Adds {@code /minecraft:<name>} for each vanilla command Moonbase can replace. */
-    static void namespace(CommandDispatcher<CommandSourceStack> dispatcher) {
-        for (String name : NAMES) {
+    static void namespace(CommandDispatcher<CommandSourceStack> dispatcher, boolean linked,
+                          UnaryOperator<Predicate<CommandSourceStack>> wrap) {
+        for (String name : linked ? NAMES : Stream.concat(NAMES.stream(), CHAT.stream()).toList()) {
             CommandNode<CommandSourceStack> vanilla = dispatcher.getRoot().getChild(name);
             if (vanilla != null && dispatcher.getRoot().getChild("minecraft:" + name) == null) {
-                dispatcher.getRoot().addChild(copy(vanilla, "minecraft:" + name));
+                Predicate<CommandSourceStack> requirement = vanilla.getRequirement();
+                if (CHAT.contains(name)) {
+                    // Keep the vanilla copy for console and functions without adding a way around DM preferences.
+                    requirement = wrap.apply(new SourcelessRequirement(
+                            source -> (!(source.getEntity() instanceof ServerPlayer) || FunctionCalls.running())
+                                    && vanilla.getRequirement().test(source),
+                            context -> SourcelessRequirement.vanilla(vanilla.getRequirement(), context)));
+                }
+                dispatcher.getRoot().addChild(copy(vanilla, "minecraft:" + name, requirement));
             }
         }
     }
@@ -71,7 +81,7 @@ final class VanillaOverrides {
             return false;
         }
         retarget(root, vanilla, namespaced);
-        Predicate<CommandSourceStack> vanillaAllowed = vanilla.getRequirement();
+        Predicate<CommandSourceStack> vanillaAllowed = namespaced.getRequirement();
         Predicate<CommandSourceStack> moonbaseRuns = source ->
                 source.getEntity() instanceof ServerPlayer player && moonbaseHandles.test(player, name);
         var literal = Commands.literal(name)
@@ -133,9 +143,10 @@ final class VanillaOverrides {
         }
     }
 
-    private static CommandNode<CommandSourceStack> copy(CommandNode<CommandSourceStack> vanilla, String label) {
+    private static CommandNode<CommandSourceStack> copy(CommandNode<CommandSourceStack> vanilla, String label,
+                                                       Predicate<CommandSourceStack> requirement) {
         LiteralArgumentBuilder<CommandSourceStack> builder = LiteralArgumentBuilder.<CommandSourceStack>literal(label)
-                .requires(vanilla.getRequirement()).executes(vanilla.getCommand());
+                .requires(requirement).executes(vanilla.getCommand());
         if (vanilla.getRedirect() != null) {
             builder.forward(vanilla.getRedirect(), vanilla.getRedirectModifier(), vanilla.isFork());
         } else {

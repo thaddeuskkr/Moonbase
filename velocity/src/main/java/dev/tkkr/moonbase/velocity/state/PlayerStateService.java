@@ -13,6 +13,7 @@ import dev.tkkr.moonbase.core.service.ChatStateProvider;
 import dev.tkkr.moonbase.core.service.ChannelRegistry;
 import dev.tkkr.moonbase.core.service.GroupChannels;
 import dev.tkkr.moonbase.core.service.SocialRepository;
+import dev.tkkr.moonbase.utility.GroupVoice;
 
 import java.util.HashMap;
 import java.util.List;
@@ -30,6 +31,11 @@ public final class PlayerStateService implements ChatStateProvider {
         long started;
         long applied;
         int pending;
+    }
+
+    @FunctionalInterface
+    public interface GroupSwitch {
+        void selecting(UUID player, Group target, CompletionStage<Void> saved);
     }
 
     private static final class Session {
@@ -51,6 +57,7 @@ public final class PlayerStateService implements ChatStateProvider {
     private final Map<UUID, List<GroupMembership>> groupCache = new ConcurrentHashMap<>();
     private final Map<UUID, Set<UUID>> groupMembersCache = new ConcurrentHashMap<>();
     private final Map<UUID, Map<String, Boolean>> preferences = new ConcurrentHashMap<>();
+    private volatile GroupSwitch groupSwitch = (id, group, saved) -> {};
     private volatile Set<String> preferencesOff = Set.of();
     private volatile java.util.function.Consumer<UUID> sync = id -> {};
     private final Map<UUID, Set<UUID>> ignoreCache = new ConcurrentHashMap<>();
@@ -215,7 +222,8 @@ public final class PlayerStateService implements ChatStateProvider {
 
     public boolean enabled(UUID id, String key) {
         boolean defaultOn = switch (key) {
-            case "textmode", "fullbright", "tpconfirm", "deathcoords", "coordinates", "durability" -> false;
+            case Friendship.JOIN_ALERTS, Friendship.LEAVE_ALERTS, "textmode", GroupVoice.AUTO_JOIN,
+                    "fullbright", "tpconfirm", "deathcoords", "coordinates", "direction", "biome", "clock", "refill", "sitting", "durability" -> false;
             default -> !preferencesOff.contains(key);
         };
         return preferences.getOrDefault(id, Map.of()).getOrDefault(key, defaultOn);
@@ -253,6 +261,11 @@ public final class PlayerStateService implements ChatStateProvider {
             updateSession(session, () -> preferences.computeIfPresent(id, (unused, old) -> Friendship.merge(old, changes)));
             sync.accept(id);
         });
+    }
+
+    /** A single fresh read also covers logouts and friendships removed through another proxy. */
+    public CompletionStage<Set<UUID>> presenceFriends(UUID subject) {
+        return repository.preferences(subject).thenApply(Friendship.ListKind.FRIENDS::players);
     }
 
     public void friendChanged(UUID actor, UUID other, Friendship action) {
@@ -527,6 +540,10 @@ public final class PlayerStateService implements ChatStateProvider {
                 updateCachedChannel(session, playerId, channelId));
     }
 
+    public void onGroupSwitch(GroupSwitch listener) {
+        groupSwitch = listener;
+    }
+
     public CompletionStage<Void> setActiveGroup(UUID playerId, Group group) {
         return selectGroup(playerId, group, true);
     }
@@ -539,7 +556,10 @@ public final class PlayerStateService implements ChatStateProvider {
         if (!isGroupMember(playerId, group.id())) {
             return CompletableFuture.failedFuture(new IllegalArgumentException("Player is not in that group"));
         }
-        return repository.selectGroup(playerId, group.id(), changeChannel).thenRun(() ->
+        // Voice follows only an explicit default-group change. Chat channel changes also use this save.
+        boolean follow = !changeChannel && enabled(playerId, GroupVoice.AUTO_JOIN)
+                && group(playerId).filter(current -> current.id().equals(group.id())).isEmpty();
+        var saved = repository.selectGroup(playerId, group.id(), changeChannel).thenRun(() ->
                 updateMemberships(session, () -> {
                     if (!isGroupMember(playerId, group.id())) {
                         return;
@@ -552,6 +572,8 @@ public final class PlayerStateService implements ChatStateProvider {
                                     ? new PlayerSettings(id, GroupChannels.id(group.id()), previous.directMessagesEnabled())
                                     : previous);
                 }));
+        if (follow) groupSwitch.selecting(playerId, group, saved);
+        return saved;
     }
 
     private void updateCachedChannel(Session session, UUID playerId, String channelId) {

@@ -35,7 +35,9 @@ Each Fabric, Forge, and NeoForge jar also runs on its minor version's patch rele
 
 **Velocity network** — Install Moonbase, LuckPerms and LibertyBans on Velocity and a matching Moonbase jar on each backend. Keep backends private. Follow the [network setup](docs/configuration.md#velocity-network) to configure forwarding, the authenticated link and [chat permissions](docs/permissions.md#starter-roles). Manage settings in Velocity's `plugins/moonbase/`. Check `/moonbase doctor` and `/moonbase network` after restarting.
 
-Open **Moonbase** from the Java pause menu or use `/moonbase settings`. Choose **Teleport** to request a visit or **Settings** to manage teleport, friend, chat and gameplay preferences. [Customize the menu](docs/configuration.md#player-settings-menu) or use [commands without dialogs](docs/commands.md#playing-without-dialogs). Run `/moonbase settings textmode on` to keep settings and travel confirmations in chat.
+Choose **Moonbase → Friends** in the Java pause menu or type [`/friends`](docs/commands.md#friends-by-command) to see who’s online and manage requests. Choose **Teleport** to request a visit. Use `/moonbase settings` for teleport, chat and gameplay preferences and **Settings → Friends Settings** for friend requests and alerts. [Customize the menu](docs/configuration.md#player-settings-menu) or use [commands without dialogs](docs/commands.md#playing-without-dialogs). Run `/moonbase settings textmode on` to keep settings and travel confirmations in chat.
+
+With [sign permissions](docs/permissions.md#sign-formatting), mix Minecraft codes and MiniMessage on signs, or use [`/sign`](docs/commands.md#sign-formatting) to choose a line, color, gradient and style.
 
 Optional integrations include [Discord](docs/configuration.md#discord), [Plasmo Voice, TAB and PacketEvents](docs/configuration.md#optional-integrations), [MariaDB and RabbitMQ](docs/configuration.md#storage-and-multiple-proxies).
 

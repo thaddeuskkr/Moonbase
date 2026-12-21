@@ -32,6 +32,10 @@ public final class SignedInput {
         return ACTIONS.encode(player.getUUID(), new BackendActions.Action(BackendActions.Type.DIALOG_CLICK, action));
     }
 
+    static byte[] unsafeLanding(ServerPlayer player, String code) {
+        return ACTIONS.encode(player.getUUID(), new BackendActions.Action(BackendActions.Type.UNSAFE_LANDING, code));
+    }
+
     static byte[] powerTool(ServerPlayer player, String item) {
         return ACTIONS.encode(player.getUUID(), new BackendActions.Action(BackendActions.Type.POWERTOOL_USE, item));
     }
