@@ -549,7 +549,7 @@ final class PaperUtilities implements UtilityCommands.Platform<Player>, Listener
                 ? position(destination) : null;
     }
 
-    private boolean unsafe(Material material) {
+    static boolean unsafe(Material material) {
         return switch (material) {
             case MAGMA_BLOCK, CAMPFIRE, SOUL_CAMPFIRE, CACTUS, POWDER_SNOW, FIRE, SOUL_FIRE, SWEET_BERRY_BUSH,
                     WITHER_ROSE, NETHER_PORTAL, END_PORTAL, END_GATEWAY -> true;
@@ -999,7 +999,7 @@ final class PaperUtilities implements UtilityCommands.Platform<Player>, Listener
     }
 
     @Override public boolean sit(Player player) {
-        return !concealed(player) && seats.sit(player, null);
+        return !concealed(player) && seats.sit(player, null, link.settings().utilities());
     }
 
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
@@ -1009,7 +1009,7 @@ final class PaperUtilities implements UtilityCommands.Platform<Player>, Listener
                 && !player.isSneaking() && player.getInventory().getItemInMainHand().isEmpty()
                 && player.getInventory().getItemInOffHand().isEmpty() && !concealed(player)
                 && commands.gameplayEnabled(player, "sitting")
-                && seats.sit(player, event.getClickedBlock())) event.setCancelled(true);
+                && seats.sit(player, event.getClickedBlock(), link.settings().utilities())) event.setCancelled(true);
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)

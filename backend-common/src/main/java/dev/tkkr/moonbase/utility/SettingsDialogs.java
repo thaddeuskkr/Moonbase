@@ -244,7 +244,7 @@ final class SettingsDialogs {
             case "biome" -> "Show your current biome above the hotbar.";
             case "clock" -> "Show the world's 24-hour clock above the hotbar.";
             case "refill" -> "Move a matching stack from your inventory when you use up a hotbar stack.";
-            case "sitting" -> "Right-click a lower slab or stair with both hands empty to sit. Sneak to stand.";
+            case "sitting" -> "Right-click an allowed block with both hands empty to sit. Sneak to stand.";
             case "coordinates" -> "Show your block coordinates above the hotbar.";
             case "durability" -> "Warn before your gear breaks.";
             case "personaltime" -> "Change the time of day just for you.";

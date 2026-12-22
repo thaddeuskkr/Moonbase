@@ -23,14 +23,15 @@ public record UtilitySettings(Set<String> disabledCommands, Teleport teleport, H
                               Set<String> itemBlacklist, boolean repairEnchanted, List<String> motd, List<String> rules,
                               boolean motdOnJoin, Mail mail, int playtimeTopPageSize, int groupInviteMinutes,
                               int groupHomeLimit, Set<String> preferencesOff, ZoneId timezone, int afkSeconds,
-                              int combatLogSeconds, DialogSettings menu) {
+                              int combatLogSeconds, Set<String> sitBlocks, DialogSettings menu) {
     private static final Pattern TIER = Pattern.compile("[a-z0-9_-]{1,32}");
-    private static final Pattern ITEM = Pattern.compile("[a-z0-9_.-]+:[a-z0-9_./-]+");
+    private static final Pattern RESOURCE_ID = Pattern.compile("[a-z0-9_.-]+:[a-z0-9_./-]+");
 
     public static final UtilitySettings DEFAULTS = new UtilitySettings(Set.of(),
             new Teleport(60, 5, 0, true, 0, true, true, 3), new Homes(3, Map.of(), true), false,
             200, 10, 10, 64, Set.of(), true, List.of("<gray>Welcome, <name>!</gray>"), List.of(), false,
-            new Mail(50, 10, 30, 5), 10, 1440, 2, Set.of(), ZoneId.of("UTC"), 300, 15, DialogSettings.DEFAULTS);
+            new Mail(50, 10, 30, 5), 10, 1440, 2, Set.of(), ZoneId.of("UTC"), 300, 15,
+            Set.of("stairs", "slabs", "carpets"), DialogSettings.DEFAULTS);
 
     /**
      * {@code delaySeconds} is the warmup before a player's own travel command moves them, and {@code cooldownSeconds}
@@ -111,6 +112,7 @@ public record UtilitySettings(Set<String> disabledCommands, Teleport teleport, H
         range("max-fly-speed", maxFlySpeed, 1, 10);
         range("max-item-amount", maxItemAmount, 1, 2304);
         itemBlacklist = itemBlacklist.stream().map(UtilitySettings::itemId).collect(Collectors.toUnmodifiableSet());
+        sitBlocks = sitBlocks.stream().map(UtilitySettings::seatId).collect(Collectors.toUnmodifiableSet());
         motd = lines("motd", motd);
         rules = lines("rules", rules);
         java.util.Objects.requireNonNull(mail, "mail");
@@ -165,6 +167,7 @@ public record UtilitySettings(Set<String> disabledCommands, Teleport teleport, H
         values.setProperty("mail.max-per-sender", Integer.toString(mail.maxPerSender()));
         values.setProperty("mail.expiry-days", Integer.toString(mail.expiryDays()));
         values.setProperty("mail.send-cooldown-seconds", Integer.toString(mail.sendCooldownSeconds()));
+        values.setProperty("sit-blocks", String.join(",", new TreeSet<>(sitBlocks)));
         menu.write(values);
         values.setProperty("afk-seconds", Integer.toString(afkSeconds));
         values.setProperty("combat-log-seconds", Integer.toString(combatLogSeconds));
@@ -214,13 +217,30 @@ public record UtilitySettings(Set<String> disabledCommands, Teleport teleport, H
                 list(values.getProperty("preferences-off", "")),
                 parseTimezone(values.getProperty("timezone", defaults.timezone.getId())),
                 number(values, "afk-seconds", defaults.afkSeconds),
-                number(values, "combat-log-seconds", defaults.combatLogSeconds), DialogSettings.read(values));
+                number(values, "combat-log-seconds", defaults.combatLogSeconds),
+                list(values.getProperty("sit-blocks", String.join(",", defaults.sitBlocks))), DialogSettings.read(values));
+    }
+
+    private static String seatId(String block) {
+        String id = block == null ? "" : block.strip().toLowerCase(Locale.ROOT);
+        if (id.equals("stairs") || id.equals("slabs") || id.equals("carpets")) return id;
+        if (!id.contains(":")) id = "minecraft:" + id;
+        if (!RESOURCE_ID.matcher(id).matches()) {
+            throw new IllegalArgumentException("sit-blocks entry " + block + " must be stairs, slabs, carpets or a block ID");
+        }
+        return id;
+    }
+
+    /** Only click-to-sit uses the allowlist. The command uses the player's current footing. */
+    public boolean canSitOn(String block, boolean stairs, boolean slab) {
+        return sitBlocks.contains(block) || stairs && sitBlocks.contains("stairs") || slab && sitBlocks.contains("slabs")
+                || block.endsWith("_carpet") && sitBlocks.contains("carpets");
     }
 
     private static String itemId(String item) {
         String id = item == null ? "" : item.strip().toLowerCase(Locale.ROOT);
         id = id.contains(":") ? id : "minecraft:" + id;
-        if (!ITEM.matcher(id).matches()) {
+        if (!RESOURCE_ID.matcher(id).matches()) {
             throw new IllegalArgumentException("item-blacklist entry " + item + " is not an item ID");
         }
         return id;

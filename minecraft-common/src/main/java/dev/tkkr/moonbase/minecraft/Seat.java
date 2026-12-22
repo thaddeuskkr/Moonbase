@@ -1,23 +1,38 @@
 package dev.tkkr.moonbase.minecraft;
 
 import dev.tkkr.moonbase.minecraft.mixin.SeatMarker;
+import dev.tkkr.moonbase.utility.SeatPosition;
+import dev.tkkr.moonbase.utility.UtilitySettings;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.network.protocol.game.ServerboundUseItemOnPacket;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.decoration.ArmorStand;
+import net.minecraft.world.level.BlockGetter;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.CampfireBlock;
 import net.minecraft.world.level.block.SlabBlock;
 import net.minecraft.world.level.block.StairBlock;
 import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.level.block.state.properties.Half;
-import net.minecraft.world.level.block.state.properties.SlabType;
 import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.phys.shapes.VoxelShape;
 
-final class Seat extends ArmorStand {
+import java.util.function.DoubleBinaryOperator;
+
+public final class Seat extends ArmorStand {
     private final BlockPos support;
-    private final BlockState state;
+    private BlockState state;
+    private final SeatPosition anchor;
+    private final boolean clicked;
     private final java.util.UUID rider;
 
-    private Seat(ServerPlayer player, Vec3 position, BlockPos support) {
-        super(player.level(), position.x, position.y - 0.2, position.z);
+    private Seat(ServerPlayer player, BlockPos support, SeatPosition anchor, boolean clicked) {
+        super(player.level(), support.getX() + anchor.x(), support.getY() + anchor.y(), support.getZ() + anchor.z());
+        this.anchor = anchor;
+        this.clicked = clicked;
+        setYRot(player.getYRot());
+        setYBodyRot(player.getYRot());
         this.support = support;
         this.rider = player.getUUID();
         this.state = level().getBlockState(support);
@@ -27,39 +42,98 @@ final class Seat extends ArmorStand {
         setSilent(true);
     }
 
-    static boolean sit(ServerPlayer player, BlockPos clicked) {
+    public static boolean isFollowUp(ServerPlayer player, ServerboundUseItemOnPacket packet) {
+        return player.getVehicle() instanceof Seat seat && seat.clicked
+                && PlayerState.offhandUseOn(packet, seat.support)
+                && player.getMainHandItem().isEmpty() && player.getOffhandItem().isEmpty();
+    }
+
+    static boolean sit(ServerPlayer player, BlockPos clicked, UtilitySettings settings) {
         if (!player.onGround() || player.isPassenger() || player.isSwimming() || player.isSleeping()
                 || player.isSpectator() || !player.isAlive() || MinecraftVanish.concealed(player.getUUID())) return false;
         var level = player.level();
         var position = player.position();
         var support = BlockPos.containing(position.add(0, -0.01, 0));
+        SeatPosition anchor;
         if (clicked != null) {
             if (player.isShiftKeyDown() || !player.getMainHandItem().isEmpty() || !player.getOffhandItem().isEmpty()
                     || position.distanceToSqr(Vec3.atCenterOf(clicked)) > 4) return false;
-            var shape = level.getBlockState(clicked);
-            if (!(shape.getBlock() instanceof SlabBlock && shape.getValue(SlabBlock.TYPE) == SlabType.BOTTOM
-                    || shape.getBlock() instanceof StairBlock && shape.getValue(StairBlock.HALF) == Half.BOTTOM)
-                    || !shape.getFluidState().isEmpty()) return false;
-            if (MinecraftUtilities.combatBlocked(player)) return false;
-            position = Vec3.atCenterOf(clicked);
+            anchor = clickedPosition(level, clicked, level.getBlockState(clicked), settings);
+            if (anchor == null || MinecraftUtilities.combatBlocked(player)) return false;
             support = clicked;
+        } else {
+            // A single snow layer has no collision. A fence can support the player in the block above it.
+            if (level.getBlockState(support.above()).is(Blocks.SNOW)) support = support.above();
+            else if (level.getBlockState(support).getCollisionShape(level, support).isEmpty()
+                    && level.getBlockState(support.below()).getCollisionShape(level, support.below()).max(Direction.Axis.Y) > 1) {
+                support = support.below();
+            }
+            var state = level.getBlockState(support);
+            if (unsafe(state, position.y - support.getY() < 1)) return false;
+            anchor = SeatPosition.atFeet(BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString(),
+                    state.getBlock() instanceof StairBlock, position.x - support.getX(), position.y - support.getY(),
+                    position.z - support.getZ(), heights(state.getCollisionShape(level, support), player.getBbWidth() / 2),
+                    state.getShape(level, support).max(Direction.Axis.Y));
+            if (anchor == null) return false;
         }
-        if (level.getBlockState(support).getCollisionShape(level, support).isEmpty()) return false;
         if (!headroom(level, support)) return false;
         for (ServerPlayer other : level.players()) {
             if (other.getVehicle() instanceof Seat seat && seat.support.equals(support)) return false;
         }
-        var seat = new Seat(player, position, support);
+        var seat = new Seat(player, support, anchor, clicked != null);
         if (!level.addFreshEntity(seat)) return false;
         if (player.startRiding(seat, true, false)) return true;
         seat.discard();
         return false;
     }
 
+    static SeatPosition clickedPosition(BlockGetter level, BlockPos clicked, BlockState state, UtilitySettings settings) {
+        var block = state.getBlock();
+        boolean stairs = block instanceof StairBlock;
+        String id = BuiltInRegistries.BLOCK.getKey(block).toString();
+        if (!settings.canSitOn(id, stairs, block instanceof SlabBlock) || unsafe(state, true)) return null;
+        return SeatPosition.on(id, stairs, heights(state.getCollisionShape(level, clicked), 0),
+                state.getShape(level, clicked).max(Direction.Axis.Y));
+    }
+
+    private static DoubleBinaryOperator heights(VoxelShape shape, double radius) {
+        // VoxelShape cycles the other axes in Z, X order for a vertical query.
+        if (radius == 0) return (x, z) -> shape.max(Direction.Axis.Y, z, x);
+        var boxes = shape.toAabbs();
+        return (x, z) -> {
+            double height = 0;
+            for (var box : boxes) {
+                if (SeatPosition.overlaps(x, z, radius, box.minX, box.minZ, box.maxX, box.maxZ)) {
+                    height = Math.max(height, box.maxY);
+                }
+            }
+            return height;
+        };
+    }
+
+    private static boolean unsafe(BlockState state, boolean requireDry) {
+        if (state.is(Blocks.LAVA_CAULDRON) || requireDry && !state.getFluidState().isEmpty()) return true;
+        if (state.getBlock() instanceof CampfireBlock) return state.getValue(CampfireBlock.LIT);
+        return MinecraftUtilities.unsafe(state);
+    }
+
+    private boolean supported(ServerPlayer player) {
+        var current = level().getBlockState(support);
+        if (current == state) return true;
+        if (current.getBlock() != state.getBlock() || unsafe(current, clicked || anchor.y() < 1)) return false;
+        var shape = current.getCollisionShape(level(), support);
+        if (!anchor.stillSupported(clicked, BuiltInRegistries.BLOCK.getKey(current.getBlock()).toString(),
+                current.getBlock() instanceof StairBlock, heights(shape, clicked ? 0 : player.getBbWidth() / 2),
+                current.getShape(level(), support).max(Direction.Axis.Y))) return false;
+        state = current;
+        return true;
+    }
+
     private static boolean headroom(net.minecraft.world.level.Level level, BlockPos support) {
         for (int i = 1; i <= 2; i++) {
             var above = support.above(i);
-            if (!level.getBlockState(above).getCollisionShape(level, above).isEmpty()) return false;
+            var state = level.getBlockState(above);
+            if (!state.isAir() && (unsafe(state, true) || !state.getCollisionShape(level, above).isEmpty())) return false;
         }
         return true;
     }
@@ -67,7 +141,7 @@ final class Seat extends ArmorStand {
     @Override public void tick() {
         if (!(getFirstPassenger() instanceof ServerPlayer player) || !player.isAlive()
                 || !rider.equals(player.getUUID()) || MinecraftVanish.concealed(rider)
-                || level().getBlockState(support) != state || !headroom(level(), support)) discard();
+                || !supported(player) || !headroom(level(), support)) discard();
     }
 
     @Override public boolean shouldBeSaved() { return false; }

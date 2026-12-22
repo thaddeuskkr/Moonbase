@@ -54,6 +54,22 @@ class StandaloneConfigTest {
     }
 
     @Test
+    void migratesClickToSitDefaultsAndPreservesAnEmptyList() throws Exception {
+        var defaults = UtilityDefaults.standalone(directory).utilities();
+        assertTrue(defaults.canSitOn("minecraft:oak_stairs", true, false));
+        assertTrue(defaults.canSitOn("minecraft:stone_slab", false, true));
+        assertTrue(defaults.canSitOn("minecraft:white_carpet", false, false));
+        assertFalse(defaults.canSitOn("minecraft:stone", false, false));
+        var path = directory.resolve("config.yml");
+        var yaml = Files.readString(path);
+        Files.writeString(path, yaml.replace("sit-blocks: [stairs, slabs, carpets]", "sit-blocks: []"));
+        assertTrue(UtilityDefaults.standalone(directory).utilities().sitBlocks().isEmpty());
+        Files.writeString(path, yaml.replace("sit-blocks: [stairs, slabs, carpets]", "# custom comment"));
+        assertEquals(defaults, UtilityDefaults.standalone(directory).utilities());
+        assertTrue(Files.readString(path).contains("# custom comment"));
+    }
+
+    @Test
     void importsLegacyValuesOnceAndKeepsTheOriginalBytesEvenWithAnOlderBackup() throws Exception {
         var path = directory.resolve("config.properties");
         String original = """

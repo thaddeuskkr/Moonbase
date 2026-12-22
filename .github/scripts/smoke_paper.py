@@ -65,6 +65,8 @@ class Client:
         self.hud = []
         self.bars = []
         self.muted_message_received = False
+        self.height_warnings = 0
+        self.use_sequence = 0
 
     def send(self, packet, data=b""):
         frame = varint(packet) + data
@@ -112,6 +114,8 @@ class Client:
         try:
             while True:
                 packet, data = await self.receive()
+                if packet == chat and b"build.tooHigh" in data:
+                    self.height_warnings += 1
                 if packet == (115 if self.protocol == 777 else 116):
                     self.clocks.append(data)
                 if packet == (39 if self.protocol == 777 else 40):
@@ -144,6 +148,10 @@ class Client:
                     raise RuntimeError(f"{self.name} disconnected: {data[:150]!r}")
         except Exception as error:
             self.messages.put_nowait(error)
+
+    def use_block(self, position, face, x, y, z, hand=0):
+        self.use_sequence += 1
+        self.send(66, struct.pack(">BQBfffBB", hand, position, face, x, y, z, 0, 0) + varint(self.use_sequence))
 
     def command(self, command):
         self.send(7, text(command))
@@ -778,12 +786,24 @@ async def seats_refill_and_alerts(host, visitor):
     host.command("moonbase settings sitting on")
     host.command("moonbase settings refill on")
 
-    def use(y, sequence):
-        # Use the main hand on the top face at (11, y, 10).
+    def use(y, hand=0):
+        # Use the selected hand on the top face at (11, y, 10).
         pos = 11 << 38 | 10 << 12 | y
-        host.send(66, struct.pack(">BQBfffBBB", 0, pos, 1, 0.5, 1, 0.5, 0, 0, sequence))
+        host.use_block(pos, 1, 0.5, 1, 0.5, hand)
 
-    for sequence, block in enumerate(("air", "oak_slab", "oak_stairs"), 1):
+    warnings = host.height_warnings
+    seats = [
+        ("air", "10.5 71.0625 10.5"),  # /sit on the stone floor
+        ("oak_slab", "11.5 71.5625 10.5"),
+        ("oak_stairs[facing=north]", "11.5 71.53125 10.75"),
+        ("red_carpet", "11.5 71.125 10.5"),
+        ("snow[layers=1]", "11.5 71.1875 10.5"),
+        ("snow[layers=4]", "11.5 71.5625 10.5"),
+        ("soul_sand", "11.5 72.0625 10.5"),
+        ("oak_fence", "11.5 72.0625 10.5"),
+        ("oak_slab[type=double]", "11.5 72.0625 10.5"),
+    ]
+    for block, position in seats:
         host.command("minecraft:tp @s 10.5 71 10.5")
         host.command("minecraft:setblock 11 71 10 " + block)
         await asyncio.sleep(0.6)
@@ -791,12 +811,23 @@ async def seats_refill_and_alerts(host, visitor):
         if block == "air":
             host.command("sit")
         else:
-            use(71, sequence)
+            # Java can send both hands before it acknowledges the mount teleport.
+            use(71)
+            use(71, 1)
         await asyncio.sleep(0.4)
-        host.command('minecraft:execute on vehicle if entity @s[type=armor_stand] run tellraw Host "seated"')
+        host.command(f'minecraft:execute on vehicle positioned {position} '
+                     'if entity @s[type=armor_stand,distance=..0.01] run tellraw Host "seated"')
         await host.expect(b"seated")
+        if block == "oak_fence":
+            host.command("minecraft:setblock 12 71 10 oak_fence")
+            await asyncio.sleep(0.3)
+            host.command('minecraft:execute on vehicle if entity @s[type=armor_stand] run tellraw Host "still seated"')
+            await host.expect(b"still seated")
+            host.command("minecraft:setblock 12 71 10 air")
         if block == "air":
             host.send(43, b"\x20")  # Sneak to dismount
+        elif block == "oak_slab[type=double]":
+            host.command("minecraft:setblock 11 72 10 fire")
         elif block == "oak_slab":
             host.command("minecraft:setblock 11 73 10 stone")  # Lost headroom
         else:
@@ -807,7 +838,12 @@ async def seats_refill_and_alerts(host, visitor):
         await host.expect(b"seat removed")
         if block == "oak_slab":
             host.command("minecraft:setblock 11 73 10 air")
-    print("PASS  Sitting by command, on slabs and stairs, and seat cleanup")
+        elif block == "oak_slab[type=double]":
+            host.command("minecraft:setblock 11 72 10 air")
+            host.command("minecraft:setblock 11 71 10 air")
+    if host.height_warnings != warnings:
+        raise RuntimeError("Sitting triggered a build height warning")
+    print("PASS  Seat heights, two-hand clicks and cleanup on flat blocks, stairs, slabs, carpet, snow and fences")
 
     host.command("minecraft:tp @s 10.5 71 10.5")
     host.command("minecraft:item replace entity @s weapon.mainhand with gold_block")
@@ -816,7 +852,7 @@ async def seats_refill_and_alerts(host, visitor):
     host.command('minecraft:execute if block 11 71 10 air if items entity @s weapon.mainhand gold_block '
                  'if items entity @s inventory.0 gold_block run tellraw Host "refill prepared"')
     await host.expect(b"refill prepared")
-    use(70, 4)
+    use(70)
     host.command('minecraft:execute if block 11 71 10 gold_block run tellraw Host "block placed"')
     await host.expect(b"block placed")
     # Paper schedules the inventory move for the following tick.
@@ -838,10 +874,7 @@ async def sign_edit(host):
     await host.expect(b"Right-click")
     pos = 12 << 38 | 10 << 12 | 71
 
-    def use(sequence):
-        host.send(66, struct.pack(">BQBfffBBB", 0, pos, 4, 0.4, 0.6, 0.5, 0, 0, sequence))
-
-    use(5)
+    host.use_block(pos, 4, 0.4, 0.6, 0.5)
     lines = await host.page(b"Edit Sign")
     host.click("moonbase:menu/close")
     # Face the sign and open the same page directly, without sending a use packet.
@@ -860,7 +893,7 @@ async def sign_edit(host):
         raise RuntimeError("Preview changed the sign before Save")
     host.click(save[0], line="Town", color="red", end="gold", style="bold")
     await asyncio.sleep(0.4)
-    use(6)
+    host.use_block(pos, 4, 0.4, 0.6, 0.5)
     await asyncio.sleep(0.3)
     # The vanilla editor sends all four plain lines. Preserve the first line's gradient.
     host.send(62, struct.pack(">Q", pos) + text("Town") + text("&a<b>Shop") + text("") + text("") + b"\x01")
@@ -1207,7 +1240,8 @@ async def run(args, root):
     config = root / "plugins/Moonbase"
     config.mkdir(parents=True)
     shutil.copy(args.plugin, root / "plugins/Moonbase.jar")
-    (config / "config.yml").write_text("utilities:\n  settings-menu:\n    title: tkMC Settings\n  teleport:\n    request-cooldown-seconds: 0\n"
+    (config / "config.yml").write_text("utilities:\n  sit-blocks: [stairs, slabs, carpets, snow, soul_sand, oak_fence]\n"
+                                       "  settings-menu:\n    title: tkMC Settings\n  teleport:\n    request-cooldown-seconds: 0\n"
                                        "  mail:\n    send-cooldown-seconds: 0\n"
                                        "command-aliases:\n  sendnote:\n    usage: '<player> <text...>'\n"
                                        "    run: 'msg <player> <text>'\n")

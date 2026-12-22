@@ -125,11 +125,18 @@ Edit the `utilities` section of `config.yml` on Velocity for a linked network or
 | `timezone` | `UTC` | Display zone for activity and mail. Use a zone ID such as `Asia/Singapore` or `America/New_York`. Daylight saving changes apply automatically. Playtime periods stay on UTC. |
 | `afk-seconds` | `300` | Default seconds of inactivity before automatic AFK, from 0 to 86400. Players can pick 1–60 minutes in Gameplay settings. Zero disables automatic detection and personal overrides, keeping manual `/afk` only. Add `afk` to `disabled-commands` to disable both. The `players_sleeping_percentage` rule excludes manual and automatic AFK players. With four players, one AFK and a 50% rule, two of the three active players must sleep. |
 | `combat-log-seconds` | `15` | Each PvP hit that deals health damage resets both players’ timers. Set 1–3600 seconds, or 0 to disable. Leaving the backend during the countdown causes a normal death under that world's inventory and drop rules. Teleports and linked server switches are refused with the time remaining. Kicks and lost connections still count as leaving. Stopping the backend clears timers. |
+| `sit-blocks` | `[stairs, slabs, carpets]` | Blocks for Click to Sit. Mix families and individual block IDs, such as `[stairs, oak_slab, minecraft:gold_block]`. Use `[]` to disable click seating. This setting leaves `/sit` unchanged. |
 | `playtime-top-page-size` | `10` | Players on each `/playtimetop` page, from 1 to 50 |
 | `mail.max-messages` | `50` | Letters one mailbox holds, from 1 to 500 |
 | `mail.max-per-sender` | `10` | Letters one mailbox holds from a single sender |
 | `mail.expiry-days` | `30` | Delete letters this many days after they were sent. `0` keeps them until they are cleared |
 | `mail.send-cooldown-seconds` | `5` | Wait between letters from one player |
+
+**Click to Sit** requires both hands empty, a dry seat and two clear blocks above it. Bottom stairs use the open tread. Upside-down stairs, top slabs and double slabs use their upper surface. Sneak to interact normally with a block you have configured as a seat.
+
+Both Click to Sit and `/sit` check the space above the seat for hazards and fluids. They reject harmful surfaces such as magma blocks, lit campfires and lava cauldrons. An unlit campfire can serve as a seat. Lighting it makes the player stand up. Harmless changes such as a redstone lamp switching on leave the rider seated.
+
+For custom seats, Moonbase checks the surface at the centre of the block. Closed trapdoors, beds and chests use their own heights. Snow layers, mud, soul sand, honey blocks, fences and walls use their visible tops. Clicking a composter, empty cauldron or hopper seats you on the rim. Using `/sit` inside one keeps you at your footing. Blocks without a supporting surface, such as open trapdoors, are skipped. Decorative parts such as an enchanting table’s moving book can overlap the player.
 
 A player gets the highest home limit they qualify for, and `moonbase.homes.unlimited` removes the limit. Staff who set another player's home with `/sethome <player>:<name>` are not limited. `moonbase.bypass.teleport_delay`, `moonbase.bypass.teleport_cooldown`, `moonbase.bypass.item_blacklist`, and `moonbase.bypass.mail_cooldown` skip the warmup, the cooldown, the item blacklist, and the mail cooldown. The warmup and cooldown apply only when players move themselves, not when staff move them with `/tp`, `/spawn <player>`, or `/warp <warp> <player>`. The player's current server runs the warmup and keeps the cooldown, so it carries over a cross-server `/tpa` or `/back` but not a manual server switch.
 

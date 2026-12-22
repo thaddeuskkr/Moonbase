@@ -240,6 +240,7 @@ class BackendLinkTest {
         values.setProperty("teleport.request-cooldown-seconds", "9");
         values.setProperty("teleport.delay-seconds", "3");
         values.setProperty("homes.limit.vip", "5");
+        values.setProperty("sit-blocks", "carpets,oak_stairs,example:bench");
         values.setProperty("item-blacklist", "bedrock,minecraft:barrier");
         values.setProperty("motd", "First <name>\nSecond");
         values.setProperty("teleport.safe-landing", "false");
@@ -269,6 +270,9 @@ class BackendLinkTest {
         assertEquals("Asia/Singapore", decoded.utilities().timezone().getId());
         assertEquals(17, decoded.utilities().afkSeconds());
         assertEquals(27, decoded.utilities().combatLogSeconds());
+        assertTrue(decoded.utilities().canSitOn("minecraft:oak_stairs", true, false));
+        assertTrue(decoded.utilities().canSitOn("example:bench", false, false));
+        assertTrue(!decoded.utilities().canSitOn("minecraft:stone_stairs", true, false));
         assertEquals(15, decoded.utilities().playtimeTopPageSize());
     }
 

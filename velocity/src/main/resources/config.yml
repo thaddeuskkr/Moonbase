@@ -158,6 +158,10 @@ utilities:
   # Leaving the backend before it ends causes a normal death.
   # Set to 0 to disable, or 1 to 3600 seconds. Grant moonbase.bypass.combat_log to exempt a player.
   combat-log-seconds: 15
+
+  # Click to Sit only. Use block families or IDs such as oak_planks or minecraft:smooth_stone.
+  # Use [] to disable right-click sitting. /sit still works where the player stands.
+  sit-blocks: [stairs, slabs, carpets]
   # Players listed on each /playtimetop page.
   playtime-top-page-size: 10
   # Lifetime of new group invitations in minutes (1 to 525600).

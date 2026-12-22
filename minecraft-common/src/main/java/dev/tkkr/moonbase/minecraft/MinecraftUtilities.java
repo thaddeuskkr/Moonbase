@@ -765,7 +765,7 @@ public final class MinecraftUtilities implements UtilityCommands.Platform<Server
                 feet.getZ() + 0.5, player.getYRot(), player.getXRot());
     }
 
-    private boolean unsafe(net.minecraft.world.level.block.state.BlockState state) {
+    static boolean unsafe(net.minecraft.world.level.block.state.BlockState state) {
         return state.is(Blocks.MAGMA_BLOCK) || state.is(Blocks.CAMPFIRE) || state.is(Blocks.SOUL_CAMPFIRE)
                 || state.is(Blocks.CACTUS) || state.is(Blocks.POWDER_SNOW) || state.is(Blocks.FIRE)
                 || state.is(Blocks.SOUL_FIRE) || state.is(Blocks.SWEET_BERRY_BUSH) || state.is(Blocks.WITHER_ROSE)
@@ -1234,12 +1234,12 @@ public final class MinecraftUtilities implements UtilityCommands.Platform<Server
     }
 
     @Override public boolean sit(ServerPlayer player) {
-        return Seat.sit(player, null);
+        return Seat.sit(player, null, link.settings().utilities());
     }
 
     public static boolean sit(ServerPlayer player, BlockPos block) {
         return runtime != null && runtime.commands.gameplayEnabled(player, "sitting")
-                && Seat.sit(player, block);
+                && Seat.sit(player, block, runtime.link.settings().utilities());
     }
 
     public static ItemStack refillCandidate(ServerPlayer player, ItemStack stack) {

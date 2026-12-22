@@ -367,6 +367,7 @@ class ConfigLoaderTest {
                 .replace("request-cooldown-seconds: 5", "request-cooldown-seconds: 12")
                 .replace("limits: {}", "limits:\n      vip: 5")
                 .replace("disabled-commands: []", "disabled-commands: [near]")
+                .replace("sit-blocks: [stairs, slabs, carpets]", "sit-blocks: [slabs, smooth_stone]")
                 .replace("item-blacklist: []", "item-blacklist: [bedrock]")
                 .replace("safe-landing-radius: 3", "safe-landing-radius: 8")
                 .replace("expiry-days: 30", "expiry-days: 0")
@@ -379,6 +380,10 @@ class ConfigLoaderTest {
         assertEquals(8, configured.teleport().safeLandingRadius());
         assertEquals(0, configured.mail().expiryDays());
         assertEquals(22, configured.combatLogSeconds());
+        assertEquals(java.util.Set.of("slabs", "minecraft:smooth_stone"), configured.sitBlocks());
+        Files.writeString(configPath, bundled.replace("sit-blocks: [stairs, slabs, carpets]", "sit-blocks: [bad id]"));
+        var badSeat = assertThrows(IllegalArgumentException.class, () -> new ConfigLoader().load(directory));
+        assertTrue(badSeat.getMessage().contains("utilities.sit-blocks"));
         assertEquals("Asia/Singapore", configured.timezone().getId());
         assertEquals(20, configured.playtimeTopPageSize());
         assertEquals(java.util.Map.of("vip", 5), configured.homes().limits());

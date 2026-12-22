@@ -212,6 +212,7 @@ public final class AppConfig {
         public int maxWalkSpeed = DEFAULTS.maxWalkSpeed();
         public int maxFlySpeed = DEFAULTS.maxFlySpeed();
         public int maxItemAmount = DEFAULTS.maxItemAmount();
+        public List<String> sitBlocks = new ArrayList<>(DEFAULTS.sitBlocks());
         public List<String> itemBlacklist = new ArrayList<>();
         public boolean repairEnchanted = DEFAULTS.repairEnchanted();
         public List<String> motd = new ArrayList<>(DEFAULTS.motd());
@@ -313,7 +314,7 @@ public final class AppConfig {
                                 + "; use " + String.join(", ", UtilityCommands.VANILLA_OVERRIDES));
                     });
             if (preferencesOff == null || disabledCommands == null || teleport == null || homes == null || homes.limits == null || warps == null
-                    || itemBlacklist == null || motd == null || rules == null || mail == null) {
+                    || sitBlocks == null || itemBlacklist == null || motd == null || rules == null || mail == null) {
                 throw new IllegalArgumentException("utilities settings cannot be empty; remove a key to use its default");
             }
             try {
@@ -327,7 +328,8 @@ public final class AppConfig {
                         new UtilitySettings.Mail(mail.maxMessages, mail.maxPerSender, mail.expiryDays,
                                 mail.sendCooldownSeconds),
                         playtimeTopPageSize, groupInviteMinutes, groupHomeLimit, new java.util.HashSet<>(preferencesOff),
-                        UtilitySettings.parseTimezone(timezone), afkSeconds, combatLogSeconds, settingsMenu.settings());
+                        UtilitySettings.parseTimezone(timezone), afkSeconds, combatLogSeconds,
+                        new java.util.HashSet<>(sitBlocks), settingsMenu.settings());
             } catch (IllegalArgumentException | NullPointerException invalid) {
                 throw new IllegalArgumentException("utilities." + invalid.getMessage(), invalid);
             }
