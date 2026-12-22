@@ -205,7 +205,7 @@ All nine menu permissions are **on by default**. On a linked network set them on
 | `moonbase.settings.stats` | Player Stats and View Stats on a friend’s page |
 | `moonbase.settings.leaderboards` | Leaderboards (the `leaders` button in YAML) |
 
-Both `moonbase.settings` and `moonbase.settings.friends` are required for [friend management](commands.md#friends-by-command) through `/friends`, `/friend`, `/moonbase friends` and the pause-menu Friends button. The same grants control request and alert preferences under `/moonbase settings friends-settings`.
+Both `moonbase.settings` and `moonbase.settings.friends` are required for [friend management](commands.md#friends-by-command) through `/friends`, `/friend`, `/moonbase friends` and the **Friends** button in the pause menu and `/moonbase settings`. The same grants control request and alert preferences under `/moonbase settings friends-settings`.
 
 Denying a section preserves saved preferences and access to independently permissioned commands. For example, deny `moonbase.settings.homes` to restrict the menu while keeping `/home` and `/sethome` available to players with those command permissions. Travel confirmations for typed commands and the separate `/moonbase staff` panel keep their own checks. The shared pause menu can still display restricted buttons. The personalized menu hides them and the server checks access again on click.
 

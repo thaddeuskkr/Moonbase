@@ -431,7 +431,7 @@ Two simulated offline-mode players on standalone Paper 26.3 build 273 and Veloci
 
 ### Friends and command completion
 
-Two simulated offline-mode clients on standalone Paper 26.3 build 273 and Velocity 4.4.1 with modern forwarding to Paper verified argument suggestions and replacement ranges for friend requests, chat, settings, aliases and channel selection. The standalone run also checked that the pause menu keeps Friends, the personalized settings menu omits management and Friends Settings still controls alerts. The linked run covered mail, group colours, playtime, trusted players and shared homes with and without the travel confirmation marker. The full build passed with a temporary MariaDB instance. These runtime checks did not cover graphical clients, authenticated logins or mod loaders.
+Two simulated offline-mode clients on standalone Paper 26.3 build 273 and Velocity 4.4.1 with modern forwarding to Paper verified argument suggestions and replacement ranges for friend requests, chat, settings, aliases and channel selection. Later runs on both setups verified that the pause menu, `/moonbase settings` and Back show the same buttons in the same order for a player with access to all sections. The linked run also verified that text mode keeps friend management in `/friend` and leaves Friends available through the native menu. The linked run covered mail, group colours, playtime, trusted players and shared homes with and without the travel confirmation marker. The full build passed with a temporary MariaDB instance. These runtime checks did not cover graphical clients, authenticated logins or mod loaders.
 
 ### Gameplay, alerts and linked messages
 

@@ -49,21 +49,19 @@ final class SettingsDialogs {
             case "stats" -> controls.available("profile");
             case "leaders" -> controls.available("playtimetop");
             case "groups" -> controls.available("group");
-            case "friends" -> controls.available("friends");
             case "teleport" -> controls.available("tpa") || controls.available("tpahere");
             case "ignored" -> controls.available("ignore");
             case "channels" -> controls.available("group") || !controls.channels(false).isEmpty();
             case "sending" -> controls.available("channel") && !controls.channels(true).isEmpty();
             case "gameplay" -> SettingsPanel.FORMS.get(key).stream().anyMatch(controls::available)
                     || controls.available("personaltime") || controls.available("personalweather");
-            case "homes", "chat" -> true;
+            case "homes", "friends", "chat" -> true;
             default -> SettingsPanel.FORMS.getOrDefault(key, List.of()).stream().anyMatch(controls::available);
         };
     }
 
     CompletionStage<Void> open(String[] args, String input) {
-        // The pause menu has its own Friends shortcut. The settings command only offers friend preferences.
-        if (args.length == 0) return show(DialogPage.hub(menu, key -> !key.equals("friends") && available(key)));
+        if (args.length == 0) return show(DialogPage.hub(menu, this::available));
         String key = args[0];
         if (key.equals("settings")) {
             if (args.length != 1) return unavailable();

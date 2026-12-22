@@ -47,6 +47,9 @@ async def read_number(reader):
     raise ValueError("Invalid VarInt")
 
 
+MENU_ACTION = re.compile(rb"moonbase:menu/open/[a-z]+")
+
+
 class Client:
     """Only the offline-mode login, configuration and play packets used in this test."""
 
@@ -81,7 +84,7 @@ class Client:
             raise RuntimeError(f"Offline login failed: {packet}, {payload[:150]!r}")
         self.send(3)
         self.send(0, text("en_us") + bytes([3, 0, 1, 127, 1, 0, 1, 0]))
-        self.menu_registry = False
+        self.pause_actions = []
         while True:
             packet, data = await self.receive()
             if b"moonbase:settings" in data and b"tkMC Settings" in data:
@@ -89,9 +92,9 @@ class Client:
                     raise RuntimeError("Missing home tooltip in the pause menu")
                 if b"minecraft:items" not in data or b"minecraft:item/ender_pearl" not in data:
                     raise RuntimeError("Missing pause menu item sprites")
-                if b"moonbase:menu/open/friends" not in data:
+                self.pause_actions = MENU_ACTION.findall(data)
+                if b"moonbase:menu/open/friends" not in self.pause_actions:
                     raise RuntimeError("Missing Friends shortcut in the pause menu")
-                self.menu_registry = True
             if packet == 3:
                 self.send(3)
                 break
@@ -977,13 +980,15 @@ async def check(port, protocol, original, changed):
         visitor.command("afk off")
         await visitor.expect(b"no longer AFK")
         print("PASS  Staff diagnostics, AFK and profile stats")
-        if not host.menu_registry:
+        if not host.pause_actions:
             raise RuntimeError("The configured pause dialog is missing from registry sync")
         host.command("moonbase settings")
         menu = await host.expect(b"moonbase:menu/open/homes")
         if b"tkMC Settings" not in menu or b"run_command" in menu or b"minecraft:item/ender_pearl" not in menu:
             raise RuntimeError("The command and pause menu should use the same native actions and title")
-        if b"moonbase:menu/open/settings" not in menu or any(b"open/" + k in menu for k in (b"chat", b"gameplay", b"friends")):
+        if MENU_ACTION.findall(menu) != host.pause_actions:
+            raise RuntimeError("The operator's settings command should match the pause menu buttons and order")
+        if b"moonbase:menu/open/settings" not in menu or any(b"open/" + k in menu for k in (b"chat", b"gameplay")):
             raise RuntimeError("Expected one Settings button")
         if menu.find(b"moonbase:menu/open/sending") <= menu.index(b"moonbase:menu/open/settings") or b"Change Channel" not in menu:
             raise RuntimeError("Missing Change Channel shortcut after Settings")
@@ -996,7 +1001,9 @@ async def check(port, protocol, original, changed):
         host.click(host.back)
         await host.page(b"Chat Settings")
         host.click(host.back)
-        await host.expect(b"moonbase:menu/open/groups")
+        menu = await host.expect(b"moonbase:menu/open/groups")
+        if MENU_ACTION.findall(menu) != host.pause_actions:
+            raise RuntimeError("Back from Chat Settings should restore the operator's pause menu buttons and order")
         await open_settings(host, b"Gameplay Settings")
         gameplay = await host.page(b"Automatic AFK Detection")
         host.click(gameplay[1])

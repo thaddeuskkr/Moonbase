@@ -994,13 +994,68 @@ class UtilityCommandsFeedbackTest {
     }
 
     @Test
+    void settingsCommandAndBackShowTheSameMenuAndRecheckFriendsAccess() throws Exception {
+        try (var link = BackendLink.start(settings.get(), MoonbaseLog.NONE)) {
+            var commands = commands();
+            var chat = chat(link, commands);
+            chat.joined(alice);
+            settings(chat, alice, "");
+            String menu = dialogs.getLast();
+            assertEquals(DialogActions.OPEN + "friends", button("Friends"));
+            click(commands, chat, alice, "Settings");
+            click(commands, chat, alice, "Chat Settings");
+            click(commands, chat, alice, "Back");
+            click(commands, chat, alice, "Back");
+            assertEquals(menu, dialogs.getLast());
+            click(commands, chat, alice, "Friends");
+            assertTrue(dialogs.getLast().contains("Send Friend Request"));
+            click(commands, chat, alice, "Back");
+            assertEquals(DialogActions.OPEN + "friends", button("Friends"));
+            click(commands, chat, alice, "Groups");
+            denied.add("moonbase.settings.friends");
+            click(commands, chat, alice, "Back");
+            assertEquals(DialogActions.OPEN + "groups", button("Groups"));
+            assertFalse(dialogs.getLast().contains(DialogActions.OPEN + "friends"));
+            settings(chat, alice, "");
+            assertFalse(dialogs.getLast().contains(DialogActions.OPEN + "friends"));
+            chat.close();
+            commands.close();
+        }
+    }
+
+    @Test
+    void customFriendsButtonMatchesPauseAndQuickActionsEvenWhenChatUsesTextMode() throws Exception {
+        configure(utilities("settings-menu.buttons", "friends=Contacts,homes=Bases", "settings-menu.quick-actions", "true"));
+        try (var link = BackendLink.start(settings.get(), MoonbaseLog.NONE)) {
+            var commands = commands();
+            var chat = chat(link, commands);
+            chat.joined(alice);
+            var pack = DialogPack.write(directory.resolve("menu"), settings.get().utilities().menu());
+            String hub = java.nio.file.Files.readString(pack.resolve("data/moonbase/dialog/settings.json"));
+            for (String tag : List.of("pause_screen_additions", "quick_actions")) {
+                assertTrue(java.nio.file.Files.readString(pack.resolve("data/minecraft/tags/dialog/" + tag + ".json"))
+                        .contains("moonbase:settings"));
+            }
+            settings(chat, alice, "");
+            assertEquals(hub, dialogs.getLast());
+            assertEquals(DialogActions.OPEN + "friends", button("Contacts"));
+            settings(chat, alice, "textmode on");
+            click(commands, chat, alice, "Contacts");
+            assertTrue(dialogs.getLast().contains("Send Friend Request"));
+            click(commands, chat, alice, "Back");
+            assertEquals(hub, dialogs.getLast());
+            chat.close();
+            commands.close();
+        }
+    }
+
+    @Test
     void changeChannelShortcutReturnsToItsOriginAndRespectsChatAccess() throws Exception {
         try (var link = BackendLink.start(settings.get(), MoonbaseLog.NONE)) {
             var commands = commands();
             var chat = chat(link, commands);
             chat.joined(alice);
             settings(chat, alice, "");
-            assertFalse(dialogs.getLast().contains(DialogActions.OPEN + "friends"));
             assertEquals(DialogActions.OPEN + "settings", button("Settings"));
             assertEquals(DialogActions.OPEN + "sending", button("Change Channel"));
             settings(chat, alice, "textmode on");
@@ -1412,13 +1467,18 @@ class UtilityCommandsFeedbackTest {
             commands.close();
             var reopened = commands();
             var panel = chat(link, reopened);
+            clicks.clear();
             settings(panel, alice, "");
+            assertTrue(clicks.contains("Alice: /moonbase settings friends-settings"));
+            assertFalse(clicks.stream().anyMatch(line -> line.startsWith("Alice: /friend")
+                    || line.startsWith("Alice: /moonbase friend") || line.equals("Alice: /moonbase settings friends")));
             reopened.execute(alice, "bed", new String[0]);
             assertTrue(clicks.contains("Alice: /moonbase:bed !confirm"));
             assertTrue(dialogs.isEmpty());
             settings(panel, alice, "textmode off");
             settings(panel, alice, "");
             assertEquals(1, dialogs.size());
+            assertEquals(DialogActions.OPEN + "friends", button("Friends"));
             panel.close();
             reopened.close();
         }
@@ -1823,7 +1883,6 @@ class UtilityCommandsFeedbackTest {
             chat.joined(bob);
             chat.execute(alice, "moonbase", new String[]{"settings"}, UtilityCommands.COMMANDS);
             assertTrue(dialogs.getLast().contains("moonbase:menu/open/groups"));
-            assertFalse(dialogs.getLast().contains("moonbase:menu/open/friends"));
             commands.dialogClick(alice, "moonbase:menu/open/groups", (k, type) -> null, chat, ignored -> {});
             commands.dialogClick(alice, button(0), (k, type) -> null, chat, ignored -> {});
             commands.dialogClick(alice, button(0), (k, type) -> k.equals("access") ? "public" : "Crew", chat, ignored -> {});

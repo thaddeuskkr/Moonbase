@@ -56,7 +56,7 @@ The forms below use the same arguments and permissions as the [chat commands](#c
 
 ### Settings panels
 
-Press **Esc** and select **Moonbase**, or look under **Custom Options** when several menus are installed. The server can [rename and organize the menu](configuration.md#player-settings-menu) and [restrict access to individual sections](permissions.md#settings-menu). For personal preferences, type `/moonbase settings`. Manage friendships separately through the pause menu or `/friends`. Hover over a button for a short explanation. Each click on a toggle saves that row immediately. Green shows the current choice and red means **OFF**. Use **Back** to return to the previous page or **Esc** to dismiss the menu. Personal forms expire after five minutes or when you open a new page. Reopen the menu if a button has expired.
+Press **Esc** and select **Moonbase**, or look under **Custom Options** when several menus are installed. The server can [rename and organize the menu](configuration.md#player-settings-menu) and [restrict access to individual sections](permissions.md#settings-menu). Type `/moonbase settings` to open the same menu with only the sections you can use. Choose **Friends** or type `/friends` to manage friendships. Hover over a button for a short explanation. Each click on a toggle saves that row immediately. Green shows the current choice and red means **OFF**. Use **Back** to return to the previous page or **Esc** to dismiss the menu. Personal forms expire after five minutes or when you open a new page. Reopen the menu if a button has expired.
 
 | Section | What you can do |
 | --- | --- |
@@ -64,7 +64,7 @@ Press **Esc** and select **Moonbase**, or look under **Custom Options** when sev
 | Player Stats | View your profile or type another player's name. Profiles show kills, deaths, mobs killed, distance on foot and jumps when available. Offline profiles use the last saved counters from the player’s last visible server. Playtime follows your existing permissions. |
 | Leaderboards | Compare playtime for today, this week, this month or all time. Select a period and choose **View Rankings**. Each page shows up to 10 players. Calendar periods use UTC. |
 | Teleport | Pick an online player, then choose **Ask to Teleport to Them** or **Ask Them to Teleport to You**. Only available directions appear. The list excludes vanished players and anyone who cannot receive either request from you. Choose **Refresh** to update it. |
-| Friends (pause menu) | Manage friend requests and see who is online. Select a friend to send a message, request a teleport, invite them to a group or view their stats. |
+| Friends | Manage friend requests and see who is online. Select a friend to send a message, request a teleport, invite them to a group or view their stats. |
 | Groups | Create a public, invite-only or password-protected group, browse listed groups, respond to invitations and manage your groups. |
 | Change Channel | Choose where to send chat directly from the main menu. You can also find this shortcut in Chat Settings. |
 | Settings → Teleport Settings | Choose who can ask in each direction and configure global auto-accept and travel confirmation. |
@@ -116,6 +116,8 @@ Each player can have 100 friends, 100 incoming requests and 100 outgoing request
 ### Playing without dialogs
 
 Use `/moonbase settings text` to see your settings in chat. To keep using chat, run **`/moonbase settings textmode on`**. This saves your choice across sessions. Both `/moonbase settings` and travel confirmations then use chat. Type the command shown beside **Confirm** or click it to proceed. Use `/moonbase settings textmode off` to restore dialogs on supported clients. The pause menu remains available on clients that support it.
+
+In chat, use [`/friend`](#friends-by-command) to manage friends and `/moonbase settings friends-settings` to change request and alert preferences. The **Friends** button stays available in the pause menu and Quick Actions even with text mode on.
 
 A travel prompt repeats your command with a confirmation marker, for example `/moonbase:home !confirm camp` or `/moonbase:tpa !confirm Alex`. For a group home it adds `!confirm-<group-uuid>` after the name to keep the destination tied to that group. Use the exact command in the prompt. This preference is separate from the single-use [unsafe landing code](#homes-and-warps).
 
