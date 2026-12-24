@@ -1,26 +1,29 @@
 package dev.tkkr.moonbase.minecraft;
 
-import dev.tkkr.moonbase.minecraft.mixin.SeatMarker;
 import dev.tkkr.moonbase.utility.SeatPosition;
 import dev.tkkr.moonbase.utility.UtilitySettings;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.protocol.game.ServerboundUseItemOnPacket;
+import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.world.entity.decoration.ArmorStand;
+import net.minecraft.world.entity.Display;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.CampfireBlock;
 import net.minecraft.world.level.block.SlabBlock;
 import net.minecraft.world.level.block.StairBlock;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.portal.TeleportTransition;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.VoxelShape;
 
 import java.util.function.DoubleBinaryOperator;
 
-public final class Seat extends ArmorStand {
+/** A non-living mount lets the client turn the rider's body independently of the seat. */
+public final class Seat extends Display.TextDisplay {
     private final BlockPos support;
     private BlockState state;
     private final SeatPosition anchor;
@@ -28,15 +31,14 @@ public final class Seat extends ArmorStand {
     private final java.util.UUID rider;
 
     private Seat(ServerPlayer player, BlockPos support, SeatPosition anchor, boolean clicked) {
-        super(player.level(), support.getX() + anchor.x(), support.getY() + anchor.y(), support.getZ() + anchor.z());
+        // The TEXT_DISPLAY constant moved from EntityType to EntityTypes in 26.2.
+        super(BuiltInRegistries.ENTITY_TYPE.getValue(Identifier.withDefaultNamespace("text_display")), player.level());
+        setPos(support.getX() + anchor.x(), support.getY() + anchor.y(), support.getZ() + anchor.z());
         this.anchor = anchor;
         this.clicked = clicked;
-        setYRot(player.getYRot());
-        setYBodyRot(player.getYRot());
         this.support = support;
         this.rider = player.getUUID();
         this.state = level().getBlockState(support);
-        ((SeatMarker) (Object) this).moonbase$marker(true);
         setInvisible(true);
         setNoGravity(true);
         setSilent(true);
@@ -118,6 +120,8 @@ public final class Seat extends ArmorStand {
     }
 
     private boolean supported(ServerPlayer player) {
+        if (getX() != support.getX() + anchor.x() || getY() != support.getY() + anchor.y()
+                || getZ() != support.getZ() + anchor.z()) return false;
         var current = level().getBlockState(support);
         if (current == state) return true;
         if (current.getBlock() != state.getBlock() || unsafe(current, clicked || anchor.y() < 1)) return false;
@@ -144,10 +148,12 @@ public final class Seat extends ArmorStand {
                 || !supported(player) || !headroom(level(), support)) discard();
     }
 
+    // Forced mounts such as /ride skip canAddPassenger.
+    @Override protected boolean couldAcceptPassenger() { return !isVehicle(); }
+    @Override public boolean startRiding(Entity vehicle, boolean force, boolean sendEvent) { return false; }
+    // A dimension transfer would recreate the mount as an ordinary, persistent display.
+    @Override public Entity teleport(TeleportTransition transition) { return null; }
     @Override public boolean shouldBeSaved() { return false; }
     @Override public boolean saveAsPassenger(net.minecraft.world.level.storage.ValueOutput output) { return false; }
     @Override public boolean canUsePortal(boolean allowPassengers) { return false; }
-    @Override public boolean isIgnoringBlockTriggers() { return true; }
-    @Override public boolean hurtServer(net.minecraft.server.level.ServerLevel level,
-                                        net.minecraft.world.damagesource.DamageSource source, float amount) { return false; }
 }

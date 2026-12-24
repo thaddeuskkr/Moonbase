@@ -816,15 +816,26 @@ async def seats_refill_and_alerts(host, visitor):
             use(71, 1)
         await asyncio.sleep(0.4)
         host.command(f'minecraft:execute on vehicle positioned {position} '
-                     'if entity @s[type=armor_stand,distance=..0.01] run tellraw Host "seated"')
+                     'if entity @s[type=text_display,distance=..0.01] run tellraw Host "seated"')
         await host.expect(b"seated")
         if block == "oak_fence":
             host.command("minecraft:setblock 12 71 10 oak_fence")
             await asyncio.sleep(0.3)
-            host.command('minecraft:execute on vehicle if entity @s[type=armor_stand] run tellraw Host "still seated"')
+            host.command('minecraft:execute on vehicle if entity @s[type=text_display] run tellraw Host "still seated"')
             await host.expect(b"still seated")
             host.command("minecraft:setblock 12 71 10 air")
         if block == "air":
+            # Ordinary displays can still move. Only the seat must stay anchored and single-rider.
+            host.command('minecraft:summon text_display 13 71 10 {Tags:["seat_probe"]}')
+            host.command("minecraft:tp @e[tag=seat_probe] 12.0 71.0 10.0")
+            host.command("minecraft:execute on vehicle run minecraft:ride @e[tag=seat_probe,limit=1] mount @s")
+            host.command("minecraft:execute on vehicle run minecraft:tp @s 13.5 72.5 10.5")
+            await asyncio.sleep(0.4)
+            host.command(f'minecraft:execute on vehicle positioned {position} '
+                         'if entity @s[type=text_display,distance=..0.01] '
+                         'if entity @e[tag=seat_probe,x=12,y=71,z=10,distance=..0.01] run tellraw Host "seat protected"')
+            await host.expect(b"seat protected")
+            host.command("minecraft:kill @e[tag=seat_probe]")
             host.send(43, b"\x20")  # Sneak to dismount
         elif block == "oak_slab[type=double]":
             host.command("minecraft:setblock 11 72 10 fire")
@@ -834,7 +845,7 @@ async def seats_refill_and_alerts(host, visitor):
             host.command("minecraft:setblock 11 71 10 air")
         await asyncio.sleep(0.7)
         host.send(43, b"\x00")
-        host.command('minecraft:execute unless entity @e[type=armor_stand,distance=..4] run tellraw Host "seat removed"')
+        host.command('minecraft:execute unless entity @e[type=text_display,distance=..4] run tellraw Host "seat removed"')
         await host.expect(b"seat removed")
         if block == "oak_slab":
             host.command("minecraft:setblock 11 73 10 air")
@@ -843,7 +854,7 @@ async def seats_refill_and_alerts(host, visitor):
             host.command("minecraft:setblock 11 71 10 air")
     if host.height_warnings != warnings:
         raise RuntimeError("Sitting triggered a build height warning")
-    print("PASS  Seat heights, two-hand clicks and cleanup on flat blocks, stairs, slabs, carpet, snow and fences")
+    print("PASS  Text display seat heights, two-hand clicks and cleanup on flat blocks, stairs, slabs, carpet, snow and fences")
 
     host.command("minecraft:tp @s 10.5 71 10.5")
     host.command("minecraft:item replace entity @s weapon.mainhand with gold_block")

@@ -10,8 +10,9 @@ import org.bukkit.block.data.BlockData;
 import org.bukkit.block.data.type.Campfire;
 import org.bukkit.block.data.type.Slab;
 import org.bukkit.block.data.type.Stairs;
-import org.bukkit.entity.ArmorStand;
+import org.bukkit.entity.Entity;
 import org.bukkit.entity.Player;
+import org.bukkit.entity.TextDisplay;
 
 import java.util.HashMap;
 import java.util.Map;
@@ -20,7 +21,12 @@ import java.util.function.DoubleBinaryOperator;
 import java.util.function.Predicate;
 
 final class PaperSeats {
-    private record Seat(ArmorStand stand, Block support, BlockData state, SeatPosition anchor, boolean clicked) {
+    private record Seat(TextDisplay display, Block support, BlockData state, SeatPosition anchor, boolean clicked) {
+        boolean anchored() {
+            return display.getWorld().equals(support.getWorld()) && display.getX() == support.getX() + anchor.x()
+                    && display.getY() == support.getY() + anchor.y() && display.getZ() == support.getZ() + anchor.z();
+        }
+
         boolean supported(BlockData current, double width) {
             return current.getMaterial() == state.getMaterial() && !unsafe(support, current, clicked || anchor.y() < 1)
                     && anchor.stillSupported(clicked, current.getMaterial().getKey().toString(), current instanceof Stairs,
@@ -33,6 +39,12 @@ final class PaperSeats {
 
     PaperSeats(Predicate<Player> combatBlocked) {
         this.combatBlocked = combatBlocked;
+    }
+
+    boolean owns(Entity entity) {
+        if (!(entity instanceof TextDisplay)) return false;
+        for (Seat seat : seats.values()) if (seat.display().equals(entity)) return true;
+        return false;
     }
 
     boolean sit(Player player, Block clicked, UtilitySettings settings) {
@@ -72,20 +84,18 @@ final class PaperSeats {
         remove(player);
         for (Seat seat : seats.values()) if (seat.support().equals(support)) return false;
         var marker = support.getLocation().add(anchor.x(), anchor.y(), anchor.z());
-        marker.setYaw(player.getYaw());
-        var stand = marker.getWorld().spawn(marker, ArmorStand.class, entity -> {
+        var display = marker.getWorld().spawn(marker, TextDisplay.class, entity -> {
             entity.setPersistent(false);
-            entity.setVisible(false);
-            entity.setMarker(true);
+            entity.setInvisible(true);
             entity.setInvulnerable(true);
             entity.setGravity(false);
             entity.setSilent(true);
         });
-        if (!stand.isValid() || !stand.addPassenger(player)) {
-            stand.remove();
+        if (!display.isValid() || !display.addPassenger(player)) {
+            display.remove();
             return false;
         }
-        seats.put(player.getUniqueId(), new Seat(stand, support, state, anchor, clicked != null));
+        seats.put(player.getUniqueId(), new Seat(display, support, state, anchor, clicked != null));
         return true;
     }
 
@@ -127,29 +137,29 @@ final class PaperSeats {
         if (seats.isEmpty()) return;
         seats.entrySet().removeIf(entry -> {
             var seat = entry.getValue();
-            var passengers = seat.stand().getPassengers();
-            if (seat.stand().isValid() && passengers.size() == 1 && !passengers.getFirst().isDead()
+            var passengers = seat.display().getPassengers();
+            if (seat.display().isValid() && seat.anchored() && passengers.size() == 1 && !passengers.getFirst().isDead()
                     && entry.getKey().equals(passengers.getFirst().getUniqueId())
                     && headroom(seat.support())) {
                 var current = seat.support().getBlockData();
                 if (seat.state().equals(current)) return false;
                 if (seat.supported(current, passengers.getFirst().getWidth())) {
-                    entry.setValue(new Seat(seat.stand(), seat.support(), current, seat.anchor(), seat.clicked()));
+                    entry.setValue(new Seat(seat.display(), seat.support(), current, seat.anchor(), seat.clicked()));
                     return false;
                 }
             }
-            seat.stand().remove();
+            seat.display().remove();
             return true;
         });
     }
 
     void remove(Player player) {
         var seat = seats.remove(player.getUniqueId());
-        if (seat != null) seat.stand().remove();
+        if (seat != null) seat.display().remove();
     }
 
     void close() {
-        seats.values().forEach(seat -> seat.stand().remove());
+        seats.values().forEach(seat -> seat.display().remove());
         seats.clear();
     }
 }

@@ -33,6 +33,8 @@ import org.bukkit.Statistic;
 import org.bukkit.event.entity.EntityChangeBlockEvent;
 import org.bukkit.event.entity.EntityDamageEvent;
 import org.bukkit.event.entity.EntityInteractEvent;
+import org.bukkit.event.entity.EntityMountEvent;
+import org.bukkit.event.entity.EntityTeleportEvent;
 import org.bukkit.event.entity.PlayerDeathEvent;
 import org.bukkit.event.block.BlockPlaceEvent;
 import org.bukkit.event.player.PlayerItemConsumeEvent;
@@ -1000,6 +1002,17 @@ final class PaperUtilities implements UtilityCommands.Platform<Player>, Listener
 
     @Override public boolean sit(Player player) {
         return !concealed(player) && seats.sit(player, null, link.settings().utilities());
+    }
+
+    @EventHandler(ignoreCancelled = true)
+    public void seatMount(EntityMountEvent event) {
+        // The seat is registered only after its intended rider has mounted.
+        if (seats.owns(event.getMount()) || seats.owns(event.getEntity())) event.setCancelled(true);
+    }
+
+    @EventHandler(ignoreCancelled = true)
+    public void seatTeleport(EntityTeleportEvent event) {
+        if (seats.owns(event.getEntity())) event.setCancelled(true);
     }
 
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
