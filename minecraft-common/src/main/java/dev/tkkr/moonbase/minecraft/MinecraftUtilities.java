@@ -7,6 +7,7 @@ import dev.tkkr.moonbase.link.BackendActions;
 import dev.tkkr.moonbase.utility.Alert;
 import dev.tkkr.moonbase.utility.Gameplay;
 import dev.tkkr.moonbase.utility.UtilityCommands;
+import dev.tkkr.moonbase.utility.UtilityCommands.Movement;
 import dev.tkkr.moonbase.utility.PlayerStats;
 import dev.tkkr.moonbase.utility.CommandSyntax;
 import dev.tkkr.moonbase.utility.CommandTree;
@@ -513,6 +514,7 @@ public final class MinecraftUtilities implements UtilityCommands.Platform<Server
         if (game == null) {
             return false;
         }
+        game.commands.commandInput(player, command);
         CommandRestrictions restrictions = game.link.settings().commands();
         if (!restrictions.active()) {
             return false;
@@ -601,6 +603,17 @@ public final class MinecraftUtilities implements UtilityCommands.Platform<Server
     @Override
     public void afkChanged(ServerPlayer player, boolean away) {
         MinecraftVanish.afkChanged(player, away);
+    }
+
+    public static void movementInput(ServerPlayer player) {
+        if (runtime != null) runtime.commands.movementInput(player, runtime.movement(player));
+    }
+
+    @Override
+    public Movement movement(ServerPlayer player) {
+        var input = player.getLastClientInput();
+        return Movement.of(input.forward(), input.backward(), input.left(), input.right(),
+                input.jump(), input.shift(), player.getAbilities().flying || player.isInWater() || player.isInLava());
     }
 
     @Override
@@ -1286,8 +1299,9 @@ public final class MinecraftUtilities implements UtilityCommands.Platform<Server
 
     @Override
     public boolean vanish(ServerPlayer player) {
-        if (chat != null && !vanished(player)) chat.vanished(player);
-        return MinecraftVanish.toggle(player);
+        boolean hidden = MinecraftVanish.toggle(player);
+        if (chat != null) chat.visibilityChanged(player, hidden);
+        return hidden;
     }
 
     @Override

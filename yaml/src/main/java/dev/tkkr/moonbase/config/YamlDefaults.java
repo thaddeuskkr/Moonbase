@@ -46,9 +46,11 @@ public record YamlDefaults(Path path, String contents, boolean changed) {
             "formats.social-spy", "<color:#767676><bold>SS</bold> [<target> @ <server>]</color> "
                     + "<prefix><name><suffix><color:#767676><bold>»</bold></color> <message>",
             "utilities.settings-menu.title", "Moonbase Settings",
+            "utilities.max-item-amount", "64",
             "utilities.settings-menu.buttons", "[homes=Homes, stats=Player stats, leaders=Leaderboards, teleport=Teleport settings, friends=Friends, groups=Groups, chat=Chat settings, gameplay=Gameplay settings]",
             "utilities.vanilla-overrides", "[gamemode, give, time, weather, clear, xp, enchant, tp, list]"),
             "messages.yml", Map.ofEntries(
+            Map.entry("backend.afk-on", "<yellow>You are AFK.</yellow> <gray>Move, chat or use /afk off to return.</gray>"),
             Map.entry("backend.travel-confirm", "<yellow><question></yellow> <click:run_command:\"<command>\"><green>[Confirm]</green></click>"),
             Map.entry("backend.friend-request", "<yellow><player> sent a friend request. Open Friends → Friend requests.</yellow>"),
             Map.entry("backend.settings-trusted-full", "<red>Remove a visitor before adding another.</red>"),
@@ -443,6 +445,7 @@ public record YamlDefaults(Path path, String contents, boolean changed) {
                 changed |= upgrade(nested, additions, path + ".", superseded);
             } else if (tuple.getValueNode() instanceof ScalarNode scalar && replacement instanceof ScalarNode
                     && scalar.getValue().equals(superseded.get(path))) {
+                if (path.equals("utilities.max-item-amount") && !upgradeItemLimitHelp(tuple, defaults)) continue;
                 replaceValue(tuples, index, replacement);
                 changed = true;
             } else if (tuple.getValueNode() instanceof SequenceNode sequence && replacement instanceof SequenceNode
@@ -452,6 +455,20 @@ public record YamlDefaults(Path path, String contents, boolean changed) {
             }
         }
         return changed;
+    }
+
+    /** Refresh the bundled help once so an operator can subsequently choose a one-stack limit again. */
+    private static boolean upgradeItemLimitHelp(NodeTuple tuple, MappingNode defaults) throws IOException {
+        Node key = tuple.getKeyNode();
+        var bundled = defaults.getValue().get(indexOf(defaults, "max-item-amount")).getKeyNode();
+        var help = bundled.getBlockComments().getLast();
+        var comments = new ArrayList<CommentLine>();
+        if (key.getBlockComments() != null) comments.addAll(key.getBlockComments());
+        if (comments.stream().anyMatch(line -> line.getValue().equals(help.getValue()))) return false;
+        comments.removeIf(line -> line.getValue().strip().equals("Most items /item and /give hand out at once, up to 2304."));
+        comments.add(help);
+        key.setBlockComments(comments);
+        return true;
     }
 
     /** Writes a list of plain values as {@code [a, b, c]}, or returns null when it holds anything else. */

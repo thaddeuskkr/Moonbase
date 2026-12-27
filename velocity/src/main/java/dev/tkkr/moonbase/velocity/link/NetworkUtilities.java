@@ -252,8 +252,7 @@ public final class NetworkUtilities implements AutoCloseable {
 
     @Subscribe
     public void chatActivity(com.velocitypowered.api.event.player.PlayerChatEvent event) {
-        Player player = event.getPlayer();
-        recordInput(player);
+        recordInput(event.getPlayer());
     }
 
     private void sample(ServerConnection connection, String value) {
@@ -275,8 +274,8 @@ public final class NetworkUtilities implements AutoCloseable {
         // Restore normal mining when an operator revokes permission, and restore tools on a later grant.
         syncPowerTools(player);
         if (!settings.settings().disabled("afk")) {
-            afk.sample(id, sample.idleMillis(), Gameplay.afkSeconds(states.preferences(id), settings.settings().afkSeconds()),
-                    afkMessages(player));
+            int timeout = Gameplay.afkSeconds(states.preferences(id), settings.settings().afkSeconds());
+            afk.sample(id, sample.idleMillis(), sample.moved(), timeout, afkMessages(player));
         }
         syncPreferences(id);
     }
@@ -346,13 +345,12 @@ public final class NetworkUtilities implements AutoCloseable {
      */
     @Subscribe
     public void vanillaFallback(CommandExecuteEvent event) {
-        if (!event.getResult().isAllowed() || !(event.getCommandSource() instanceof Player player)) {
-            return;
-        }
+        if (!(event.getCommandSource() instanceof Player player)) return;
         String root = root(event.getCommand());
         if (!root.equals("afk") && !root.equals("moonbase:afk")) {
             recordInput(player);
         }
+        if (!event.getResult().isAllowed()) return;
         if (COMMANDS.contains(root) && vanillaName(root) && !allowed(player, root, false)) {
             event.setResult(CommandExecuteEvent.CommandResult.forwardToServer());
         }
@@ -1478,7 +1476,7 @@ public final class NetworkUtilities implements AutoCloseable {
         if (proxy.getPlayer(player.getUniqueId()).orElse(null) != player) return;
         release(player);
         samples.remove(player.getUniqueId());
-        afk.forget(player.getUniqueId());
+        if (event.getPreviousServer() == null) afk.forget(player.getUniqueId());
         boolean vanished = hidden(player);
         syncedTools.remove(player);
         player.getCurrentServer().ifPresent(connection -> {
@@ -1579,7 +1577,7 @@ public final class NetworkUtilities implements AutoCloseable {
             tell(player, "no-permission", "<red>You do not have permission to do that.</red>");
             return;
         }
-        recordInput(player);
+        afk.menuActivity(player.getUniqueId());
         if (selection.chat()) {
             if (dialogHandler != null) dialogHandler.accept(player, selection);
         } else {

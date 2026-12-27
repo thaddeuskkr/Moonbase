@@ -11,14 +11,16 @@ public record PlayerStats(int deaths, int kills, int mobs, long metres, int jump
         return value == null ? null : Sample.decode("0 " + value).stats();
     }
 
-    public record Sample(long idleMillis, PlayerStats stats) {
+    /** The optional marker reports movement input during AFK, never inferred from native idle time. */
+    public record Sample(long idleMillis, PlayerStats stats, boolean moved) {
         public String encode() {
-            return idleMillis + " " + stats.encode();
+            return idleMillis + " " + stats.encode() + (moved ? " moved" : "");
         }
 
         public static Sample decode(String value) {
             String[] fields = value.split(" ");
-            if (fields.length != 6) {
+            boolean moved = fields.length == 7 && fields[6].equals("moved");
+            if (fields.length != 6 && !moved) {
                 throw new IllegalArgumentException("Malformed player sample");
             }
             long idle = Long.parseLong(fields[0]);
@@ -26,7 +28,7 @@ public record PlayerStats(int deaths, int kills, int mobs, long metres, int jump
                 throw new IllegalArgumentException("Negative idle duration");
             }
             return new Sample(idle, new PlayerStats(Integer.parseInt(fields[1]), Integer.parseInt(fields[2]),
-                    Integer.parseInt(fields[3]), Long.parseLong(fields[4]), Integer.parseInt(fields[5])));
+                    Integer.parseInt(fields[3]), Long.parseLong(fields[4]), Integer.parseInt(fields[5])), moved);
         }
     }
 }

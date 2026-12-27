@@ -12,6 +12,7 @@ import shutil
 import socket
 import struct
 import tempfile
+import time
 import uuid
 from zipfile import ZipFile
 
@@ -155,6 +156,10 @@ class Client:
 
     def command(self, command):
         self.send(7, text(command))
+
+    def chat(self, message):
+        # Offline clients send no signature and have no signed messages to acknowledge.
+        self.send(9, text(message) + struct.pack(">qq", time.time_ns() // 1_000_000, 0) + bytes(6))
 
     async def complete(self, command, expected):
         """Check one plain suggestion and the exact word Minecraft would replace."""
@@ -937,18 +942,52 @@ async def sign_edit(host):
     print("PASS  Sign targeting, click fallback, mixed formatting, preview, editable codes and wax protection")
 
 
+async def check_give(host, visitor):
+    host.command("give Visitor stone 2305")
+    await host.expect(b"up to 2304 items")
+    host.command("give Visitor stone 2304")
+    await host.expect(b"Giving 2304")
+    await visitor.expect(b"gave you 2304")
+    host.command("minecraft:scoreboard objectives add item_count dummy")
+    host.command("minecraft:execute store result score Visitor item_count run minecraft:clear Visitor stone 0")
+    host.command('minecraft:execute if score Visitor item_count matches 2304 unless entity @e[type=item] '
+                 'run tellraw Host "full inventory"')
+    await host.expect(b"full inventory")
+    host.command("moonbase:give Visitor diamond 64")
+    await host.expect(b"Giving 64")
+    host.command('minecraft:execute if entity @e[type=item,nbt={Item:{id:"minecraft:diamond",count:64}}] '
+                 'run tellraw Host "overflow dropped"')
+    await host.expect(b"overflow dropped")
+    host.command('minecraft:kill @e[type=item,nbt={Item:{id:"minecraft:diamond"}}]')
+    host.command("minecraft:clear Visitor stone")
+    print("PASS  Give limit, 36 stacks in inventory and overflow drop")
+
+
 async def combat_logout(host, visitor):
     host.command("minecraft:tp Visitor ~5 ~ ~")
     host.command("minecraft:item replace entity Visitor weapon.mainhand with minecraft:emerald")
     host.hud.clear()
     visitor.hud.clear()
+    visitor.command("afk on")
+    await visitor.expect(b"You are AFK")
     host.command("minecraft:damage Visitor 1 minecraft:player_attack by Host")
     await host.expect(b"commands.damage.success")
     await asyncio.sleep(0.7)
     if not all(any(b"Combat: " in data for data in client.hud) for client in (host, visitor)):
         raise RuntimeError("Expected both players to receive the PvP countdown")
+    # Wait through a full idle sample after the attack, before the visitor sends any input.
+    await asyncio.sleep(3.2)
+    host.command("profile Visitor")
+    await host.expect(b"AFK")
     visitor.command("spawn")
+    await visitor.expect(b"no longer AFK")
     await visitor.expect(b"while in combat")
+    visitor.command("afk on")
+    await visitor.expect(b"You are AFK")
+    visitor.send(43, b"\x01")
+    visitor.send(43, b"\x00")
+    await visitor.expect(b"no longer AFK")
+    print("PASS  AFK survives player damage and clears on command or movement input")
     await open_settings(visitor, b"Gameplay Settings")
     buttons = await visitor.page(b"Combat Timer")
     visitor.click(buttons[-11])  # Restricted controls before the timer are hidden for ordinary players.
@@ -997,6 +1036,7 @@ async def check(port, protocol, original, changed):
         await host.expect(b"Updated 2")
         await visitor.expect(b"Current channel: local")
         print("PASS  Channel wildcard, alias and permission checks")
+        await check_give(host, visitor)
         await settings_commands(host, visitor)
         await check_fullbright(host)
         await check_smite_and_kittycannon(host, visitor)
@@ -1023,6 +1063,11 @@ async def check(port, protocol, original, changed):
         await host.expect(b"Jumps")
         visitor.command("afk off")
         await visitor.expect(b"no longer AFK")
+        visitor.command("moonbase:afk")
+        await visitor.expect(b"You are AFK")
+        visitor.chat("Back from AFK")
+        await visitor.expect(b"no longer AFK")
+        await host.expect(b"Back from AFK")
         print("PASS  Staff diagnostics, AFK and profile stats")
         if not host.pause_actions:
             raise RuntimeError("The configured pause dialog is missing from registry sync")

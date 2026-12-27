@@ -58,7 +58,9 @@ class BackendProtocolTest {
 
     @Test
     void presenceReportsAreBoundToOnePlayerAndAcceptedOnlyOnce() {
-        var sample = new PlayerStats.Sample(300_000, new PlayerStats(12, 3, 4, 36_000, 64));
+        var sample = new PlayerStats.Sample(0, new PlayerStats(12, 3, 4, 36_000, 64), true);
+        assertFalse(PlayerStats.Sample.decode("0 12 3 4 36000 64").moved());
+        assertThrows(IllegalArgumentException.class, () -> PlayerStats.Sample.decode("0 12 3 4 36000 64 extra"));
         BackendActions bridge = new BackendActions(secret);
         UUID id = UUID.randomUUID();
         byte[] frame = bridge.encode(id, new Action(Type.PRESENCE, sample.encode()));

@@ -54,6 +54,24 @@ class StandaloneConfigTest {
     }
 
     @Test
+    void upgradesTheBundledItemLimitOnceAndRetainsAnExplicitOneStackLimit() throws Exception {
+        var config = directory.resolve("config.yml");
+        Files.writeString(config, """
+                utilities:
+                  # Keep my note
+                  # Most items /item and /give hand out at once, up to 2304.
+                  max-item-amount: 64 # per player
+                """);
+        assertEquals(2304, UtilityDefaults.standalone(directory).utilities().maxItemAmount());
+        String upgraded = Files.readString(config);
+        assertTrue(upgraded.contains("# Keep my note"));
+        assertTrue(upgraded.contains("max-item-amount: 2304 # per player"));
+        assertFalse(upgraded.contains("Most items /item"));
+        Files.writeString(config, upgraded.replace("max-item-amount: 2304", "max-item-amount: 64"));
+        assertEquals(64, UtilityDefaults.standalone(directory).utilities().maxItemAmount());
+    }
+
+    @Test
     void migratesClickToSitDefaultsAndPreservesAnEmptyList() throws Exception {
         var defaults = UtilityDefaults.standalone(directory).utilities();
         assertTrue(defaults.canSitOn("minecraft:oak_stairs", true, false));

@@ -275,9 +275,10 @@ public final class GroupDialogs {
     }
 
     private void voiceButton(DialogPage page, Group group) {
-        if (actions.voice().available() && !controls.enabled("vanish")) {
+        if (actions.voice().available()) {
+            String warning = controls.enabled("vanish") ? " Group members can hear you while vanished." : "";
             page.action(item("goat_horn"), "Join Group Voice", "Join voice for " + group.name()
-                    + ". This replaces your current Plasmo voice group.", route(group) + " voice");
+                    + ". This replaces your current Plasmo voice group." + warning, route(group) + " voice");
         }
     }
 

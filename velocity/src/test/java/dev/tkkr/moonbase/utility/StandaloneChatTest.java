@@ -83,6 +83,37 @@ class StandaloneChatTest {
     }
 
     @Test
+    void hiddenLoginWaitsForUnvanishAndAllowsDeliberateVoiceWhileHidden() throws Exception {
+        try (var link = BackendLink.start(new BackendSettings("", true, Map.of()), MoonbaseLog.NONE)) {
+            var chat = new StandaloneChat<>(platform(), link, directory, Clock.systemUTC(), ignored -> {});
+            run(chat, alice, "group", "create", "Builders");
+            var rooms = new GroupVoiceTest.Rooms();
+            rooms.connected = true;
+            chat.voice.ready(rooms);
+            hidden = true;
+            chat.joined(alice);
+            assertEquals(0, rooms.automaticJoins);
+            hidden = false;
+            chat.visibilityChanged(alice, false);
+            var members = rooms.members.values().iterator().next();
+            assertTrue(members.containsKey(alice.id()));
+            assertEquals(1, rooms.automaticJoins);
+            hidden = true;
+            chat.visibilityChanged(alice, true);
+            assertTrue(members.isEmpty());
+            run(chat, alice, "group", "voice");
+            assertTrue(members.containsKey(alice.id()));
+            run(chat, alice, "group", "voice", "leave");
+            run(chat, alice, "moonbase", "settings", "voiceautojoin", "off");
+            hidden = false;
+            chat.visibilityChanged(alice, false);
+            assertTrue(members.isEmpty());
+            assertEquals(1, rooms.automaticJoins);
+            chat.close();
+        }
+    }
+
+    @Test
     void groupVoiceIsOptionalOnStandaloneServers() throws Exception {
         try (var link = BackendLink.start(new BackendSettings("", true, Map.of()), MoonbaseLog.NONE)) {
             var chat = new StandaloneChat<>(platform(), link, directory, Clock.systemUTC(), ignored -> {});
@@ -418,6 +449,8 @@ class StandaloneChatTest {
                             || args[1].equals("moonbase.command.channel.others")
                             || (args[0] == guest && args[1].equals("moonbase.command.channel.all"))
                             || (args[0] == guest && args[1].equals(StandaloneChat.permission("socialspy")));
+                    case "vanished" -> hidden && args[0] == alice;
+                    case "schedule" -> { ((Runnable) args[1]).run(); yield null; }
                     case "canSee" -> !hidden || args[1] != alice || args[0] == alice;
                     case "find" -> players.stream().filter(player ->
                             player.id().equals(args[0]) || player.name().equals(args[0])).findFirst().orElse(null);

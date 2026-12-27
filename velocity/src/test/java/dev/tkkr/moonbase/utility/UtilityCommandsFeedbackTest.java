@@ -8,6 +8,7 @@ import dev.tkkr.moonbase.link.BackendActions.Type;
 import dev.tkkr.moonbase.link.BackendSettings;
 import dev.tkkr.moonbase.link.BackendLink;
 import dev.tkkr.moonbase.link.MoonbaseLog;
+import dev.tkkr.moonbase.utility.UtilityCommands.Movement;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -64,6 +65,7 @@ class UtilityCommandsFeedbackTest {
     private int vanishChanges;
     private final List<String> sleepChanges = new ArrayList<>();
     private long idleMillis;
+    private Movement movement = Movement.NONE;
     private final MutableClock clock = new MutableClock(Instant.ofEpochMilli(1_000_000));
 
     private void configure(UtilitySettings utilities) {
@@ -258,8 +260,12 @@ class UtilityCommandsFeedbackTest {
         commands.samplePlayers(null);
         assertTrue(commands.away(alice.id()));
         idleMillis = 50;
+        position.set(new UtilityCommands.Position("world", 7, 65, 2, 0, 0));
         commands.samplePlayers(null);
-        assertTrue(!commands.away(alice.id()));
+        assertTrue(commands.away(alice.id()));
+        commands.movementInput(alice, Movement.JUMP);
+        commands.samplePlayers(null);
+        assertFalse(commands.away(alice.id()));
         commands.execute(alice, "afk", new String[]{"on"});
         commands.disconnected(alice);
         assertTrue(!commands.away(alice.id()));
@@ -274,7 +280,13 @@ class UtilityCommandsFeedbackTest {
         commands.samplePlayers(null);
         assertEquals(List.of("Alice:true"), sleepChanges);
         idleMillis = 0;
+        commands.movementInput(bob, Movement.TRAVEL);
         commands.samplePlayers(null);
+        assertTrue(commands.away(alice.id()));
+        movement = Movement.TRAVEL;
+        commands.samplePlayers(null);
+        assertFalse(commands.away(alice.id()));
+        movement = Movement.NONE;
         commands.execute(alice, "afk", new String[]{"on"});
         commands.execute(alice, "afk", new String[]{"on"});
         commands.execute(alice, "afk", new String[]{"off"});
@@ -285,9 +297,39 @@ class UtilityCommandsFeedbackTest {
     }
 
     @Test
+    void standaloneChatAndCommandsClearOnlyTheSendersAfkAndPreserveTheToggle() throws Exception {
+        try (var link = BackendLink.start(settings.get(), MoonbaseLog.NONE)) {
+            var commands = commands();
+            var chat = chat(link, commands);
+            commands.execute(alice, "afk", new String[]{"on"});
+            commands.commandInput(bob, "profile Alice");
+            chat.intercept(bob, "Hello Alice");
+            assertTrue(commands.away(alice.id()));
+            chat.intercept(alice, "Hello Bob");
+            assertFalse(commands.away(alice.id()));
+
+            commands.execute(alice, "afk", new String[]{"on"});
+            commands.commandInput(alice, "minecraft:list");
+            assertFalse(commands.away(alice.id()));
+            commands.commandInput(alice, "ping");
+
+            commands.execute(alice, "afk", new String[]{"on"});
+            commands.commandInput(alice, "afk on");
+            commands.commandInput(alice, "moonbase:afk");
+            assertTrue(commands.away(alice.id()));
+            commands.execute(alice, "afk", new String[0]);
+            assertFalse(commands.away(alice.id()));
+            assertEquals(List.of("Alice:true", "Alice:false", "Alice:true", "Alice:false", "Alice:true", "Alice:false"), sleepChanges);
+            chat.close();
+            commands.close();
+        }
+    }
+
+    @Test
     void linkedSleepUsesProxyAfkAndKeepsTextModeIndependent() throws Exception {
         var commands = linkedCommands();
         assertEquals("", commands.teleportAction(alice, Type.PREFERENCES, "1101001"));
+        commands.commandInput(alice, "bed");
         assertTrue(commands.away(alice.id()));
         commands.execute(alice, "bed", new String[0]);
         assertFalse(dialogs.isEmpty());
@@ -305,18 +347,58 @@ class UtilityCommandsFeedbackTest {
     }
 
     @Test
-    void proxyInputResetsAutomaticAfkUntilTheNextFullIdlePeriod() {
+    void proxyChatAndCommandsClearAfkOnceAndRestartTheTimeout() {
         var tracker = new AfkTracker(clock);
         ActivityCommands.Messages messages = (key, fallback, values) -> output.add(key);
-        tracker.sample(alice.id(), 300_000, 300, messages);
-        tracker.input(alice.id(), messages);
+        UUID id = alice.id();
+        assertFalse(tracker.input(id, messages));
         advance(299_999);
-        tracker.sample(alice.id(), 700_000, 300, messages);
-        assertTrue(!tracker.away(alice.id()));
+        tracker.sample(id, 700_000, false, 300, messages);
+        assertFalse(tracker.away(id));
         advance(1);
-        tracker.sample(alice.id(), 700_001, 300, messages);
-        assertTrue(tracker.away(alice.id()));
-        assertEquals(List.of("afk-on", "afk-off", "afk-on"), output);
+        tracker.sample(id, 700_001, false, 300, messages);
+        assertTrue(tracker.away(id));
+        assertTrue(tracker.input(id, messages));
+        assertFalse(tracker.input(id, messages));
+        tracker.sample(id, 700_002, false, 300, messages);
+        assertFalse(tracker.away(id));
+        assertEquals(List.of("afk-on", "afk-off"), output);
+    }
+
+    @Test
+    void linkedMovementMustComeFromThePlayerWhileAway() throws Exception {
+        var commands = linkedCommands();
+        var tracker = new AfkTracker(clock);
+        ActivityCommands.Messages messages = (key, fallback, values) -> output.add(key);
+        UUID id = alice.id();
+        tracker.sample(id, 300_000, false, 300, messages);
+
+        // Input before AFK, server-side displacement and a vanilla idle reset cannot wake Alice.
+        commands.movementInput(alice, Movement.TRAVEL);
+        commands.teleportAction(alice, Type.PREFERENCES, "1100001");
+        position.set(new UtilityCommands.Position("world", 9, 64, 5, 0, 0));
+        var sample = new AtomicReference<PlayerStats.Sample>();
+        java.util.function.BiConsumer<Player, PlayerStats.Sample> relay = (player, report) -> {
+            if (player == alice) sample.set(PlayerStats.Sample.decode(report.encode()));
+        };
+        commands.samplePlayers(relay);
+        tracker.sample(id, sample.get().idleMillis(), sample.get().moved(), 300, messages);
+        assertTrue(tracker.away(id));
+
+        commands.movementInput(alice, Movement.TRAVEL);
+        commands.movementInput(alice, Movement.NONE);
+        commands.samplePlayers(relay);
+        tracker.sample(id, sample.get().idleMillis(), sample.get().moved(), 300, messages);
+        assertFalse(tracker.away(id));
+        assertTrue(commands.away(id)); // The backend waits for Velocity's decision.
+        commands.samplePlayers(relay);
+        assertTrue(sample.get().moved());
+        commands.teleportAction(alice, Type.PREFERENCES, "11");
+        assertFalse(commands.away(id));
+        commands.teleportAction(alice, Type.PREFERENCES, "1100001");
+        commands.samplePlayers(relay);
+        assertFalse(sample.get().moved());
+        assertEquals(List.of("afk-on", "afk-off"), output);
     }
 
     @Test
@@ -495,23 +577,54 @@ class UtilityCommandsFeedbackTest {
     }
 
     @Test
-    void movingCancelsTheWarmupButJumpingInPlaceDoesNot() throws Exception {
+    void directionalTapCancelsWarmupEvenBetweenSamplesButJumpingAndDriftingDoNot() throws Exception {
         configure(utilities("teleport.delay-seconds", "3"));
         var commands = commands();
         commands.execute(alice, "sethome", new String[]{"base"});
         output.clear();
 
         commands.execute(alice, "home", new String[]{"base"});
-        position.set(new UtilityCommands.Position("world", 1.2, 65, 2.1, 90, 10));
+        commands.movementInput(alice, Movement.JUMP);
+        position.set(new UtilityCommands.Position("world", 5, 67, 2, 90, 10));
+        commands.movementInput(bob, Movement.TRAVEL);
         advance(250);
         assertEquals(1, output.size());
-        position.set(new UtilityCommands.Position("world", 3, 64, 2, 0, 0));
+        commands.movementInput(alice, Movement.TRAVEL);
+        commands.movementInput(alice, Movement.NONE);
         advance(250);
         assertEquals("Teleport cancelled because you moved.", output.getLast());
         for (int tick = 0; tick < 20; tick++) {
             advance(250);
         }
         assertEquals(2, output.size());
+    }
+
+    @Test
+    void passiveDisplacementAndDisabledCancellationAllowTravel() throws Exception {
+        configure(utilities("teleport.delay-seconds", "1"));
+        var commands = commands();
+        var destination = position.get();
+        commands.execute(alice, "sethome", new String[]{"base"});
+        commands.execute(alice, "home", new String[]{"base"});
+        position.set(new UtilityCommands.Position("world", 8, 61, -4, 0, 0));
+        advance(1000);
+        assertEquals(List.of(destination), teleports);
+
+        configure(utilities("teleport.delay-seconds", "1", "teleport.cancel-on-move", "false"));
+        commands.execute(alice, "home", new String[]{"base"});
+        movement = Movement.TRAVEL;
+        commands.movementInput(alice, movement);
+        advance(1000);
+        assertEquals(List.of(destination, destination), teleports);
+    }
+
+    @Test
+    void movementTracksDirectionAndVerticalControlsButAllowsAnOrdinaryJump() {
+        assertEquals(Movement.NONE, Movement.of(false, false, false, false, false, false, true));
+        assertEquals(Movement.JUMP, Movement.of(false, false, false, false, true, false, false));
+        assertEquals(Movement.TRAVEL, Movement.of(false, false, false, false, true, false, true));
+        assertEquals(Movement.TRAVEL, Movement.of(false, false, false, false, false, true, true));
+        assertEquals(Movement.TRAVEL, Movement.of(false, false, true, false, false, false, false));
     }
 
     @Test
@@ -522,10 +635,25 @@ class UtilityCommandsFeedbackTest {
         String reply = commands.teleportAction(alice, dev.tkkr.moonbase.link.BackendActions.Type.TRAVEL_START, "");
         String token = reply.split(" ")[0];
         assertEquals("1000", reply.split(" ")[1]);
+        position.set(new UtilityCommands.Position("world", 8, 61, -4, 0, 0));
         advance(1_000);
         assertEquals(null, commands.teleportAction(alice, dev.tkkr.moonbase.link.BackendActions.Type.TRAVEL_CHECK, "other"));
         assertEquals("", commands.teleportAction(alice, dev.tkkr.moonbase.link.BackendActions.Type.TRAVEL_CHECK, token));
         assertEquals(null, commands.teleportAction(alice, dev.tkkr.moonbase.link.BackendActions.Type.TRAVEL_CHECK, token));
+    }
+
+    @Test
+    void linkedWarmupsRejectTappedAndHeldInputIncludingAtFinalCheck() throws Exception {
+        configure(utilities("teleport.delay-seconds", "1"));
+        var commands = linkedCommands();
+        String token = commands.teleportAction(alice, Type.TRAVEL_START, "").split(" ")[0];
+        commands.movementInput(alice, Movement.TRAVEL);
+        assertNull(commands.teleportAction(alice, Type.TRAVEL_CHECK, token));
+        token = commands.teleportAction(alice, Type.TRAVEL_START, "").split(" ")[0];
+        movement = Movement.TRAVEL;
+        assertNull(commands.teleportAction(alice, Type.TRAVEL_CHECK, token));
+        movement = Movement.NONE;
+        assertNull(commands.teleportAction(alice, Type.TRAVEL_CHECK, token));
     }
 
     @Test
@@ -2064,6 +2192,20 @@ class UtilityCommandsFeedbackTest {
     }
 
     @Test
+    void giveAndItemAllowMultipleStacksAndRejectExcessInsteadOfTruncating() throws Exception {
+        var commands = commands();
+        commands.execute(alice, "give", new String[]{"Bob", "stone", "128"});
+        commands.execute(alice, "i", new String[]{"diamond", "2304"});
+        commands.execute(alice, "give", new String[]{"*", "stone", "2305"});
+        commands.execute(alice, "item", new String[]{"diamond", "2147483647"});
+        assertEquals(List.of("Alice: Giving 128 of minecraft:stone to Bob.",
+                "Bob: Alice gave you 128 × minecraft:stone.",
+                "Alice: Giving 2304 of minecraft:diamond.",
+                "Alice: You can only spawn up to 2304 items at once.",
+                "Alice: You can only spawn up to 2304 items at once."), addressed);
+    }
+
+    @Test
     void itemSpeedAndRepairLimitsAreEnforced() throws Exception {
         configure(utilities("max-item-amount", "16", "item-blacklist", "bedrock", "max-walk-speed", "4",
                 "repair-enchanted", "false"));
@@ -2929,6 +3071,7 @@ class UtilityCommandsFeedbackTest {
                         yield null;
                     }
                     case "idleMillis" -> args[0] == alice ? idleMillis : 0L;
+                    case "movement" -> args[0] == alice ? movement : Movement.NONE;
                     case "dimension" -> "overworld";
                     case "biome" -> "dark_forest";
                     case "time" -> 18000L;

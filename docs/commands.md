@@ -155,7 +155,7 @@ Use lower-case options. For example, `/moonbase settings visits friends` allows 
 | Syntax | Accepted values and effect |
 | --- | --- |
 | `/moonbase settings <dmtoggle\|invites\|visits\|summons> <anyone\|friends\|group\|both\|off\|on>` | Choose who may send private messages and mail, group invitations, visit requests or summons. `both` allows friends **or** anyone in a shared group. |
-| `/moonbase settings voiceautojoin <on\|off>` | Join voice at login and when you change your default group. On by default. Requires access to `/group` and the [Plasmo Voice integration](configuration.md#optional-integrations). |
+| `/moonbase settings voiceautojoin <on\|off>` | Join voice at login, when you unvanish and when you change your default group. On by default. Requires access to `/group` and the [Plasmo Voice integration](configuration.md#optional-integrations). |
 | `/moonbase settings timeout <minutes\|reset>` | Set the automatic AFK timeout to 1–60 minutes or restore the server default. |
 | `/moonbase settings threshold <percent\|reset>` | Set the durability warning to 1–50 percent remaining or restore 10 percent. |
 | `/moonbase settings personaltime <server\|dawn\|noon\|sunset\|midnight>` | Choose the time you see. |
@@ -289,11 +289,13 @@ Players can belong to 10 groups and own up to 3 of those. They receive chat from
 
 On standalone servers, `/group status` also opens the overview and `/group chat` with no message selects group chat. On Velocity use `/group` and `/gc` respectively.
 
-In **Groups**, **Join Group Voice** connects you immediately to the starred group. Open a different group's details to join its voice channel without switching text groups. The button appears when the voice integration is available and you are visible. You can also use the voice buttons in `/group` or the commands above. Leaving the group, being kicked or banned, disbanding, vanishing or disconnecting ends voice access. With MariaDB, each proxy rechecks occupied channels every five seconds for membership changes made elsewhere.
+In **Groups**, **Join Group Voice** connects you immediately to the starred group. Open a different group's details to join its voice channel without switching text groups. The button appears when the voice integration is available. You can also use the voice buttons in `/group` or the commands above. Leaving the group, being kicked or banned, disbanding or disconnecting ends voice access. With MariaDB, each proxy rechecks occupied channels every five seconds for membership changes made elsewhere.
 
-**Auto-Join Group Voice** is on by default. Turn it off under **Settings → Chat Settings** or with `/moonbase settings voiceautojoin off`. Moonbase joins your starred group’s voice channel at login. When you change your default group with **Select Group** or `/group switch <name>`, Moonbase moves you to its voice channel as soon as Plasmo Voice is connected.
+**Auto-Join Group Voice** is on by default. Turn it off under **Settings → Chat Settings** or with `/moonbase settings voiceautojoin off`. Moonbase joins your starred group’s voice channel at login or when you unvanish. When you change your default group with **Select Group** or `/group switch <name>`, Moonbase moves you to its voice channel as soon as Plasmo Voice is connected.
 
-Use `/group voice leave` to stay out until you change your default group or log in again. Turn auto-join off to keep voice independent of chat. Switching between global, local and group chat leaves voice alone, even when you use `/channel <group>` to chat in a different group. Joining a group, sending a one-off message and switching servers also leave voice alone. Moonbase skips automatic joins while you are vanished and leaves unrelated Plasmo rooms alone.
+Vanishing disconnects you from Moonbase group voice. You can rejoin while vanished with `/group voice` or **Join Group Voice**. Group members can hear you if you do. If you log in vanished, auto-join waits until you unvanish.
+
+Use `/group voice leave` to stay out until you change your default group, unvanish or log in again. Turn auto-join off to keep voice independent of chat. Switching between global, local and group chat leaves voice alone, even when you use `/channel <group>` to chat in a different group. Joining a group, sending a one-off message and switching servers also leave voice alone. Moonbase skips automatic joins while you are vanished and leaves unrelated Plasmo rooms alone.
 
 Passwords must be 4–64 characters with no whitespace or control characters. `--invite-only` is a literal creation flag in place of a password. A password check is limited to five attempts per player per minute across groups on each proxy or standalone server. An invitation still works. Use the exact group name for disband confirmation. Group home names follow the same rules as personal homes. Omitting a name selects `home` for saving and deletion too.
 
@@ -319,7 +321,7 @@ Losing the selected group clears the selection. Use `/group switch <name>` to ch
 | `/tptoggle [player] [on\|off]` | — | Allow (`on`) or block (`off`) incoming requests and ordinary direct teleports. Staff may change another player's setting. |
 | `/tpauto [player] [on\|off]` | — | Automatically accept requests that pass your audience settings. Staff may set it for someone else. Both settings persist. |
 
-By default requests expire after 60 seconds and sending has a 5-second cooldown. Players must remain mutually visible. During a warmup stay in place. Looking around and jumping in place are fine.
+By default requests expire after 60 seconds and sending has a 5-second cooldown. Players must remain mutually visible. During a warmup, avoid pressing movement keys. Looking around, jumping in place on land and drifting with a current are fine.
 
 **Per-friend auto-accept.** Keep `/tpauto off` to auto-accept only the players you select under **Friends**. This applies to `/tpa` only. The global `/tpauto on` setting applies to everyone who passes your audience filters, even if their individual switch is OFF. The `/moonbase settings trusted` chat command still manages the same saved list of up to 100 players, including existing entries for people outside your friends list. Both controls use `moonbase.command.tpauto`.
 
@@ -376,7 +378,7 @@ When there is nowhere safe to land, only the player who would move can click **T
 
 | Command | Aliases | What it does |
 | --- | --- | --- |
-| `/afk [on\|off]` | — | Set or toggle away status. The server default is five minutes. Change your timeout under **Settings → Gameplay Settings**. Movement, interaction, chat, other commands, switching servers or reconnecting clear it. Manual and automatic AFK both exclude you from the sleep percentage. AFK time still counts toward playtime. |
+| `/afk [on\|off]` | — | Set or toggle away status. The server default is five minutes. Change your timeout under **Settings → Gameplay Settings**. Move, send a chat message or run a command to return. Getting pushed or drifting in water leaves you AFK. Manual and automatic AFK both exclude you from the sleep percentage. AFK time still counts toward playtime. |
 | `/profile [player]` | — | Open your card or a known player's. Online cards show AFK status and available counters from the current backend, refreshed about every three seconds. Offline cards use the most recent saved public counters. |
 | `/playtime [player] [server]` | — | Show lifetime and per-server time plus UTC day, week and month totals. A server filter requires the player first, even for yourself. Example `/playtime Alex survival`. Use `local` on standalone servers. |
 | `/playtimetop [server] [page]` | `/ptop` | Rank everyone and see your own rank. One number means a page. Substitute `-today`, `-week` or `-month` for the server to rank across the network, e.g. `/ptop -week 2`. |
@@ -462,12 +464,14 @@ The vanilla editor still opens with plain text. Both editors preserve unchanged 
 
 ## Inventory
 
-See [inventory permissions](permissions.md#inventory) and [target permissions](permissions.md#target-permissions) for grants. Use a registry ID such as `diamond` or `minecraft:diamond`. Amounts are positive integers, default 1, capped by `utilities.max-item-amount` (64 by default, up to 2304). The item blacklist applies to spawning. Held items are in your main hand.
+See [inventory permissions](permissions.md#inventory) and [target permissions](permissions.md#target-permissions) for grants. Use a registry ID such as `diamond` or `minecraft:diamond`. The item blacklist applies to spawning. Held items are in your main hand.
+
+`/give` and `/item` accept whole amounts from 1 to `utilities.max-item-amount` (2304 by default). Omit the amount for one item. Each recipient gets normal stacks. Any items that do not fit drop at their feet.
 
 | Command | Aliases | What it does |
 | --- | --- | --- |
 | `/item <item> [amount]` | `/i` | Give yourself the specified item. |
-| `/give <target> <item> [amount]` | — | Give each selected player that amount. Example `/give Alex diamond 5`. |
+| `/give <target> <item> [amount]` | — | Give each selected player that amount. `/give Alex stone 128` gives Alex two stacks of stone. |
 | `/itemdb [item]` | — | Resolve an item ID or inspect the held item's ID. |
 | `/more` | — | Fill your held stack to its normal maximum. |
 | `/hat` | `/head` | Swap your held item with your headgear. |
@@ -535,7 +539,7 @@ On [configured limbo servers](configuration.md#velocity-network) without Moonbas
 | Surface | What players without visibility can see |
 | --- | --- |
 | Lists and activity | You disappear from tab, locator bar, vanilla player lists and server count and sample. Mail and group management can still use offline records. Offline travel uses at most your last public position. |
-| Chat and voice | Deliberate Minecraft messages still reach their usual audiences. Mutes and ignores apply. Discord excludes vanished senders. Moonbase group voice disconnects. |
+| Chat and voice | Deliberate Minecraft messages still reach their usual audiences. Mutes and ignores apply. Discord excludes vanished senders. Vanishing leaves group voice. You can rejoin manually while hidden. |
 | Deaths and advancements | A hidden victim produces no death announcement or death-screen reason. A hidden attacker's name and weapon are omitted even for staff and on death screens. Environmental causes are preserved where possible. Advancements go only to you, staff who can see you and the console. |
 | Mobs and sleep | Mobs drop you as a target. On mod loaders they also stop watching, and hidden sleepers are excluded unless alone. On Paper and Purpur mobs can still look at you. You never hold up the night but can appear in the sleeping count. |
 | World activity | Mining cracks and many sounds are hidden. Mod loaders also hide attack and level-up sounds and silent container openings, including lids, trapped chest activation and sculk vibrations from opening. Paper and Purpur can expose these cues. Block changes, redstone and spawned entities such as arrows or dropped items remain visible. |

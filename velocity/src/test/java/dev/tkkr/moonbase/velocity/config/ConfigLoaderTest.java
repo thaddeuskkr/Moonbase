@@ -614,6 +614,20 @@ class ConfigLoaderTest {
     }
 
     @Test
+    void upgradesTheOldItemLimitAndKeepsCustomLimits() throws Exception {
+        var loader = new ConfigLoader();
+        var file = directory.resolve("config.yml");
+        Files.writeString(file, "utilities:\n  max-item-amount: 64\n");
+        assertEquals(2304, loader.load(directory).utilities.settings().maxItemAmount());
+        String upgraded = Files.readString(file);
+        assertTrue(upgraded.contains("max-item-amount: 2304"));
+        Files.writeString(file, upgraded.replace("max-item-amount: 2304", "max-item-amount: 128"));
+        assertEquals(128, loader.load(directory).utilities.settings().maxItemAmount());
+        Files.writeString(file, upgraded.replace("max-item-amount: 2304", "max-item-amount: 2305"));
+        assertThrows(IllegalArgumentException.class, () -> loader.load(directory));
+    }
+
+    @Test
     void unchangedEarlierVanillaOverridesGainHelpAndCustomListsAreKept() throws Exception {
         new ConfigLoader().load(directory);
         Path configPath = directory.resolve("config.yml");

@@ -60,7 +60,7 @@ public final class StandaloneChat<P> {
         passwordPrompt = prompt;
     }
 
-    private final GroupVoice voice;
+    final GroupVoice voice;
     private final MailCommands mail;
     private final UtilityCommands<P> utilities;
     /** Finds a player who has joined this server before by name, for mail to offline players. */
@@ -103,8 +103,16 @@ public final class StandaloneChat<P> {
         checkpoint();
     }
 
-    public void vanished(P player) {
-        voice.disconnect(platform.id(player));
+    public void visibilityChanged(P player, boolean vanished) {
+        if (vanished) voice.disconnect(platform.id(player));
+        else joinGroupVoice(player);
+    }
+
+    private void joinGroupVoice(P player) {
+        if (voice.available() && autoJoin(player)) {
+            voice.login(platform.id(player), groupOf(player), () -> autoJoin(player),
+                    task -> platform.schedule(50, task), dashboard(player));
+        }
     }
 
     public static String permission(String alias) {
@@ -131,9 +139,7 @@ public final class StandaloneChat<P> {
         }
         UUID id = platform.id(player);
         done(state.recordPlayerName(id, platform.name(player)));
-        if (voice.available() && autoJoin(player)) {
-            voice.login(id, groupOf(player), () -> autoJoin(player), task -> platform.schedule(50, task), dashboard(player));
-        }
+        joinGroupVoice(player);
         if (platform.allowed(player, PREFIX + "group")) {
             int count = done(state.invitations(platform.id(player), clock.instant())).size();
             if (count > 0) {
@@ -179,6 +185,7 @@ public final class StandaloneChat<P> {
         if (!link.settings().utilitiesEnabled()) {
             return false;
         }
+        if (utilities != null) utilities.recordInput(sender);
         send(sender, settings(sender).activeChannel(), "standalone-chat", text, false);
         return true;
     }
@@ -984,7 +991,7 @@ public final class StandaloneChat<P> {
                 GroupDashboard.overview(dashboard(sender), group == null ? null : group.name());
                 if (group != null) voice.controls(dashboard(sender));
             }
-            case "voice" -> voice.execute(actor, groupOf(sender), args, () -> true, () -> platform.vanished(sender),
+            case "voice" -> voice.execute(actor, groupOf(sender), args, () -> platform.find(actor) == sender,
                     id -> {
                         P other = platform.find(id);
                         return other != null && platform.canSee(sender, other) ? platform.name(other) : null;

@@ -38,7 +38,7 @@ class GroupVoiceTest {
     }
 
     private void command(Group selected, String... args) {
-        voice.execute(player, selected, args, () -> true, () -> false,
+        voice.execute(player, selected, args, () -> true,
                 id -> id.equals(player) ? "Sam" : null,
                 (key, fallback, parts) -> {
                     response = key;
@@ -270,7 +270,7 @@ class GroupVoiceTest {
 
         String[] join = {other.id().toString(), "voice"};
         var snapshot = storage.memberships(player).toCompletableFuture().join();
-        for (String permission : List.of("groups", "group", "visible")) {
+        for (String permission : List.of("groups", "group")) {
             storage.read = new CompletableFuture<>();
             menu.open(join, null).toCompletableFuture().join();
             denied.add(permission);
@@ -279,6 +279,9 @@ class GroupVoiceTest {
             denied.clear();
         }
         storage.read = null;
+        denied.add("visible");
+        menu.open(new String[0], null).toCompletableFuture().join();
+        assertTrue(pages.getLast().contains("Group members can hear you while vanished"));
         menu.open(join, null).toCompletableFuture().join();
         assertEquals(Dashboard.VOICE_JOINED.key(), response);
         assertTrue(rooms.members.get(other.id()).containsKey(player));
@@ -326,13 +329,30 @@ class GroupVoiceTest {
     }
 
     @Test
-    void malformedOrHiddenJoinsDoNotChangeVoice() {
+    void unvanishDoesNotReplaceAnExplicitJoinWhileMembershipIsLoading() {
+        member();
+        Group other = create("Another");
+        storage.joinGroup(player, other.name(), null, false, Instant.now()).toCompletableFuture().join();
+        voice.ready(rooms);
+        rooms.connected = true;
+        var snapshot = storage.memberships(player).toCompletableFuture().join();
+        storage.read = new CompletableFuture<>();
+        command(other, "voice");
+        voice.login(player, group, () -> true, Runnable::run, (key, fallback, parts) -> fail(key));
+        storage.read.complete(snapshot);
+        assertEquals(Dashboard.VOICE_JOINED.key(), response);
+        assertTrue(rooms.members.get(other.id()).containsKey(player));
+        assertEquals(0, rooms.automaticJoins);
+    }
+
+    @Test
+    void malformedOrExpiredJoinsDoNotChangeVoice() {
         member();
         voice.ready(rooms);
         command(group, "voice", "leave", "extra");
         assertEquals(Dashboard.VOICE_USAGE.key(), response);
-        voice.execute(player, group, new String[]{"voice"}, () -> true, () -> true, id -> "Sam",
-                (key, fallback, parts) -> assertEquals(Dashboard.VOICE_HIDDEN.key(), key));
+        voice.execute(player, group, new String[]{"voice"}, () -> false, id -> "Sam",
+                (key, fallback, parts) -> fail(key));
         assertTrue(rooms.members.get(group.id()).isEmpty());
         voice.close();
         command(group, "voice");
@@ -348,7 +368,7 @@ class GroupVoiceTest {
         }
     }
 
-    private static final class Rooms implements GroupVoice.Channels {
+    static final class Rooms implements GroupVoice.Channels {
         final Map<UUID, Map<UUID, Boolean>> members = new HashMap<>();
         boolean connected;
         int automaticJoins;

@@ -66,6 +66,14 @@ public final class PlayerLifecycleListener {
                 && states.group(id).filter(current -> current.id().equals(group.id())).isPresent();
     }
 
+    private void joinGroupVoice(Player player) {
+        UUID id = player.getUniqueId();
+        if (voice != null && states.enabled(id, GroupVoice.AUTO_JOIN)) {
+            states.group(id).ifPresent(group -> voice.login(id, group, eligibleForVoice(player, group),
+                    this::scheduleVoice, responses.dashboard(player::sendMessage)));
+        }
+    }
+
     private void scheduleVoice(Runnable task) {
         proxy.getScheduler().buildTask(plugin, task).delay(Duration.ofMillis(50)).schedule();
     }
@@ -171,11 +179,7 @@ public final class PlayerLifecycleListener {
         if (hidden.test(player)) {
             return;
         }
-        UUID id = player.getUniqueId();
-        if (voice != null && states.enabled(id, GroupVoice.AUTO_JOIN)) {
-            states.group(id).ifPresent(group -> voice.login(id, group, eligibleForVoice(player, group),
-                    this::scheduleVoice, responses.dashboard(player::sendMessage)));
-        }
+        joinGroupVoice(player);
         networkMessages.playerJoined(player, serverId).exceptionally(error -> {
             logger.warn("Could not publish join message for {}: {}",
                     player.getUsername(), AsyncFailures.unwrap(error).toString());
@@ -191,6 +195,11 @@ public final class PlayerLifecycleListener {
         ConnectedPlayer connected = connectedPlayers.get(player.getUniqueId());
         if (connected == null || connected.player() != player) {
             return;
+        }
+        if (vanished) {
+            if (voice != null) voice.disconnect(player.getUniqueId());
+        } else {
+            joinGroupVoice(player);
         }
         var announcement = vanished
                 ? networkMessages.playerLeft(player, connected.serverId())

@@ -218,7 +218,7 @@ final class SettingsDialogs {
             case Friendship.ACCEPT_ALERTS -> "Show a chat alert when someone accepts your request.";
             case "dmtoggle" -> "Choose who can message you privately.";
             case "invites" -> "Choose who can invite you to groups.";
-            case GroupVoice.AUTO_JOIN -> "Join voice at login and when you change your default group. Changing chat channels keeps you in the same voice room.";
+            case GroupVoice.AUTO_JOIN -> "Join voice at login, when you unvanish or when you change your default group. Changing chat channels keeps you in the same voice room.";
             case "highlights" -> "Highlight your name in chat.";
             case "sounds" -> "Play a sound when someone mentions you.";
             case "notices" -> "Choose which server events appear in chat.";

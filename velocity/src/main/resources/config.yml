@@ -86,7 +86,7 @@ utilities:
     # Warmup before /home, /warp, /spawn, /bed, /back, and accepted teleport requests move a player.
     # It runs on the player's current server. Bypass: moonbase.bypass.teleport_delay
     delay-seconds: 0
-    # Moving during the warmup cancels the teleport.
+    # Cancel on movement input during the warmup. Currents and knockback do not count.
     cancel-on-move: true
     # Wait between those teleports. Bypass: moonbase.bypass.teleport_cooldown
     cooldown-seconds: 0
@@ -135,8 +135,8 @@ utilities:
   # Highest speed /speed, /walkspeed, and /flyspeed accept, from 1 to 10.
   max-walk-speed: 10
   max-fly-speed: 10
-  # Most items /item and /give hand out at once, up to 2304.
-  max-item-amount: 64
+  # Maximum items per recipient for /item and /give (1–2304). Excess items drop at the player's feet.
+  max-item-amount: 2304
   # Items /item and /give refuse, for example [bedrock, barrier]. Bypass: moonbase.bypass.item_blacklist
   item-blacklist: []
   # Let /repair fix enchanted items.

@@ -13,6 +13,7 @@ import dev.tkkr.moonbase.utility.CommandSyntax;
 import dev.tkkr.moonbase.utility.CommandTree;
 import dev.tkkr.moonbase.utility.StandaloneChat;
 import dev.tkkr.moonbase.utility.ChatCommandNames;
+import dev.tkkr.moonbase.utility.UtilityCommands.Movement;
 import dev.tkkr.moonbase.utility.UtilityCommands.Position;
 import dev.tkkr.moonbase.utility.UtilityDefaults;
 import dev.tkkr.moonbase.utility.UtilityArguments;
@@ -55,6 +56,8 @@ import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.inventory.InventoryDragEvent;
 import org.bukkit.event.player.PlayerAdvancementDoneEvent;
 import org.bukkit.event.player.PlayerChangedWorldEvent;
+import org.bukkit.event.player.PlayerCommandPreprocessEvent;
+import org.bukkit.event.player.PlayerInputEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
@@ -981,6 +984,27 @@ final class PaperUtilities implements UtilityCommands.Platform<Player>, Listener
         }
     }
 
+    @EventHandler
+    public void commandInput(PlayerCommandPreprocessEvent event) {
+        String message = event.getMessage();
+        if (message.startsWith("/")) commands.commandInput(event.getPlayer(), message.substring(1));
+    }
+
+    @EventHandler
+    public void input(PlayerInputEvent event) {
+        commands.movementInput(event.getPlayer(), movement(event.getPlayer(), event.getInput()));
+    }
+
+    @Override
+    public Movement movement(Player player) {
+        return movement(player, player.getCurrentInput());
+    }
+
+    private static Movement movement(Player player, org.bukkit.Input input) {
+        return Movement.of(input.isForward(), input.isBackward(), input.isLeft(), input.isRight(),
+                input.isJump(), input.isSneak(), player.isFlying() || player.isInWater() || player.isInLava());
+    }
+
     @Override
     public long idleMillis(Player player) {
         return player.getIdleDuration().toMillis();
@@ -1161,8 +1185,8 @@ final class PaperUtilities implements UtilityCommands.Platform<Player>, Listener
     @Override
     public boolean vanish(Player player) {
         boolean hidden = !vanished.contains(id(player));
-        if (hidden && chat != null) chat.vanished(player);
         setVanished(player, hidden);
+        if (chat != null) chat.visibilityChanged(player, hidden);
         Component message = Component.translatable(hidden ? "multiplayer.player.left" : "multiplayer.player.joined",
                 net.kyori.adventure.text.format.NamedTextColor.YELLOW, player.displayName());
         Bukkit.getConsoleSender().sendMessage(message);

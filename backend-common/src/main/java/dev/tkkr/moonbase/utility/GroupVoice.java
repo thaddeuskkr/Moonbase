@@ -47,7 +47,7 @@ public final class GroupVoice implements AutoCloseable {
         boolean automatic() { return this == LOGIN || this == SWITCH; }
     }
 
-    private record Request(UUID group, Action action, BooleanSupplier active, BooleanSupplier hidden,
+    private record Request(UUID group, Action action, BooleanSupplier active,
                            Function<UUID, String> visibleName, Dashboard.Output out) implements Pending {}
 
     private final SocialRepository repository;
@@ -104,7 +104,7 @@ public final class GroupVoice implements AutoCloseable {
     }
 
     public synchronized void execute(UUID player, Group selected, String[] args, BooleanSupplier active,
-                                     BooleanSupplier hidden, Function<UUID, String> visibleName, Dashboard.Output out) {
+                                     Function<UUID, String> visibleName, Dashboard.Output out) {
         boolean leave = args.length == 2 && args[1].equalsIgnoreCase("leave");
         boolean list = args.length == 2 && args[1].equalsIgnoreCase("list");
         if (args.length != 1 && !leave && !list) {
@@ -116,7 +116,7 @@ public final class GroupVoice implements AutoCloseable {
         } else if (selected == null) {
             Dashboard.VOICE_SELECT.send(out);
         } else {
-            request(player, new Request(selected.id(), list ? Action.LIST : Action.JOIN, active, hidden, visibleName, out));
+            request(player, new Request(selected.id(), list ? Action.LIST : Action.JOIN, active, visibleName, out));
         }
     }
 
@@ -126,12 +126,15 @@ public final class GroupVoice implements AutoCloseable {
             return;
         }
         request(player, new Request(group, Action.JOIN, () -> controls.canOpen("groups") && controls.available("group"),
-                () -> controls.enabled("vanish"), controls::onlineName, out));
+                controls::onlineName, out));
     }
 
     public synchronized void login(UUID player, Group selected, BooleanSupplier eligible, Consumer<Runnable> dispatch,
                                    Dashboard.Output out) {
-        if (selected != null) awaitVoice(player, new Waiting(selected.id(), Action.LOGIN, eligible, dispatch, out));
+        // Unvanishing must not supersede a manual join that is still checking membership.
+        if (selected != null && !pending.containsKey(player)) {
+            awaitVoice(player, new Waiting(selected.id(), Action.LOGIN, eligible, dispatch, out));
+        }
     }
 
     /** A manual leave or newer selection can supersede the switch even while its save is in flight. */
@@ -171,7 +174,7 @@ public final class GroupVoice implements AutoCloseable {
         if (pending.get(player) != waiting) return;
         pending.remove(player);
         if (waiting.eligible().getAsBoolean()) {
-            request(player, new Request(waiting.group(), waiting.action(), waiting.eligible(), () -> false, null, waiting.out()));
+            request(player, new Request(waiting.group(), waiting.action(), waiting.eligible(), null, waiting.out()));
         }
     }
 
@@ -199,8 +202,6 @@ public final class GroupVoice implements AutoCloseable {
                 if (!request.action().automatic()) Dashboard.VOICE_SELECT.send(out);
             } else if (request.action() == Action.LIST) {
                 list(group, request.visibleName(), out);
-            } else if (request.hidden().getAsBoolean()) {
-                Dashboard.VOICE_HIDDEN.send(out);
             } else {
                 Dashboard result = channels.join(player, group.id(), request.action());
                 if (!request.action().automatic() || result == Dashboard.VOICE_JOINED) {

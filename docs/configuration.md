@@ -105,7 +105,7 @@ Edit the `utilities` section of `config.yml` on Velocity for a linked network or
 | `teleport.request-timeout-seconds` | `60` | How long a teleport request waits for an answer |
 | `teleport.request-cooldown-seconds` | `5` | Wait between `/tpa`, `/tpahere`, and `/tpaall` requests. `/tpaall` counts once. Set to `0` to disable or grant `moonbase.bypass.tpa_cooldown` to bypass it |
 | `teleport.delay-seconds` | `0` | Warmup before `/home`, `/warp`, `/spawn`, `/bed`, `/back`, and accepted teleport requests move a player |
-| `teleport.cancel-on-move` | `true` | Cancel the warmup when the player walks away. Jumping in place and looking around are allowed |
+| `teleport.cancel-on-move` | `true` | Cancel on directional input or vertical movement controls while flying or in liquid. Currents, knockback, looking around and ordinary jumps in place do not cancel the warmup. |
 | `teleport.cooldown-seconds` | `0` | Wait between those teleports |
 | `teleport.back-on-death` | `true` | Let `/back` return to a death location for players with `moonbase.command.back.death` |
 | `teleport.safe-landing` | `true` | Look for safe landings for accepted requests, homes and warps. If none exists, the traveler can confirm once. Deny `moonbase.command.tpunsafe` to prevent overrides |
@@ -117,7 +117,7 @@ Edit the `utilities` section of `config.yml` on Velocity for a linked network or
 | `warps.per-warp-permissions` | `false` | Require `moonbase.warps.<name>` to use, list, or inspect each warp |
 | `near-radius` | `200` | How far `/near` looks for players, in blocks |
 | `max-walk-speed`, `max-fly-speed` | `10` | Highest speed, from 1 to 10, that `/speed`, `/walkspeed`, and `/flyspeed` accept |
-| `max-item-amount` | `64` | Most items `/item` and `/give` hand out at once, up to 2304 |
+| `max-item-amount` | `2304` | Maximum items per recipient for `/item` and `/give`, from 1 to 2304. Requests above the limit fail. Items that do not fit in the inventory drop at the recipient’s feet. |
 | `item-blacklist` | none | Item IDs, such as `bedrock`, that `/item` and `/give` refuse |
 | `repair-enchanted` | `true` | Let `/repair` fix enchanted items |
 | `motd`, `rules` | a welcome line, none | MiniMessage lines for `/motd` and `/rules`. `<name>` is the player's name |
@@ -461,12 +461,12 @@ Use `rabbitmq` to carry chat between proxies. Shared records and message deliver
 ## Optional integrations
 
 - Install [TAB](https://modrinth.com/plugin/tab-was-taken) on Velocity and enable `global-playerlist`. Vanished players stay hidden without TAB-Bridge. On Paper and Purpur, Moonbase also sets the standard `vanished` metadata for other plugins.
-- With **Plasmo Voice**, vanished players drop out of the voice player list and proximity voice of players who cannot see them, on Paper, Purpur, Fabric, and NeoForge backends. Vanishing disconnects you from Moonbase group voice. Unrelated Plasmo groups keep working while vanished. On Velocity, the groups addon's commands no longer accept vanished players as targets, but its invite search in the voice menu still lists them, because the proxy addon does not check visibility there.
+- With **Plasmo Voice**, vanished players drop out of the voice player list and proximity voice of players who cannot see them, on Paper, Purpur, Fabric, and NeoForge backends. Vanishing disconnects you from Moonbase group voice. Players can rejoin manually while vanished. Unrelated Plasmo groups keep working while vanished. On Velocity, the groups addon's commands no longer accept vanished players as targets, but its invite search in the voice menu still lists them, because the proxy addon does not check visibility there.
 - Install [PacketEvents](https://modrinth.com/plugin/packetevents/version/ilvasJzS) 2.15.0 or later on Velocity and set `chat.suppress-unsecured-chat-warning: true` to hide Minecraft's unsecured chat warning.
 
 **Group voice.** Install [Plasmo Voice](https://modrinth.com/plugin/plasmo-voice) and [pv-addon-groups 2.0.0-beta.2](https://modrinth.com/plugin/pv-addon-groups/version/2LpCfVDd) together on a supported standalone server. For cross-server voice, install both on Velocity and only Plasmo Voice on each linked backend. Follow the [Plasmo Voice proxy setup](https://plasmovoice.com/docs/server/proxy/) for UDP ports and its separate forwarding secret. Players need the Plasmo Voice client mod and access to `/group` (`moonbase.command.group`). The older 1.x Groups add-on lacks the required API.
 
-Players automatically join their selected group’s voice channel at login and when they switch their default group, unless they opt out with `/moonbase settings voiceautojoin off`.
+Players automatically join their selected group’s voice channel at login, when they unvanish and when they switch their default group, unless they opt out with `/moonbase settings voiceautojoin off`.
 
 Each Moonbase group gets a voice channel automatically. Plasmo can remove an empty channel, and Moonbase recreates it on demand. Moonbase protects every room with a separate random password, even for public text groups. Only current members can join through Moonbase. The Plasmo browser can still show generic room labels and participant counts. Use Moonbase's group commands to invite members and join voice. Native Plasmo invitations can still display a notification, but they grant no access. Voice spans the backends of one Velocity proxy. Separate proxies do not share audio, even with shared storage.
 

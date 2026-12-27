@@ -381,7 +381,6 @@ public final class MoonbasePlugin {
             if (networkUtilities != null) {
                 MentionCompletions completions = mentionCompletions;
                 networkUtilities.onVisibilityChange((player, vanished) -> {
-                    if (vanished && voice != null) voice.disconnect(player.getUniqueId());
                     lifecycle.visibilityChanged(player, vanished);
                     completions.visibilityChanged();
                 });

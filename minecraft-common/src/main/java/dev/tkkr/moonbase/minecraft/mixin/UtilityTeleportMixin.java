@@ -16,6 +16,11 @@ abstract class UtilityTeleportMixin {
     @Unique private Position moonbase$beforeTransition;
     @Unique private Position moonbase$beforeTeleport;
 
+    @Inject(method = "setLastClientInput", at = @At("TAIL"))
+    private void moonbase$movementInput(CallbackInfo callback) {
+        MinecraftUtilities.movementInput((ServerPlayer) (Object) this);
+    }
+
     @Inject(method = {"teleportTo(DDD)V", "teleportRelative(DDD)V"}, at = @At("HEAD"), cancellable = true)
     private void moonbase$combatTravel(CallbackInfo callback) {
         if (MinecraftUtilities.combatBlocked((ServerPlayer) (Object) this)) callback.cancel();

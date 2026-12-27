@@ -116,6 +116,17 @@ public final class UtilityCommands<P> extends UtilityContext<P> {
     public record Previous(UUID token, Position position) {
     }
 
+    /** Movement controls reported by the client, independent of changes in position or velocity. */
+    public enum Movement {
+        NONE, JUMP, TRAVEL;
+
+        public static Movement of(boolean forward, boolean backward, boolean left, boolean right,
+                                  boolean jump, boolean sneak, boolean verticalTravel) {
+            if (forward != backward || left != right || (verticalTravel && jump != sneak)) return TRAVEL;
+            return jump ? JUMP : NONE;
+        }
+    }
+
     public interface Platform<P> {
         default String biome(P player) { return ""; }
         default String dimension(P player) { return position(player).world(); }
@@ -145,6 +156,7 @@ public final class UtilityCommands<P> extends UtilityContext<P> {
         Position jump(P player);
         int ping(P player);
         long idleMillis(P player);
+        Movement movement(P player);
         void afkChanged(P player, boolean away);
         PlayerStats stats(P player);
         int seaLevel(P player);
@@ -865,6 +877,24 @@ public final class UtilityCommands<P> extends UtilityContext<P> {
         return afk.away(id);
     }
 
+    /** Watch all typed commands, including vanilla ones. Let /afk handle its own toggle. */
+    public void commandInput(P player, String command) {
+        if (!networked && !CommandAliases.root(command).equals("afk")) recordInput(player);
+    }
+
+    void recordInput(P player) {
+        if (afk.input(platform.id(player), (key, fallback, values) -> respond(player, key, fallback, values))) {
+            platform.afkChanged(player, false);
+        }
+    }
+
+    /** Capture taps between samples. The periodic checks also cover keys held before a warmup or /afk. */
+    public void movementInput(P player, Movement movement) {
+        if (movement == Movement.NONE) return;
+        afk.movement(platform.id(player));
+        if (movement == Movement.TRAVEL) teleports.movementInput(player);
+    }
+
     /** Poll native counters on the game thread. Linked servers leave all AFK decisions to Velocity. */
     public void samplePlayers(java.util.function.BiConsumer<P, PlayerStats.Sample> relay) {
         UtilitySettings current = utilities();
@@ -882,14 +912,15 @@ public final class UtilityCommands<P> extends UtilityContext<P> {
                 activity.sample(id, player, "local", platform.stats(player));
             }
             if (!sample) continue;
-            long idle = Math.max(0L, platform.idleMillis(player));
+            boolean held = platform.movement(player) != Movement.NONE;
+            if (held) afk.movement(id);
+            boolean moved = afk.movedWhileAway(id);
+            long idle = held ? 0L : Math.max(0L, platform.idleMillis(player));
             if (networked) {
-                relay.accept(player, new PlayerStats.Sample(idle, platform.stats(player)));
-            } else {
-                if (afk.sample(id, idle, Gameplay.afkSeconds(prefs, current.afkSeconds()),
-                        (key, fallback, values) -> respond(player, key, fallback, values))) {
-                    platform.afkChanged(player, away(id));
-                }
+                relay.accept(player, new PlayerStats.Sample(idle, platform.stats(player), moved));
+            } else if (afk.sample(id, idle, moved, Gameplay.afkSeconds(prefs, current.afkSeconds()),
+                    (key, fallback, values) -> respond(player, key, fallback, values))) {
+                platform.afkChanged(player, away(id));
             }
         }
     }

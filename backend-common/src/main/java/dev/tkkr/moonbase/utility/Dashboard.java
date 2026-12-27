@@ -14,7 +14,6 @@ public enum Dashboard {
     VOICE_UNAVAILABLE("<red>Group voice is unavailable. It requires Plasmo Voice and the Groups add-on.</red>"),
     VOICE_FAILED("<red>Could not access group voice. Please try again.</red>"),
     VOICE_SELECT("<yellow>Select a group you belong to with /group switch [name].</yellow>"),
-    VOICE_HIDDEN("<yellow>You cannot join group voice while vanished.</yellow>"),
     VOICE_CONNECT("<yellow>Connect to Plasmo Voice before joining group voice.</yellow>"),
     VOICE_JOINED("<green>Joined voice for <group>. Use /group voice leave to disconnect.</green>"),
     VOICE_ALREADY("<yellow>You are already in voice for <group>.</yellow>"),

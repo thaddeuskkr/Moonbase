@@ -26,10 +26,11 @@ public record UtilitySettings(Set<String> disabledCommands, Teleport teleport, H
                               int combatLogSeconds, Set<String> sitBlocks, DialogSettings menu) {
     private static final Pattern TIER = Pattern.compile("[a-z0-9_-]{1,32}");
     private static final Pattern RESOURCE_ID = Pattern.compile("[a-z0-9_.-]+:[a-z0-9_./-]+");
+    private static final int MAX_ITEM_AMOUNT = 36 * 64;
 
     public static final UtilitySettings DEFAULTS = new UtilitySettings(Set.of(),
             new Teleport(60, 5, 0, true, 0, true, true, 3), new Homes(3, Map.of(), true), false,
-            200, 10, 10, 64, Set.of(), true, List.of("<gray>Welcome, <name>!</gray>"), List.of(), false,
+            200, 10, 10, MAX_ITEM_AMOUNT, Set.of(), true, List.of("<gray>Welcome, <name>!</gray>"), List.of(), false,
             new Mail(50, 10, 30, 5), 10, 1440, 2, Set.of(), ZoneId.of("UTC"), 300, 15,
             Set.of("stairs", "slabs", "carpets"), DialogSettings.DEFAULTS);
 
@@ -110,7 +111,7 @@ public record UtilitySettings(Set<String> disabledCommands, Teleport teleport, H
         range("near-radius", nearRadius, 1, 1000);
         range("max-walk-speed", maxWalkSpeed, 1, 10);
         range("max-fly-speed", maxFlySpeed, 1, 10);
-        range("max-item-amount", maxItemAmount, 1, 2304);
+        range("max-item-amount", maxItemAmount, 1, MAX_ITEM_AMOUNT);
         itemBlacklist = itemBlacklist.stream().map(UtilitySettings::itemId).collect(Collectors.toUnmodifiableSet());
         sitBlocks = sitBlocks.stream().map(UtilitySettings::seatId).collect(Collectors.toUnmodifiableSet());
         motd = lines("motd", motd);

@@ -137,7 +137,6 @@ public final class GroupCommand implements SimpleCommand {
             case "list" -> list(player, args.length > 1 ? args[1] : "1");
             case "voice" -> voice.execute(player.getUniqueId(), states.group(player.getUniqueId()).orElse(null), args,
                     () -> proxy.getPlayer(player.getUniqueId()).orElse(null) == player,
-                    () -> network.get() != null && network.get().hidden(player),
                     id -> proxy.getPlayer(id).filter(other -> visible.test(player, other)).map(Player::getUsername).orElse(null),
                     responses.dashboard(player::sendMessage));
             case "members", "settings" -> GroupDashboard.open(responses.dashboard(player::sendMessage), repository,

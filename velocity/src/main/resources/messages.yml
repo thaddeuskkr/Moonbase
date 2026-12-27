@@ -318,7 +318,7 @@ backend:
 
   # Away status
   afk-usage: '<red>Usage: /afk [on|off]</red>'
-  afk-on: '<yellow>You are AFK.</yellow> <gray>Move, chat or use /afk off to return.</gray>'
+  afk-on: '<yellow>You are AFK.</yellow> <gray>Move, chat or run a command to return.</gray>'
   afk-off: '<green>Welcome back! You are no longer AFK.</green>'
 
   # Player profiles
@@ -695,7 +695,6 @@ backend:
   dashboard-voice-unavailable: '<red>Group voice is unavailable. It requires Plasmo Voice and the Groups add-on.</red>'
   dashboard-voice-failed: '<red>Could not access group voice. Please try again.</red>'
   dashboard-voice-select: '<yellow>Select a group you belong to with /group switch [name].</yellow>'
-  dashboard-voice-hidden: '<yellow>You cannot join group voice while vanished.</yellow>'
   dashboard-voice-connect: '<yellow>Connect to Plasmo Voice before joining group voice.</yellow>'
   dashboard-voice-joined: '<green>Joined voice for <group>. Use /group voice leave to disconnect.</green>'
   dashboard-voice-already: '<yellow>You are already in voice for <group>.</yellow>'

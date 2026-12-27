@@ -110,13 +110,14 @@ public final class UtilityArguments {
         return value.equalsIgnoreCase("on") ? Boolean.TRUE : value.equalsIgnoreCase("off") ? Boolean.FALSE : null;
     }
 
+    /** Keep the requested amount intact so InventoryCommands can reject it before handing out any items. */
     public static int itemCount(String[] args) {
         if (args.length == 1) {
             return 1;
         }
         if (args.length == 2) {
             try {
-                return Math.clamp(Integer.parseInt(args[1]), 0, 2304);
+                return Math.max(0, Integer.parseInt(args[1]));
             } catch (NumberFormatException ignored) {
             }
         }

@@ -39,7 +39,7 @@ final class TeleportCommands<P> extends UtilityContext<P> {
      * A pending teleport. {@code complete} moves the player when the warmup ends; it is null for a warmup Velocity
      * started, which Velocity confirms with {@link Type#TRAVEL_CHECK} before it moves the player.
      */
-    private record Warmup(String token, Position start, long deadline, Runnable complete) {
+    private record Warmup(String token, long deadline, Runnable complete) {
     }
 
     TeleportCommands(UtilityCommands<P> context, Path directory, PlayerActivity activity,
@@ -584,7 +584,7 @@ final class TeleportCommands<P> extends UtilityContext<P> {
     /** Starts a warmup, replacing any the player already has, and returns its token. */
     private String warmup(P player, int seconds, Runnable complete) {
         UUID id = platform.id(player);
-        Warmup warmup = new Warmup(UUID.randomUUID().toString(), platform.position(player),
+        Warmup warmup = new Warmup(UUID.randomUUID().toString(),
                 clock.millis() + seconds * 1000L, complete);
         warmups.put(id, warmup);
         Map<String, String> values = Map.of("seconds", Integer.toString(seconds));
@@ -623,21 +623,19 @@ final class TeleportCommands<P> extends UtilityContext<P> {
         }
     }
 
-    /** Cancels the warmup and tells the player when they moved during it. */
-    private boolean cancelled(P player, Warmup warmup) {
-        if (!utilities().teleport().cancelOnMove() || !moved(warmup.start(), platform.position(player))) {
-            return false;
-        }
-        warmups.remove(platform.id(player), warmup);
-        respond(player, "teleport-warmup-cancelled", "<red>Teleport cancelled because you moved.</red>");
-        return true;
+    void movementInput(P player) {
+        Warmup warmup = warmups.get(platform.id(player));
+        if (warmup != null) cancelOnMovement(player, warmup);
     }
 
-    /** Reports a move off the spot, allowing a jump in place and turning the head. */
-    private static boolean moved(Position from, Position to) {
-        double x = from.x() - to.x();
-        double z = from.z() - to.z();
-        return !from.world().equals(to.world()) || x * x + z * z > 0.25 || Math.abs(from.y() - to.y()) > 1.5;
+    private boolean cancelled(P player, Warmup warmup) {
+        return platform.movement(player) == UtilityCommands.Movement.TRAVEL && cancelOnMovement(player, warmup);
+    }
+
+    private boolean cancelOnMovement(P player, Warmup warmup) {
+        if (!utilities().teleport().cancelOnMove() || !warmups.remove(platform.id(player), warmup)) return false;
+        respond(player, "teleport-warmup-cancelled", "<red>Teleport cancelled because you moved.</red>");
+        return true;
     }
 
     /** Teleports the player and reports the destination, or the {@code missing} feedback when there is none. */
