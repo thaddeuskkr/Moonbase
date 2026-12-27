@@ -5,7 +5,6 @@ import dev.tkkr.moonbase.link.MoonbaseLog;
 import dev.tkkr.moonbase.link.BackendActions;
 import dev.tkkr.moonbase.link.BackendLink;
 import dev.tkkr.moonbase.link.LinkAuthentication;
-import dev.tkkr.moonbase.utility.UtilityDefaults;
 import dev.tkkr.moonbase.link.SignedCommands;
 import org.bukkit.event.player.PlayerCommandPreprocessEvent;
 import org.bukkit.event.player.PlayerCommandSendEvent;
@@ -45,7 +44,7 @@ public final class MoonbasePaperPlugin extends JavaPlugin implements Listener, P
     public void onEnable() {
         try {
             log = new MoonbaseLog(getSLF4JLogger()::info, getSLF4JLogger()::warn);
-            link = BackendLink.start(UtilityDefaults.standalone(getDataPath()), log);
+            link = BackendLink.start(getDataPath(), log);
             if (link.networked()) {
                 // Plugins cannot add blocks, items, or entities, so vanilla clients can join any Paper server.
                 link.report(new dev.tkkr.moonbase.link.BackendCompatibility(getServer().getName(),

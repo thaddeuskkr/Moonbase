@@ -93,7 +93,7 @@ record SettingsCommand(boolean staff, ProxyServer proxy, Supplier<NetworkUtiliti
         }
         return switch (command) {
             case "msg" -> access.hasPermission(player, Permissions.command("message"));
-            case "doctor", "network", "debug" -> player.hasPermission(Permissions.command(command));
+            case "doctor", "network", "debug", "alert" -> player.hasPermission(Permissions.command(command));
             case "playtime", "profile", "playtimetop", "seen" -> config.utilities.enabled && !config.utilities.settings().disabled(command)
                     && access.hasPermission(player, Permissions.command(command), true);
             case "tpa", "tpahere", "afk", "powertooltoggle", "getpos", "tptoggle", "tpauto", "vanish", "fullbright" -> network.get() != null && network.get().offers(player, command);

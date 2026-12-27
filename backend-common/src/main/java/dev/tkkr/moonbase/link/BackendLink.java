@@ -1,11 +1,15 @@
 package dev.tkkr.moonbase.link;
 
+import dev.tkkr.moonbase.utility.PauseMenuCache;
+import dev.tkkr.moonbase.utility.UtilityDefaults;
+
 import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.net.http.HttpTimeoutException;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Map;
 import java.util.UUID;
@@ -49,11 +53,19 @@ public final class BackendLink implements AutoCloseable {
     private String acknowledgedReport;
     private String settingsRevision = "";
 
+    public static BackendLink start(Path directory, MoonbaseLog log) throws IOException {
+        return new BackendLink(System.getenv(), UtilityDefaults.standalone(directory), log, directory);
+    }
+
     public static BackendLink start(BackendSettings standalone, MoonbaseLog log) {
         return new BackendLink(System.getenv(), standalone, log);
     }
 
     BackendLink(Map<String, String> env, BackendSettings standalone, MoonbaseLog log) {
+        this(env, standalone, log, null);
+    }
+
+    BackendLink(Map<String, String> env, BackendSettings standalone, MoonbaseLog log, Path directory) {
         String value = env.get("MOONBASE_PROXY_URL");
         networked = value != null && !value.isBlank();
         snapshot = new Snapshot(networked ? BackendSettings.UNAVAILABLE : standalone, System.nanoTime());
@@ -76,6 +88,7 @@ public final class BackendLink implements AutoCloseable {
             throw new IllegalArgumentException("Set MOONBASE_BACKEND_ID to the backend's Velocity server name");
         }
         byte[] secret = LinkAuthentication.secret(env.get("MOONBASE_LINK_SECRET"));
+        var menuCache = directory == null ? null : new PauseMenuCache(directory, backend, log);
         client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build();
         executor = Executors.newSingleThreadScheduledExecutor(Thread.ofVirtual().name("moonbase-config").factory());
         URI endpoint = origin.resolve(LinkAuthentication.CONFIG_PATH);
@@ -92,6 +105,7 @@ public final class BackendLink implements AutoCloseable {
                 try {
                     BackendSettings fetched = fetch(endpoint, backend, secret);
                     snapshot = new Snapshot(fetched, System.nanoTime());
+                    if (menuCache != null) menuCache.remember(fetched);
                     if (!connected) {
                         log.info(previousFailure == null ? "Moonbase configuration link is connected"
                                 : "Moonbase configuration link is connected after "

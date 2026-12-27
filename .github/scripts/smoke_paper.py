@@ -775,16 +775,61 @@ async def gameplay_menu(host, visitor, equip):
 
 
 async def seats_refill_and_alerts(host, visitor):
-    host.command("alert countdown 30 green bar,chat Treasure hunt")
+    async def boss_packet(action, title=b"", bar_id=None):
+        async with asyncio.timeout(5):
+            while True:
+                for data in visitor.bars:
+                    if data[16] == action and title in data and (bar_id is None or data[:16] == bar_id):
+                        return data[:16]
+                await asyncio.sleep(0.05)
+
+    host.command("alert")
+    actions = await host.expect(b"/alert menu countdown")
+    if b"run_command" not in actions:
+        raise RuntimeError("The alerts menu did not offer a clickable countdown")
+    host.command("alert menu countdown")
+    await host.expect(b"/alert menu countdown * green bar,chat 1m")
+    outputs = await host.expect(b"Outputs")
+    if b"discord" in outputs:
+        raise RuntimeError("Standalone alert menu offered Discord")
+    host.command("alert menu countdown * green bar,chat 1m")
+    custom = await host.expect(b"/alert menu countdown * green bar,chat ")
+    if b"suggest_command" not in custom:
+        raise RuntimeError("The duration editor did not offer a custom duration")
+    host.command("alert menu countdown * green bar,chat 3m10s")
+    write = await host.expect(b"/alert countdown 3m10s green bar,chat ")
+    if b"suggest_command" not in write:
+        raise RuntimeError("Write message should fill the chat box")
+    host.command("alert countdown 3m10s green bar,chat Treasure hunt")
     await visitor.expect(b"Treasure hunt")
-    if not any(b"Treasure hunt" in bar for bar in visitor.bars):
-        raise RuntimeError("Missing countdown boss bar")
-    host.command("alert stop")
+    started = await host.expect(b"Started alert")
+    alert_id = re.search(rb"/alert stop ([a-f0-9]{12})", started)[1].decode()
+    timer = await boss_packet(0, b"Treasure hunt")
+    host.command("moonbase alert show 0 blue bar Welcome")
+    await host.expect(b"Started alert")
+    persistent = await boss_packet(0, b"Welcome")
+    host.command("alert show 1s yellow chat Enjoy")
+    await visitor.expect(b"Enjoy")
     await host.expect(b"Alert updated")
-    await asyncio.sleep(0.4)
-    if visitor.bars[-1][16] != 1:  # UUID, then the remove operation
-        raise RuntimeError("Boss bar was not removed")
-    print("PASS  Countdown boss bar, chat and stop")
+    host.command("alert list")
+    await host.expect(alert_id.encode())
+    await host.expect(b"Welcome")
+    if timer == persistent or any(data[16] == 1 and data[:16] in (timer, persistent) for data in visitor.bars):
+        raise RuntimeError("An overlapping alert replaced a live bar")
+    host.command("alert menu")
+    stop = await host.expect(b"/alert stop " + alert_id.encode())
+    if b"suggest_command" not in stop or b"Treasure hunt" not in stop:
+        raise RuntimeError("The alert preview did not offer a stop confirmation")
+    await host.complete("/alert stop " + alert_id[:-1], alert_id)
+    host.command("alert stop " + alert_id)
+    await boss_packet(1, bar_id=timer)
+    host.command("alert list")
+    await host.expect(b"Welcome")
+    if any(data[16] == 1 and data[:16] == persistent for data in visitor.bars):
+        raise RuntimeError("Stopping the countdown also removed the persistent bar")
+    host.command("alert stop")
+    await boss_packet(1, bar_id=persistent)
+    print("PASS  Clickable alerts menu, simultaneous bars, formatted duration, chat, list, stop by ID and stop all")
 
     host.command("minecraft:fill 9 70 9 17 70 11 stone")
     host.command("minecraft:clear @s")
@@ -1021,7 +1066,7 @@ async def check(port, protocol, original, changed):
             ("/moonbase message Visitor [pi", "[ping]"),
         ]:
             await host.complete(command, expected)
-        for label in ("moonbase:nethercoords", "source", "seconds", "colour", "outputs", "message"):
+        for label in ("moonbase:nethercoords", "source", "duration", "colour", "outputs", "message"):
             if text(label) not in host.command_tree:
                 raise RuntimeError(f"Command tree missing {label!r}")
         print("PASS  Client command labels, argument suggestions and replacement ranges")

@@ -2,8 +2,11 @@ package dev.tkkr.moonbase.link;
 
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import java.net.InetSocketAddress;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
@@ -16,7 +19,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class BackendLinkTest {
     @Test
-    void retriesAnUpdateAfterTheFirstResponseBodyStalls() throws Exception {
+    void retriesAnUpdateAfterTheFirstResponseBodyStalls(@TempDir Path directory) throws Exception {
         String secret = "local-config-test-secret-at-least-32-bytes";
         var configured = new BackendSettings("[network]", true, Map.of("hello", "Welcome"));
         byte[] payload = configured.encode();
@@ -54,9 +57,12 @@ class BackendLinkTest {
                     if (message.startsWith("Moonbase configuration link is connected")) {
                         connected.countDown();
                     }
-                }, message -> {}))) {
+                }, message -> {}), directory)) {
             assertTrue(connected.await(13, TimeUnit.SECONDS), "The link should retry without the first body finishing");
             assertEquals(configured, link.settings());
+            String cache = Files.readString(directory.resolve("pause-menu-cache.properties"));
+            assertTrue(cache.contains("settings-menu.title=Moonbase"));
+            assertTrue(!cache.contains("Welcome") && !cache.contains("[network]") && !cache.contains(secret));
         } finally {
             releaseStalledBody.countDown();
             server.stop(0);

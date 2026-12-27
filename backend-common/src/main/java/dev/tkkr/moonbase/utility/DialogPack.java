@@ -16,23 +16,22 @@ public final class DialogPack {
     private static DialogSettings linkedMenu;
 
     public static synchronized Path discover(Path directory, MoonbaseLog log) throws IOException {
-        if (BackendLink.configured() && linkedMenu != null) {
-            return linkedMenu.enabled() ? write(directory.resolve("generated-menu"), linkedMenu) : null;
-        }
-        BackendSettings settings = UtilityDefaults.standalone(directory);
+        DialogSettings menu;
         if (BackendLink.configured()) {
-            try (var startup = BackendLink.start(settings, MoonbaseLog.NONE)) {
-                settings = startup.initialSettings();
+            if (linkedMenu == null) {
+                BackendSettings settings;
+                try (var startup = BackendLink.start(BackendSettings.UNAVAILABLE, MoonbaseLog.NONE)) {
+                    settings = startup.initialSettings();
+                }
+                var cache = new PauseMenuCache(directory, System.getenv("MOONBASE_BACKEND_ID"), log);
+                linkedMenu = cache.discover(settings);
             }
-            if (settings == BackendSettings.UNAVAILABLE) {
-                log.warn("Velocity settings unavailable during data pack discovery. Restart the backend to enable the pause menu.");
-                linkedMenu = DialogSettings.DISABLED;
-                return null;
-            }
-            linkedMenu = settings.utilitiesEnabled() ? settings.utilities().menu() : DialogSettings.DISABLED;
+            menu = linkedMenu;
+        } else {
+            var settings = UtilityDefaults.standalone(directory);
+            menu = settings.utilitiesEnabled() ? settings.utilities().menu() : DialogSettings.DISABLED;
         }
-        if (!settings.utilitiesEnabled() || !settings.utilities().menu().enabled()) return null;
-        return write(directory.resolve("generated-menu"), settings.utilities().menu());
+        return menu.enabled() ? write(directory.resolve("generated-menu"), menu) : null;
     }
 
     static Path write(Path pack, DialogSettings menu) throws IOException {

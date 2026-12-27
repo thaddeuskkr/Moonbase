@@ -9,7 +9,8 @@ import com.velocitypowered.api.command.SimpleCommand;
 import com.velocitypowered.api.proxy.ProxyServer;
 import dev.tkkr.moonbase.core.service.ChannelRegistry;
 import dev.tkkr.moonbase.core.service.SocialRepository;
-import dev.tkkr.moonbase.utility.Alert;
+import dev.tkkr.moonbase.utility.ActiveAlerts;
+import dev.tkkr.moonbase.utility.CommandSyntax;
 import dev.tkkr.moonbase.utility.GroupVoice;
 import dev.tkkr.moonbase.velocity.Permissions;
 import dev.tkkr.moonbase.velocity.config.AppConfig;
@@ -76,6 +77,7 @@ public final class CommandRegistrar {
     }
 
     private final GroupVoice voice;
+    private final ActiveAlerts alerts;
 
     private final Object plugin;
     private final CommandManager commands;
@@ -96,7 +98,8 @@ public final class CommandRegistrar {
 
     /** {@code mentions} completes the word being typed in a chat command's message, such as {@code @Al}. */
     public CommandRegistrar(Object plugin, ProxyServer proxy, String version,
-                            BiFunction<CommandSource, String, List<String>> mentions, GroupVoice voice) {
+                            BiFunction<CommandSource, String, List<String>> mentions, GroupVoice voice, ActiveAlerts alerts) {
+        this.alerts = alerts;
         this.voice = voice;
         this.plugin = plugin;
         this.commands = proxy.getCommandManager();
@@ -255,18 +258,10 @@ public final class CommandRegistrar {
                 mail.command(),
                 "/moonbase mail [read [page]|send <player> <message>|clear [all|read|number]]",
                 "Read your mail, send mail to any player who has joined before, or delete mail.");
-        add(specs, rootChildren, rootSyntax, "alert", "alert", Permissions.command("alert"), invocation -> {
-            var alert = Alert.parse(invocation.arguments(), true);
-            var source = invocation.source();
-            if (alert == null) {
-                source.sendMessage(responses.backend("alert-usage", Alert.USAGE));
-                return;
-            }
-            networkMessages.alert(source, alert).whenComplete((ignored, error) -> source.sendMessage(error == null
-                    ? responses.backend("alert-updated", "<green>Alert updated.</green>")
-                    : responses.deliveryFailure(error, dev.tkkr.moonbase.velocity.config.ResponseKey.BROADCAST_FAILED)));
-        }, "/moonbase alert <show|countdown> <seconds> <colour> <outputs> <message> | stop",
-                "Show a notice or countdown across the network.");
+        add(specs, rootChildren, rootSyntax, CommandSyntax.NETWORK_ALERT, "alert", "alert", Permissions.command("alert"),
+                new AlertCommand(proxy, alerts, networkMessages, responses),
+                "/moonbase alert [menu | [server <servers>] <show|countdown> <duration> <colour> <outputs> <message> | list | stop [id|all]]",
+                "Open the alerts menu or send a notice or countdown. Use durations like 3m10s.");
         add(specs, rootChildren, rootSyntax, "broadcast", "broadcast", Permissions.command("broadcast"),
                 new BroadcastCommand(networkMessages, config.chat, responses),
                 "/moonbase broadcast <message>",

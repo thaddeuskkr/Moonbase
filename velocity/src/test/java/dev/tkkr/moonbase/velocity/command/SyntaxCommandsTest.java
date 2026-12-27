@@ -144,10 +144,13 @@ class SyntaxCommandsTest {
             dispatcher.getRoot().addChild(SyntaxCommands.brigadier(label, label.replace("moonbase:", ""), alert).getNode());
         }
         for (String prefix : List.of("alert ", "moonbase:alert ", "moonbase alert ")) {
+            String draft = "menu countdown * yellow bar,chat 3m10s";
+            dispatcher.execute(prefix + draft, source());
+            assertEquals(prefix.equals("moonbase alert ") ? "alert " + draft : draft, calls.getLast());
             for (String action : List.of("show", "countdown")) {
                 String path = prefix + action + " ";
                 var node = dispatcher.findNode(List.of(path.strip().split(" ")));
-                for (String field : List.of("seconds", "colour", "outputs", "message")) {
+                for (String field : List.of("duration", "colour", "outputs", "message")) {
                     node = node.getChild(field);
                     assertNotNull(node, path + field);
                 }
@@ -161,6 +164,29 @@ class SyntaxCommandsTest {
                     assertEquals(prefix.equals("moonbase alert ") ? "alert " + args : args, calls.getLast());
                 }
             }
+        }
+    }
+
+    @Test
+    void proxyAlertServerBranchKeepsCommaSeparatedNamesAndCompletions() throws Exception {
+        String syntax = dev.tkkr.moonbase.utility.CommandSyntax.NETWORK_ALERT;
+        var dispatcher = new CommandDispatcher<CommandSource>();
+        SimpleCommand alert = invocation -> calls.add(String.join(" ", invocation.arguments()));
+        dispatcher.getRoot().addChild(SyntaxCommands.brigadier("alert", syntax, alert).getNode());
+        dispatcher.getRoot().addChild(SyntaxCommands.brigadier("moonbase", java.util.Map.of("alert", syntax),
+                ignored -> source -> true, alert, null).getNode());
+        assertNull(SyntaxCommands.brigadier("alert", "alert", alert).getNode().getChild("server"));
+        for (String prefix : List.of("alert ", "moonbase alert ")) {
+            String path = prefix + "server lobby,smp countdown 3m10s blue ";
+            String input = path + "bar,c";
+            var suggestions = dispatcher.getCompletionSuggestions(dispatcher.parse(input, source())).join();
+            assertEquals(List.of(path + "bar,chat"),
+                    suggestions.getList().stream().map(value -> value.apply(input)).toList());
+            String command = path + "bar,chat Get ready";
+            dispatcher.execute(command, source());
+            assertEquals(command.substring(command.indexOf(' ') + 1), calls.getLast());
+            dispatcher.execute(prefix + "stop abcdef123456", source());
+            assertEquals(prefix.startsWith("moonbase") ? "alert stop abcdef123456" : "stop abcdef123456", calls.getLast());
         }
     }
 

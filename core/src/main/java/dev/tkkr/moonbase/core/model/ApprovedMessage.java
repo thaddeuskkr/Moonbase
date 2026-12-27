@@ -218,11 +218,10 @@ public record ApprovedMessage(
     }
 
     /**
-     * Returns the servers a {@link RouteKind#SERVER_BROADCAST} reaches, which its route ID lists separated by commas,
-     * or an empty list for any other route.
+     * Server broadcasts and targeted alerts list their destinations in the route ID, separated by commas.
      */
     public List<String> targetServers() {
-        if (routeKind != RouteKind.SERVER_BROADCAST) {
+        if (routeKind != RouteKind.SERVER_BROADCAST && !(routeKind == RouteKind.ALERT && channelScope == ChannelScope.SERVER)) {
             return List.of();
         }
         return java.util.Arrays.stream(routeId.split(","))

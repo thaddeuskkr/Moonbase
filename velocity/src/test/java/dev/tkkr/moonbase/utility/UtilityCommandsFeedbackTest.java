@@ -57,6 +57,7 @@ class UtilityCommandsFeedbackTest {
     private final List<String> dialogs = new ArrayList<>();
     private SignEditor.Target signTarget;
     private int closedDialogs;
+    private final Map<String, Alert.Frame> bars = new java.util.LinkedHashMap<>();
     private final List<String> actionBars = new ArrayList<>();
     private final List<Gameplay.Gear> gear = new ArrayList<>();
     private final List<Gameplay> environments = new ArrayList<>();
@@ -908,6 +909,65 @@ class UtilityCommandsFeedbackTest {
         assertEquals("", commands.teleportAction(alice, Type.PREFERENCES, "11"));
         assertFalse(commands.gameplayEnabled(alice, "refill"));
         commands.close();
+    }
+
+    @Test
+    void standaloneAlertsMenuOnlyOffersLocalOptionsToAuthorisedStaff() throws Exception {
+        try (var link = BackendLink.start(settings.get(), MoonbaseLog.NONE)) {
+            var chat = chat(link, commands());
+            chat.execute(alice, "moonbase", new String[]{"staff"}, UtilityCommands.COMMANDS);
+            assertTrue(output.stream().anyMatch(line -> line.contains("[Alerts]")));
+            chat.execute(alice, "alert", new String[0], UtilityCommands.COMMANDS);
+            assertTrue(output.stream().anyMatch(line -> line.contains("[New notice]")));
+            output.clear();
+            chat.execute(alice, "moonbase", "alert menu show".split(" "), UtilityCommands.COMMANDS);
+            assertTrue(output.stream().anyMatch(line -> line.contains("[Always]")));
+            assertTrue(output.stream().anyMatch(line -> line.contains("[Write message]")));
+            assertFalse(output.stream().anyMatch(line -> line.contains("discord") || line.contains("[All servers]")));
+            assertTrue(bars.isEmpty());
+
+            output.clear();
+            denied.add("moonbase.command.alert");
+            chat.execute(alice, "moonbase", new String[]{"staff"}, UtilityCommands.COMMANDS);
+            chat.execute(alice, "alert", "menu show".split(" "), UtilityCommands.COMMANDS);
+            assertFalse(output.stream().anyMatch(line -> line.contains("[Alerts]") || line.contains("[Write message]")));
+            chat.close();
+        }
+    }
+
+    @Test
+    void standaloneAlertsStackListAndStopIndependently() throws Exception {
+        try (var link = BackendLink.start(settings.get(), MoonbaseLog.NONE)) {
+            var chat = chat(link, commands());
+            chat.execute(alice, "alert", "show 0 red bar Welcome".split(" "), UtilityCommands.COMMANDS);
+            String id = bars.keySet().iterator().next();
+            assertTrue(output.getLast().contains(id));
+            chat.execute(alice, "moonbase", "alert countdown 1m10s green all Start".split(" "), UtilityCommands.COMMANDS);
+            assertEquals(2, bars.size());
+            assertTrue(addressed.stream().anyMatch(line -> line.startsWith("Bob: ") && line.contains("Start · 1:10")));
+            chat.execute(alice, "alert", "show 1s red chat Hi".split(" "), UtilityCommands.COMMANDS);
+            var slot = CommandSyntax.slot("alert", List.of("stop"));
+            assertEquals(List.copyOf(bars.keySet()), chat.suggestions(alice, "alert", List.of("stop"), slot));
+            denied.add("moonbase.command.alert");
+            assertTrue(chat.suggestions(bob, "alert", List.of("stop"), slot).isEmpty());
+            denied.remove("moonbase.command.alert");
+            advance(1000);
+            chat.tickAlert();
+            chat.execute(alice, "alert", new String[]{"list"}, UtilityCommands.COMMANDS);
+            assertTrue(output.getLast().contains("Start · 1:09"));
+            assertEquals(1, addressed.stream().filter(line -> line.startsWith("Bob: ") && line.contains("Start ·")).count());
+            chat.execute(alice, "alert", new String[]{"stop", id}, UtilityCommands.COMMANDS);
+            assertEquals(1, bars.size());
+            assertFalse(bars.containsKey(id));
+            chat.execute(alice, "alert", new String[]{"stop", id}, UtilityCommands.COMMANDS);
+            assertTrue(output.getLast().contains("No active alert"));
+            advance(69000);
+            chat.tickAlert();
+            assertTrue(bars.isEmpty());
+            chat.execute(alice, "alert", "show 0 red bar Bye".split(" "), UtilityCommands.COMMANDS);
+            chat.close();
+            assertTrue(bars.isEmpty());
+        }
     }
 
     @Test
@@ -3076,6 +3136,11 @@ class UtilityCommandsFeedbackTest {
                     case "biome" -> "dark_forest";
                     case "time" -> 18000L;
                     case "gear" -> gear;
+                    case "alert" -> {
+                        if (args[1] == null) bars.remove((String) args[0]);
+                        else bars.put((String) args[0], (Alert.Frame) args[1]);
+                        yield null;
+                    }
                     case "actionBar" -> { actionBars.add((String) args[1]); yield null; }
                     case "environment" -> { environments.add((Gameplay) args[2]); yield null; }
                     case "stats" -> new PlayerStats(3, 2, 7, 1001, 20);

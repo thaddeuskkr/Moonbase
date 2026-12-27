@@ -61,7 +61,7 @@ For a support role, add `moonbase.command.doctor` and `moonbase.command.network`
 | `moonbase.command.mail` | Velocity | Standalone public | Read, send and clear your own mail and receive login reminders. |
 | `moonbase.command.group` | Velocity | Standalone public | Use `/group`, manage invitations and memberships, send through `/group chat` or `send`, use group voice and homes within your role. |
 | `moonbase.command.groupchat` | Velocity | Standalone public | Use `/groupchat` or `/gc` to switch or send to the selected group. |
-| `moonbase.command.alert` | Velocity | Restricted | Start, replace or stop network alerts. |
+| `moonbase.command.alert` | Velocity | Restricted | Open the in-chat Alerts menu, start, list and stop alerts. On Velocity, target one or more backends. |
 | `moonbase.command.broadcast` | Velocity | Restricted | Send a server-wide or network-wide announcement. |
 | `moonbase.command.serverbroadcast` | Velocity | Restricted | Broadcast to named backends. Velocity only. |
 | `moonbase.command.clearchat` | Velocity | Restricted | Clear a configured channel's chat display within its scope. |
@@ -282,7 +282,7 @@ Denying a section preserves saved preferences and access to independently permis
 | `moonbase.command.sudo` | Velocity | Restricted | Dispatch a command as another player using that player's permissions. Treat as highly privileged. |
 | `moonbase.command.vanish` | Velocity | Restricted | Hide yourself or reappear. |
 
-`/moonbase staff` appears with access to at least one diagnostic, vanish or social spy. `/moonbase staff vanish <on|off>` needs `moonbase.command.vanish` and `/moonbase staff socialspy <on|off>` needs `moonbase.command.socialspy`. Discord slash commands use [Discord roles](configuration.md#discord) separately from Minecraft permissions.
+`/moonbase staff` appears with access to alerts, any diagnostic, vanish or social spy. The **Alerts** shortcut requires `moonbase.command.alert`. `/moonbase staff vanish <on|off>` needs `moonbase.command.vanish` and `/moonbase staff socialspy <on|off>` needs `moonbase.command.socialspy`. Discord slash commands use [Discord roles](configuration.md#discord) separately from Minecraft permissions.
 
 ## Target permissions
 

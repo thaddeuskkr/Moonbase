@@ -55,12 +55,14 @@ public final class NetworkMessageService {
         this.broadcastEnricher = broadcastEnricher;
     }
 
-    public CompletionStage<Void> alert(CommandSource source, Alert alert) {
-        var frame = message(source, RouteKind.ALERT, "alert", "Alert", "alert", ChannelScope.GLOBAL,
-                "", "", alert.encode(), origin(source));
+    public CompletionStage<String> alert(CommandSource source, Alert alert) {
+        boolean global = alert.servers().isEmpty();
+        var frame = message(source, RouteKind.ALERT, global ? "alert" : String.join(",", alert.servers()),
+                "Alert", "alert", global ? ChannelScope.GLOBAL : ChannelScope.SERVER, "", "", alert.encode(), origin(source));
         var observer = onBroadcast.apply(source);
-        return transport.publish(frame).thenRun(() -> {
+        return transport.publish(frame).thenApply(ignored -> {
             if (alert.sends("discord")) observer.accept(frame.withContent(alert.title(alert.seconds())));
+            return Alert.id(frame.messageId());
         });
     }
 

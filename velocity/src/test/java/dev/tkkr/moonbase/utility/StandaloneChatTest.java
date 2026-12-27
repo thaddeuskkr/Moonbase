@@ -40,7 +40,8 @@ class StandaloneChatTest {
     private final List<String> prefixes = new ArrayList<>();
 
     @Test
-    void eachDiagnosticAloneGrantsStaffMenuAccess() {
+    void alertsOrAnyDiagnosticGrantStaffMenuAccess() {
+        assertTrue(SettingsPanel.staffAvailable("alert"::equals));
         for (String key : SettingsPanel.DIAGNOSTICS) {
             assertTrue(SettingsPanel.staffAvailable(key::equals));
         }

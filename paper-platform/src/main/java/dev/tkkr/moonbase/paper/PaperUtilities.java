@@ -1020,8 +1020,8 @@ final class PaperUtilities implements UtilityCommands.Platform<Player>, Listener
 
     private final AdventureAlert<Player> alerts = new AdventureAlert<>();
 
-    @Override public void alert(Alert.Frame frame) {
-        alerts.update(frame, Bukkit.getOnlinePlayers());
+    @Override public void alert(String id, Alert.Frame frame) {
+        alerts.update(id, frame, Bukkit.getOnlinePlayers(), player -> true);
     }
 
     @Override public boolean sit(Player player) {

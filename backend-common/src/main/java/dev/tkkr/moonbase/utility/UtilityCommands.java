@@ -131,7 +131,7 @@ public final class UtilityCommands<P> extends UtilityContext<P> {
         default String biome(P player) { return ""; }
         default String dimension(P player) { return position(player).world(); }
         default boolean sit(P player) { return false; }
-        default void alert(Alert.Frame frame) {}
+        default void alert(String id, Alert.Frame frame) {}
         default void actionBar(P player, String text) {}
         default List<Gameplay.Gear> gear(P player) { return List.of(); }
         default void environment(P player, Gameplay previous, Gameplay next) {}

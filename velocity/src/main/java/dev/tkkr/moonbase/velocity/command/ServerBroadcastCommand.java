@@ -37,8 +37,7 @@ public final class ServerBroadcastCommand implements SimpleCommand {
             ResponseService responses
     ) {
         this(name -> proxy.getServer(name).map(server -> server.getServerInfo().getName()),
-                () -> proxy.getAllServers().stream().map(RegisteredServer::getServerInfo)
-                        .map(info -> info.getName()).sorted(String.CASE_INSENSITIVE_ORDER).toList(),
+                () -> serverNames(proxy),
                 messages::broadcast, chat, responses);
     }
 
@@ -104,7 +103,15 @@ public final class ServerBroadcastCommand implements SimpleCommand {
         if (args.length > 1) {
             return List.of();
         }
-        String typed = args.length == 0 ? "" : args[0];
+        return suggestServers(serverNames.get(), args.length == 0 ? "" : args[0]);
+    }
+
+    static List<String> serverNames(ProxyServer proxy) {
+        return proxy.getAllServers().stream().map(RegisteredServer::getServerInfo)
+                .map(info -> info.getName()).sorted(String.CASE_INSENSITIVE_ORDER).toList();
+    }
+
+    static List<String> suggestServers(List<String> names, String typed) {
         int comma = typed.lastIndexOf(',');
         String listed = typed.substring(0, comma + 1);
         String partial = typed.substring(comma + 1).toLowerCase(Locale.ROOT);
@@ -112,7 +119,7 @@ public final class ServerBroadcastCommand implements SimpleCommand {
         for (String name : listed.split(",")) {
             chosen.add(name.toLowerCase(Locale.ROOT));
         }
-        return serverNames.get().stream()
+        return names.stream()
                 .filter(name -> !chosen.contains(name.toLowerCase(Locale.ROOT)))
                 .filter(name -> name.toLowerCase(Locale.ROOT).startsWith(partial))
                 .map(name -> listed + name)

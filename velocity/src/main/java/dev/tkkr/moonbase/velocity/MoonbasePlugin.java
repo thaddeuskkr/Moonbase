@@ -288,6 +288,7 @@ public final class MoonbasePlugin {
             announcements = new AnnouncementService(proxy, this, logger,
                     (viewer, target) -> networkUtilities == null || networkUtilities.canSee(viewer, target),
                     config.announcements.settings());
+            registerRuntimeListener(announcements);
             delivery.onAlert(message -> {
                 var service = announcements;
                 if (service != null) service.alert(message, responses);
@@ -323,7 +324,7 @@ public final class MoonbasePlugin {
                 voiceRefresh = proxy.getScheduler().buildTask(this, voice::refresh)
                         .repeat(java.time.Duration.ofSeconds(5)).schedule();
             }
-            commandRegistrar = new CommandRegistrar(this, proxy, version, mentionCompletions::suggest, voice);
+            commandRegistrar = new CommandRegistrar(this, proxy, version, mentionCompletions::suggest, voice, announcements.alerts());
             commandRegistrar.network(() -> networkUtilities);
             commandRegistrar.diagnostics(() -> configAuthority, dataDirectory);
             commandRegistrar.discord(() -> discord);

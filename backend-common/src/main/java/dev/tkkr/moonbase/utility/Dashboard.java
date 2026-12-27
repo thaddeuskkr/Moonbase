@@ -174,6 +174,9 @@ public enum Dashboard {
 
     /** Only the menu builder supplies the trusted button markup. Player values stay literal. */
     public static String template(String key, String override, String fallback) {
+        if ("alert-menu-options".equals(key)) {
+            return (override == null ? "<gray><label></gray> <buttons>" : override).replace("<buttons>", fallback);
+        }
         if ("menu-section".equals(key)) {
             return (override == null ? "  <gold><bold><section></bold></gold>\n  <buttons>" : override).replace("<buttons>", fallback);
         }
@@ -198,7 +201,8 @@ public enum Dashboard {
 
     public static boolean continuation(String key) {
         return key.startsWith("diagnostic-")
-                || key.startsWith("menu-") || key.startsWith("settings-") && !key.equals("settings-title");
+                || key.startsWith("menu-") || key.startsWith("alert-menu-")
+                || key.startsWith("settings-") && !key.equals("settings-title");
     }
 
     public String key() {

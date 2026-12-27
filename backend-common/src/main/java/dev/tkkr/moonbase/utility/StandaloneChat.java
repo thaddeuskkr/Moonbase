@@ -41,8 +41,7 @@ public final class StandaloneChat<P> {
     private final UtilityCommands.Platform<P> platform;
     private final BackendLink link;
     private final Path directory;
-    private Alert alert;
-    private long alertStart;
+    private final ActiveAlerts alerts;
     private final Clock clock;
     private final StandaloneSocialRepository state;
     private final Consumer<String> logger;
@@ -86,6 +85,7 @@ public final class StandaloneChat<P> {
         this.link = link;
         this.directory = directory;
         this.clock = clock;
+        alerts = new ActiveAlerts(clock, (id, alert, frame) -> platform.alert(id, frame));
         this.logger = logger;
         this.known = known;
         state = utilities == null
@@ -97,8 +97,7 @@ public final class StandaloneChat<P> {
     }
 
     public void close() {
-        if (alert != null) platform.alert(null);
-        alert = null;
+        alerts.clear();
         voice.close();
         checkpoint();
     }
@@ -384,6 +383,7 @@ public final class StandaloneChat<P> {
                 return done(panel(sender).suggestions(typed.subList(1, typed.size())));
             }
         }
+        if (slot.name().equals("alert-id") && canRun(sender, "alert")) return alerts.ids();
         if (utilities != null && !typed.isEmpty() && (alias.equals("moonbase") ? typed.size() == 2
                 && ChatCommandNames.canonical(typed.getFirst()).equals("group")
                 : typed.size() == 1 && ChatCommandNames.canonical(alias).equals("group"))
@@ -1291,27 +1291,22 @@ public final class StandaloneChat<P> {
     }
 
     private void alert(P sender, String[] args) {
-        Alert next = Alert.parse(args, false);
-        if (next == null) {
-            tell(sender, "alert-usage", Alert.USAGE, Map.of());
-            return;
-        }
-        alert = next;
-        alertStart = clock.millis();
-        tickAlert();
+        var out = dashboard(sender);
+        Alert next = alerts.command(args, false, out, List::of);
+        if (next == null) return;
+        String id = Alert.id(UUID.randomUUID());
+        alerts.apply(id, next, clock.instant());
         if (next.sends("chat")) {
             for (P viewer : platform.players()) {
                 tell(viewer, "alert-chat", "<gold><message></gold>", Map.of("message", next.title(next.seconds())));
             }
         }
-        tell(sender, "alert-updated", "<green>Alert updated.</green>", Map.of());
+        ActiveAlerts.confirm(next, id, out);
     }
 
     public void tickAlert() {
-        if (alert == null) return;
-        Alert.Frame frame = link.settings().utilitiesEnabled() ? alert.frame(clock.millis() - alertStart) : null;
-        platform.alert(frame);
-        if (frame == null) alert = null;
+        if (link.settings().utilitiesEnabled()) alerts.tick();
+        else alerts.clear();
     }
 
     private void groupChat(P sender, String text) {

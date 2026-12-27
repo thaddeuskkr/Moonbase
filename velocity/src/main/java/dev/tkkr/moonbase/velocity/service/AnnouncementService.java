@@ -1,10 +1,15 @@
 package dev.tkkr.moonbase.velocity.service;
 
+import com.velocitypowered.api.event.Subscribe;
+import com.velocitypowered.api.event.player.ServerPostConnectEvent;
+import com.velocitypowered.api.event.player.configuration.PlayerEnteredConfigurationEvent;
+import com.velocitypowered.api.network.ProtocolState;
 import com.velocitypowered.api.proxy.Player;
 import com.velocitypowered.api.proxy.ProxyServer;
 import com.velocitypowered.api.proxy.ServerConnection;
 import com.velocitypowered.api.scheduler.ScheduledTask;
 import dev.tkkr.moonbase.core.model.ApprovedMessage;
+import dev.tkkr.moonbase.utility.ActiveAlerts;
 import dev.tkkr.moonbase.utility.AdventureAlert;
 import dev.tkkr.moonbase.utility.Alert;
 import dev.tkkr.moonbase.utility.Announcements;
@@ -18,6 +23,8 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Collection;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.function.BiPredicate;
 
 /**
@@ -35,30 +42,52 @@ public final class AnnouncementService implements AutoCloseable {
     private final ScheduledTask task;
     private volatile Announcements settings;
     private Instant due;
-    private final AdventureAlert<Player> bar = new AdventureAlert<>();
-    private Alert alert;
-    private long started;
+    private final AdventureAlert<Player> bars = new AdventureAlert<>();
+    private final ActiveAlerts alerts;
+    private Instant cleared = Instant.MIN;
+    private final Map<String, Instant> cancelled = new HashMap<>();
     private boolean closed;
 
+    public ActiveAlerts alerts() {
+        return alerts;
+    }
+
+    // Velocity replays retained bars when play resumes. Detach targeted bars before that replay.
+    @Subscribe
+    public synchronized void enteredConfiguration(PlayerEnteredConfigurationEvent event) {
+        bars.refresh(event.player());
+    }
+
+    @Subscribe
+    public synchronized void connected(ServerPostConnectEvent event) {
+        bars.refresh(event.getPlayer());
+    }
+
+    private static boolean receives(Player player, Alert alert) {
+        return alert.servers().isEmpty() || player.getProtocolState() == ProtocolState.PLAY && alert.reaches(server(player));
+    }
+
     public synchronized void alert(ApprovedMessage message, ResponseService responses) {
-        if (closed || message.createdAt().toEpochMilli() < started) return;
-        var next = Alert.parse(message.content().split(" ", 5), true);
-        if (next == null) return;
-        started = message.createdAt().toEpochMilli();
-        alert = next;
-        tickAlert();
+        if (closed || message.createdAt().isBefore(cleared)) return;
+        var next = Alert.decode(message.content());
+        if (next == null || !next.servers().equals(message.targetServers())) return;
+        String id = Alert.id(message.messageId());
+        if ("all".equals(next.stopId())) {
+            cleared = message.createdAt();
+        } else if (next.stopId() != null) {
+            // Stop can arrive before the corresponding start. Retain IDs for the maximum delivery age.
+            cancelled.put(next.stopId(), clock.instant().plusSeconds(300));
+        } else if (cancelled.containsKey(id)) {
+            return;
+        }
+        alerts.apply(id, next, message.createdAt());
         if (next.sends("chat")) {
             var line = responses.backend("alert-chat", "<gold><message></gold>",
                     ResponseService.text("message", next.title(next.seconds())));
-            proxy.getAllPlayers().forEach(player -> player.sendMessage(line));
+            for (Player player : proxy.getAllPlayers()) {
+                if (receives(player, next)) player.sendMessage(line);
+            }
         }
-    }
-
-    private void tickAlert() {
-        if (alert == null) return;
-        var frame = alert.frame(clock.millis() - started);
-        bar.update(frame, proxy.getAllPlayers());
-        if (frame == null) alert = null;
     }
 
     public AnnouncementService(ProxyServer proxy, Object plugin, Logger logger, BiPredicate<Player, Player> canSee,
@@ -68,6 +97,8 @@ public final class AnnouncementService implements AutoCloseable {
         this.canSee = canSee;
         this.settings = settings;
         clock = Clock.systemUTC();
+        alerts = new ActiveAlerts(clock, (id, alert, frame) ->
+                bars.update(id, frame, proxy.getAllPlayers(), player -> receives(player, alert)));
         task = proxy.getScheduler().buildTask(plugin, this::tick).delay(Duration.ofSeconds(1))
                 .repeat(Duration.ofSeconds(1)).schedule();
     }
@@ -79,9 +110,10 @@ public final class AnnouncementService implements AutoCloseable {
 
     private synchronized void tick() {
         try {
-            tickAlert();
-            Announcements current = settings;
             Instant now = clock.instant();
+            cancelled.values().removeIf(expiry -> !expiry.isAfter(now));
+            alerts.tick();
+            Announcements current = settings;
             if (!current.enabled() || current.messages().isEmpty()) {
                 due = null;
                 return;
@@ -135,8 +167,8 @@ public final class AnnouncementService implements AutoCloseable {
     @Override
     public synchronized void close() {
         closed = true;
-        alert = null;
-        bar.update(null, java.util.List.of());
+        alerts.clear();
+        cancelled.clear();
         task.cancel();
     }
 }

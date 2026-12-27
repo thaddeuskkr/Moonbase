@@ -143,7 +143,7 @@ public final class MinecraftUtilities implements UtilityCommands.Platform<Server
         sourceContexts = !platform.equals("fabric");
         BackendLink link = null;
         try {
-            link = BackendLink.start(UtilityDefaults.standalone(directory), new MoonbaseLog(logger::info, logger::warn));
+            link = BackendLink.start(directory, new MoonbaseLog(logger::info, logger::warn));
             if (link.networked()) {
                 link.report(MinecraftCompatibility.report(server, platform, modVersion));
             }
@@ -276,7 +276,7 @@ public final class MinecraftUtilities implements UtilityCommands.Platform<Server
             SignedInput.disconnect(player.getUUID());
             if (runtime != null) {
                 runtime.commands.disconnected(player);
-                if (runtime.bar != null) runtime.bar.removePlayer(player);
+                for (var bar : runtime.alertBars.values()) bar.removePlayer(player);
                 if (runtime.chat != null) {
                     runtime.chat.disconnected(player);
                 }
@@ -1223,19 +1223,17 @@ public final class MinecraftUtilities implements UtilityCommands.Platform<Server
         return !refuseCommand(player, command) && command(player, "/" + command);
     }
 
-    private ServerBossEvent bar;
+    private final Map<String, ServerBossEvent> alertBars = new java.util.HashMap<>();
 
-    @Override public void alert(Alert.Frame frame) {
+    @Override public void alert(String id, Alert.Frame frame) {
         if (frame == null) {
-            if (bar != null) bar.removeAllPlayers();
-            bar = null;
+            var removed = alertBars.remove(id);
+            if (removed != null) removed.removeAllPlayers();
             return;
         }
         var colour = BossEvent.BossBarColor.valueOf(frame.colour().toUpperCase(java.util.Locale.ROOT));
-        if (bar == null) {
-            bar = new ServerBossEvent(UUID.randomUUID(), Component.literal(frame.title()),
-                    colour, BossEvent.BossBarOverlay.PROGRESS);
-        }
+        var bar = alertBars.computeIfAbsent(id, ignored -> new ServerBossEvent(UUID.randomUUID(),
+                Component.literal(frame.title()), colour, BossEvent.BossBarOverlay.PROGRESS));
         bar.setName(Component.literal(frame.title()));
         bar.setColor(colour);
         bar.setProgress(frame.progress());

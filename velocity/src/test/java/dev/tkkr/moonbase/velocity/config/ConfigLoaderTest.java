@@ -653,6 +653,7 @@ class ConfigLoaderTest {
         Path messagesPath = directory.resolve("messages.yml");
         String current = Files.readString(messagesPath);
         Files.writeString(messagesPath, current
+                .replaceFirst("(?m)^  alert-usage: .*$", "  alert-usage: '<yellow>Use /alert show|countdown (seconds) (colour) (outputs) (message) or /alert stop.</yellow>'")
                 .replaceFirst("(?m)^  seen-offline: .*$", "  seen-offline: '<gray>Player <player> has been offline since <date> (UTC), last seen on <server>.</gray>'")
                 .replaceFirst("(?m)^  whois-offline: .*$", "  whois-offline: '<gray>Last seen at <date>.</gray>'")
                 .replaceFirst("(?m)^  request-accept-hint: .*$", "  request-accept-hint: '<gray>To teleport, type /tpaccept.</gray>'")
@@ -660,6 +661,7 @@ class ConfigLoaderTest {
 
         AppConfig config = new ConfigLoader().load(directory);
 
+        assertEquals(dev.tkkr.moonbase.utility.Alert.USAGE, config.messages.templates().get("backend.alert-usage"));
         assertTrue(config.messages.templates().get("backend.seen-offline").contains("<relative> (<time> <timezone>)"));
         assertEquals("<gray>Last seen at <date>.</gray>", config.messages.templates().get("backend.whois-offline"));
         assertTrue(config.messages.templates().get("backend.request-accept-hint")

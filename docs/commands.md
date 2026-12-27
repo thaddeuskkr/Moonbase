@@ -51,7 +51,7 @@ The forms below use the same arguments and permissions as the [chat commands](#c
 | Privacy | `/moonbase ignore <player>`, `/moonbase dmtoggle` |
 | Mail | `/moonbase mail [subcommand…]` |
 | Staff chat tools | `/moonbase broadcast <message>`, `/moonbase clearchat <channel>`, `/moonbase socialspy [on\|off]` |
-| Network alert | `/moonbase alert <show\|countdown> <seconds> <colour> <outputs> <message>`, `/moonbase alert stop` |
+| Live alerts | `/moonbase alert [menu]`, `/moonbase alert [server <servers>] <show\|countdown> <duration> <colour> <outputs> <message>`, `/moonbase alert list`, `/moonbase alert stop [id\|all]` |
 | Targeted announcement on Velocity | `/moonbase serverbroadcast <server[,server...]> <message>` |
 
 ### Settings panels
@@ -144,7 +144,7 @@ All of the following work by typing commands, even when the server has disabled 
 | `/moonbase settings trusted` | Manage individual auto-accept settings in chat. |
 | `/moonbase settings groups` | Turn incoming chat off for one group. You stay a member and can still send messages. Renaming the group keeps the setting. |
 | `/moonbase settings ignored` | Browse the players you ignore and unblock them even while they are offline. |
-| `/moonbase staff` | Toggle social spy with `moonbase.command.socialspy` or vanish with `moonbase.command.vanish`. Access to any of the three diagnostic commands also opens this panel. Each control requires its own permission. |
+| `/moonbase staff` | Toggle social spy with `moonbase.command.socialspy` or vanish with `moonbase.command.vanish`. Access to alerts or any of the three diagnostic commands also opens this panel. Each control requires its own permission. |
 
 Personal settings survive restarts and backend switches. Social spy and vanish keep their existing session and join rules. Standalone chat recognizes `@player` mentions. Velocity uses its configured mention prefix and formatting. Player choices cannot enable a feature the operator has disabled.
 
@@ -210,13 +210,28 @@ Use `/friend` or `/moonbase friends` for the same actions as `/friends`. Use `/m
 | `/ignore <player>` | `/block` | Toggle ignoring a player. Use the Ignored panel to unblock offline. |
 | `/dmtoggle` | `/msgtoggle` | Toggle incoming private messages and mail. |
 | `/groupchat [message]` | `/gc`, `/pc` | Route ordinary chat to your selected group, or send just one message to it. |
-| `/alert <show\|countdown> <seconds> <colour> <outputs> <message>`, `/alert stop` | — | Replace or remove the current network alert. See below. |
+| `/alert [menu]` | — | Open the clickable alerts menu in chat. |
+| `/alert <show\|countdown> <duration> <colour> <outputs> <message>` | — | Add a notice or countdown on the standalone server or across the network. |
+| `/alert server <server[,server...]> <show\|countdown> <duration> <colour> <outputs> <message>` | — | Velocity only. Limit the alert to the named backends. |
+| `/alert list`, `/alert stop [id\|all]` | — | List live bars with their IDs and targets. Stop one by ID. Both `/alert stop` and `/alert stop all` clear every bar. |
 | `/broadcast <message>` | `/bc`, `/bcast`, `/shout` | Announce to the entire network or standalone server. |
 | `/serverbroadcast <server[,server...]> <message>` | `/sbc`, `/sbcast` | Velocity only. Comma-separated backend names, without spaces. Example `/sbc lobby,survival Restart in 5 minutes`. |
 | `/clearchat <channel>` | — | Push earlier chat out of view with blank lines. Use a public channel ID or alias. Global reaches everyone, server scope stays local. Exempt viewers keep history. |
 | `/socialspy [on\|off]` | `/spy` | Monitor eligible messages you would otherwise miss, including private and group chat. Requires staff access. |
 
-**Alerts.** Use `/alert countdown 300 red all Dragon fight` for a five-minute countdown or `/alert show 0 blue bar Welcome!` for a persistent bar. Seconds run from 1 to 86400, with 0 allowed for an indefinite **show**. Colours are blue, green, pink, purple, red, white and yellow. Outputs are `bar`, `chat`, `discord`, `bar,chat`, `bar,discord`, `chat,discord` and `all`. Standalone supports bar and chat. The bar updates live and appears for late joiners. Chat and Discord broadcast webhooks receive the initial notice once. Each new alert replaces the previous bar. Alerts do not execute commands.
+**Alerts.** Open `/alert` or choose **Staff → Alerts** in `/moonbase`. The menu shows live bars and their targets. Hover over a preview for the full message and ID. **Refresh** updates the list. **Stop** and **Stop all** fill in a command for you to confirm with Enter.
+
+1. Choose **New notice** or **Countdown**. Both start at one minute with a yellow bar and a chat message.
+2. Pick a duration or click **Custom**, enter a value like `3m10s` and press Enter. Select the colour and toggle the outputs you want.
+3. On Velocity, click **All servers** to select specific backends, then **Done**. Leave the default to reach the whole network.
+4. Click **Write message**, add your text to the command and press Enter to send it.
+
+Several bars can run at once. Start a persistent welcome bar with `/alert show 0 blue bar Welcome!` and add a countdown with `/alert countdown 3m10s red bar,chat Dragon fight`. The countdown starts at `3:10`. When it finishes, the welcome bar stays up.
+
+- Use minutes (`3m`), seconds (`10s` or `10`) or both (`3m10s`), up to 24 hours. Only `show` accepts zero for an indefinite bar.
+- Colours are `blue`, `green`, `pink`, `purple`, `red`, `white` and `yellow`. Outputs are `bar`, `chat`, `discord`, `bar,chat`, `bar,discord`, `chat,discord` and `all`. Standalone supports `bar`, `chat`, `bar,chat` and `all` (both).
+- On Velocity, try `/alert server lobby,survival countdown 5m yellow all Restarting`. Separate backend names with commas and no spaces. Tab completes names. An unknown backend cancels the entire command.
+- Players see live bars when they join or enter a matching backend and lose them when they leave. Chat and [Discord](configuration.md#live-alerts) receive the initial notice once. Only bars appear in `/alert list`. Press Tab after `/alert stop ` to pick an ID. Alerts never execute commands.
 
 Velocity also handles `/minecraft:msg <player> <message>`, `/minecraft:tell <player> <message>`, `/minecraft:w <player> <message>` and `/minecraft:me <action>` through Moonbase. Use the exact player name. These follow the same private message and action checks. Standalone chat accepts up to 256 characters without control characters.
 

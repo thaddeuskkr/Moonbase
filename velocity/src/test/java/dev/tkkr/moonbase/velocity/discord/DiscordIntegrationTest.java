@@ -366,7 +366,13 @@ class DiscordIntegrationTest {
             console.accept(new ApprovedMessage(UUID.randomUUID(), Instant.now(), RouteKind.ALERT,
                     "alert", "Alert", "alert", ChannelScope.GLOBAL, UUID.randomUUID(),
                     "Console", "proxy", "", "", "Race · 1:00", Set.of(), null, Set.of()));
+            for (String names : List.of("survival,build", "build")) {
+                console.accept(new ApprovedMessage(UUID.randomUUID(), Instant.now(), RouteKind.ALERT,
+                        names, "Alert", "alert", ChannelScope.SERVER, UUID.randomUUID(),
+                        "Console", "proxy", "", "", "Scoped · 3:10", Set.of(), null, Set.of()));
+            }
             var expected = new java.util.HashSet<>(Set.of("/smp/Network/News/false", "/smp/Network/Race · 1:00/false",
+                    "/smp/News from survival/**[survival]** Scoped · 3:10/false",
                     "/smp/News from Lobby, survival/**[Lobby, survival]** Restart/false",
                     "/creative/News from build/**[build]** Restart/false"));
             while (!expected.isEmpty()) {

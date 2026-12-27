@@ -50,6 +50,7 @@ public record YamlDefaults(Path path, String contents, boolean changed) {
             "utilities.settings-menu.buttons", "[homes=Homes, stats=Player stats, leaders=Leaderboards, teleport=Teleport settings, friends=Friends, groups=Groups, chat=Chat settings, gameplay=Gameplay settings]",
             "utilities.vanilla-overrides", "[gamemode, give, time, weather, clear, xp, enchant, tp, list]"),
             "messages.yml", Map.ofEntries(
+            Map.entry("backend.alert-usage", "<yellow>Use /alert show|countdown (seconds) (colour) (outputs) (message) or /alert stop.</yellow>"),
             Map.entry("backend.afk-on", "<yellow>You are AFK.</yellow> <gray>Move, chat or use /afk off to return.</gray>"),
             Map.entry("backend.travel-confirm", "<yellow><question></yellow> <click:run_command:\"<command>\"><green>[Confirm]</green></click>"),
             Map.entry("backend.friend-request", "<yellow><player> sent a friend request. Open Friends → Friend requests.</yellow>"),

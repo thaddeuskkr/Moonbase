@@ -4,7 +4,7 @@
 
 Use the generated files as your starting point. The bundled [config.yml](../velocity/src/main/resources/config.yml) contains the full Velocity defaults. [messages.yml](../velocity/src/main/resources/messages.yml) supplies command replies and the shared prefix. This guide uses dotted paths for nested keys. In YAML, indent with spaces and edit the existing section instead of creating a duplicate key. Examples show individual sections to merge.
 
-[Standalone](#standalone-servers) · [Velocity](#velocity-network) · [Reload](#applying-changes) · [Utilities](#utility-settings) · [Player menu](#player-settings-menu) · [Travel](#teleports-between-servers) · [Command controls](#vanilla-commands) · [Announcements](#announcements) · [Chat](#chat) · [Messages](#messages) · [Storage](#storage-and-multiple-proxies) · [Integrations](#optional-integrations) · [Discord](#discord) · [Troubleshooting](#troubleshooting)
+[Standalone](#standalone-servers) · [Velocity](#velocity-network) · [Reload](#applying-changes) · [Utilities](#utility-settings) · [Player menu](#player-settings-menu) · [Travel](#teleports-between-servers) · [Command controls](#vanilla-commands) · [Live alerts](#live-alerts) · [Announcements](#announcements) · [Chat](#chat) · [Messages](#messages) · [Storage](#storage-and-multiple-proxies) · [Integrations](#optional-integrations) · [Discord](#discord) · [Troubleshooting](#troubleshooting)
 
 | Deployment | Where to edit | Required changes |
 | --- | --- | --- |
@@ -204,7 +204,11 @@ utilities:
 
 **Upgrading Friends.** Players who previously added each other remain friends. One-way entries appear privately under **Previous Contacts**. Players can request a friendship or forget the entry. The upgrade sends no requests and these entries grant no Friends-only access.
 
-**Applying changes.** Upgrade linked jars together and start Velocity before the backends. The backend needs a signed configuration response during data pack discovery. If it cannot reach Velocity then, the command works once the link connects, and a backend restart restores the pause button. Run `/moonbase reload` to update the command and live forms. Restart each backend to update the pause and Quick Actions entries. Moonbase generates the pack in its own `generated-menu` folder. Edit the YAML file to keep changes across restarts.
+**Applying changes.** Edit the YAML on Velocity or on the standalone server. Run `/moonbase reload` to update the command and live forms. Restart each backend to update the pause and Quick Actions entries. Moonbase regenerates the data pack in `generated-menu`.
+
+**When Velocity starts later.** Each linked backend saves the last menu it received from Velocity in `pause-menu-cache.properties` in its Moonbase data directory. Startup prefers live settings. If Velocity is unavailable, the backend uses the saved layout for its backend ID, including the title, buttons, Server Links and Quick Actions. Disabling the menu or utilities on Velocity also updates the cache. Permissions and live actions still require the link.
+
+On the first start after installing or upgrading, start Velocity first if possible. Without a usable cache or a connection during data pack discovery, the pause button stays absent for that session. Once the backend connects it saves the menu automatically. Restart that backend once to register the button.
 
 ## Teleports between servers
 
@@ -308,7 +312,11 @@ Use 1–32 lower-case letters, digits, underscores or hyphens for the alias name
 
 ## Live alerts
 
-Use [`/alert`](commands.md#chat-and-mail) with `moonbase.command.alert` to set the colour, duration, text and outputs. For Discord delivery enable `broadcasts: true` on each desired webhook route. Use matching jars across the network. The live bar clears on shutdown. On Velocity, an administrator or the proxy console can start a countdown with `alert countdown 120 purple all Tournament starts`. On standalone servers an operator can use `/alert countdown 120 purple bar,chat Tournament starts` in game. Use `/alert stop` to cancel.
+Grant `moonbase.command.alert` to staff who can start, list and stop [alerts](commands.md#chat-and-mail). Open the in-chat menu with `/alert` or **Staff → Alerts**. Customize the menu in `messages.yml` under `backend.alert-menu-*`. Keep `<buttons>` in `alert-menu-options` to display the choices. Each bar has an ID and its own lifetime. Bars clear on shutdown. Use matching jars across the network.
+
+On Velocity, an administrator or the proxy console can use `alert server lobby,survival countdown 3m10s purple all Tournament starts`. Omit `server lobby,survival` to reach the whole network. On standalone servers, use `/alert countdown 3m10s purple bar,chat Tournament starts` in game. Use `/alert list` to find a bar and `/alert stop <id>` to remove it. Omitting the ID clears all bars, including targeted ones.
+
+For Discord, enable `broadcasts: true` on each desired webhook route. Alerts with `discord` or `all` send one post per matching route. Targeted alerts use the server broadcast format and include only the selected backends on that route. Network-wide alerts use the broadcast format.
 
 ## Announcements
 

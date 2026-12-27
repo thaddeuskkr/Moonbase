@@ -10,6 +10,7 @@ import com.velocitypowered.api.proxy.Player;
 import com.velocitypowered.api.proxy.ProxyServer;
 import com.velocitypowered.api.proxy.ServerConnection;
 import dev.tkkr.moonbase.core.model.ApprovedMessage;
+import dev.tkkr.moonbase.core.model.ChannelScope;
 import dev.tkkr.moonbase.core.model.RouteKind;
 import dev.tkkr.moonbase.velocity.config.DiscordSettings;
 import dev.tkkr.moonbase.velocity.delivery.VelocityDeliveryService;
@@ -295,15 +296,17 @@ public final class DiscordIntegration implements AutoCloseable {
                 return;
             }
             var servers = message.targetServers();
+            boolean alert = message.routeKind() == RouteKind.ALERT;
             config.webhooks().forEach((name, route) -> {
                 var webhook = targets.get(name);
                 if (message.routeKind() == RouteKind.CHANNEL && sender != null
                         && route.forwards(message.senderServerId(), message.channelId())) {
                     webhook.offer(message, sender.isOnlineMode(), config);
-                } else if (route.broadcasts() && (message.routeKind() == RouteKind.ALERT
+                } else if (route.broadcasts() && (alert && message.channelScope() == ChannelScope.GLOBAL
                         || message.routeKind() == RouteKind.BROADCAST && message.channelId().equals("broadcast"))) {
                     webhook.broadcast(message, config, "");
-                } else if (message.routeKind() == RouteKind.SERVER_BROADCAST && route.serverBroadcasts()) {
+                } else if (message.routeKind() == RouteKind.SERVER_BROADCAST && route.serverBroadcasts()
+                        || alert && route.broadcasts()) {
                     String matched = servers.stream().filter(server -> route.servers().contains(server.toLowerCase(Locale.ROOT)))
                             .distinct().collect(Collectors.joining(", "));
                     if (!matched.isEmpty()) {

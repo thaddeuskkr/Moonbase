@@ -6,39 +6,56 @@ import net.kyori.adventure.text.Component;
 
 import java.util.Collection;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.IdentityHashMap;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
+import java.util.function.Predicate;
 
-/** Keep a single bar and attach late joiners. A reconnect may reuse a UUID. */
+/** Track viewers by connection identity for each bar. A reconnect may reuse a UUID. */
 public final class AdventureAlert<P extends Audience> {
-    private final Set<P> viewers = Collections.newSetFromMap(new IdentityHashMap<>());
-    private BossBar bar;
+    private record Display<P>(BossBar bar, Set<P> viewers, Predicate<P> eligible) {}
 
-    public void update(Alert.Frame frame, Collection<? extends P> online) {
+    private final Map<String, Display<P>> displays = new LinkedHashMap<>();
+
+    /** Recheck a single connection as it leaves or enters a backend, between timer ticks. */
+    public void refresh(P player) {
+        for (var display : displays.values()) {
+            if (display.eligible().test(player)) {
+                if (display.viewers().add(player)) player.showBossBar(display.bar());
+            } else if (display.viewers().remove(player)) {
+                player.hideBossBar(display.bar());
+            }
+        }
+    }
+
+    public void update(String id, Alert.Frame frame, Collection<? extends P> online, Predicate<P> eligible) {
         if (frame == null) {
-            if (bar != null) viewers.forEach(player -> player.hideBossBar(bar));
-            viewers.clear();
-            bar = null;
+            var removed = displays.remove(id);
+            if (removed != null) removed.viewers().forEach(player -> player.hideBossBar(removed.bar()));
             return;
         }
         var colour = BossBar.Color.valueOf(frame.colour().toUpperCase(Locale.ROOT));
         var title = Component.text(frame.title());
-        if (bar == null) bar = BossBar.bossBar(title, frame.progress(), colour, BossBar.Overlay.PROGRESS);
-        else {
-            if (!bar.name().equals(title)) bar.name(title);
-            if (bar.color() != colour) bar.color(colour);
-            if (bar.progress() != frame.progress()) bar.progress(frame.progress());
-        }
+        var display = displays.computeIfAbsent(id, ignored -> new Display<>(
+                BossBar.bossBar(title, frame.progress(), colour, BossBar.Overlay.PROGRESS),
+                Collections.newSetFromMap(new IdentityHashMap<>()), eligible));
+        var bar = display.bar();
         Set<P> current = Collections.newSetFromMap(new IdentityHashMap<>());
         for (P player : online) {
-            current.add(player);
-            if (viewers.add(player)) player.showBossBar(bar);
+            if (display.eligible().test(player)) current.add(player);
         }
-        viewers.removeIf(player -> {
+        display.viewers().removeIf(player -> {
             if (current.contains(player)) return false;
             player.hideBossBar(bar);
             return true;
         });
+        if (!bar.name().equals(title)) bar.name(title);
+        if (bar.color() != colour) bar.color(colour);
+        if (bar.progress() != frame.progress()) bar.progress(frame.progress());
+        for (P player : current) {
+            if (display.viewers().add(player)) player.showBossBar(bar);
+        }
     }
 }

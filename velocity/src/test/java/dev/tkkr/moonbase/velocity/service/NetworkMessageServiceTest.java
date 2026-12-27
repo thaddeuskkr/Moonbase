@@ -10,6 +10,7 @@ import dev.tkkr.moonbase.core.model.Coordinates;
 import dev.tkkr.moonbase.core.model.RouteKind;
 import dev.tkkr.moonbase.core.model.ItemLink;
 import dev.tkkr.moonbase.core.service.MessageTransport;
+import dev.tkkr.moonbase.utility.Alert;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
@@ -38,6 +39,23 @@ class NetworkMessageServiceTest {
         org.junit.jupiter.api.Assertions.assertThrows(java.util.concurrent.CompletionException.class,
                 () -> messages.broadcast(console(), "Failed").toCompletableFuture().join());
         assertEquals(List.of("Network", "Local"), observed.stream().map(ApprovedMessage::content).toList());
+    }
+
+    @Test
+    void targetedAlertCarriesItsScopeAndUsesTheSameIdOnEveryProxy() {
+        var transport = new CapturingTransport();
+        var messages = new NetworkMessageService(transport, (source, origin, message) -> CompletableFuture.completedFuture(message));
+        var observed = new ArrayList<ApprovedMessage>();
+        messages.onBroadcast(source -> observed::add);
+        var alert = Alert.decode("server lobby,smp countdown 3m10s red all Race day");
+        String id = messages.alert(console(), alert).toCompletableFuture().join();
+        assertEquals(Alert.id(transport.published.messageId()), id);
+        assertEquals(alert, Alert.decode(transport.published.content()));
+        assertEquals(List.of("lobby", "smp"), transport.published.targetServers());
+        assertEquals(transport.published.withContent("Race day · 3:10"), observed.getFirst());
+        messages.alert(console(), Alert.decode("stop " + id)).toCompletableFuture().join();
+        assertEquals(id, Alert.decode(transport.published.content()).stopId());
+        assertEquals(1, observed.size());
     }
 
     @Test

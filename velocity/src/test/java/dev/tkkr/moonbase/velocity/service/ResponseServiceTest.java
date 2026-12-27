@@ -1,5 +1,7 @@
 package dev.tkkr.moonbase.velocity.service;
 
+import dev.tkkr.moonbase.utility.ActiveAlerts;
+import dev.tkkr.moonbase.utility.Alert;
 import dev.tkkr.moonbase.utility.Dashboard;
 import dev.tkkr.moonbase.velocity.config.AppConfig;
 import dev.tkkr.moonbase.velocity.config.ConfigLoader;
@@ -12,12 +14,14 @@ import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Clock;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutionException;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ResponseServiceTest {
@@ -196,6 +200,70 @@ class ResponseServiceTest {
         assertEquals("  TRAVEL\n  [Warps]", plain(lines.get(1)));
         assertEquals(List.of(ClickEvent.runCommand("/moonbase help"),
                 ClickEvent.runCommand("/moonbase staff")), clicks(lines.get(2)));
+    }
+
+    @Test
+    void alertEditorCarriesSelectionsAcrossPagesAndSuggestsTheFinalCommand() throws Exception {
+        var responses = new ResponseService("", new ConfigLoader().load(directory).messages);
+        var alerts = new ActiveAlerts(Clock.systemUTC(), (id, alert, frame) -> {});
+        var servers = List.of("Hub", "a", "b", "c", "d", "e", "smp", "<red>bad");
+        var lines = new ArrayList<Component>();
+        var out = responses.dashboard(lines::add);
+        java.util.function.Function<String, List<ClickEvent>> menu = command -> {
+            lines.clear();
+            assertNull(alerts.command(command.isEmpty() ? new String[0] : command.split(" "), true, out, () -> servers));
+            return lines.stream().flatMap(line -> clicks(line).stream()).toList();
+        };
+
+        assertTrue(menu.apply("").contains(ClickEvent.runCommand("/alert menu countdown")));
+        var editor = menu.apply("menu countdown");
+        assertTrue(editor.contains(ClickEvent.suggestCommand("/alert menu countdown * yellow bar,chat ")));
+        assertTrue(editor.contains(ClickEvent.runCommand("/alert menu countdown * blue bar,chat 1m")));
+        var options = menu.apply("menu countdown * blue bar,chat 3m10s");
+        assertTrue(options.contains(ClickEvent.runCommand("/alert menu countdown * blue all 3m10s")));
+        assertTrue(options.contains(ClickEvent.runCommand("/alert menu countdown * blue chat 3m10s")));
+        assertTrue(menu.apply("menu show * green bar 0").contains(ClickEvent.suggestCommand("/alert show 0 green bar ")));
+        assertTrue(menu.apply("menu countdown * blue chat 3m10s")
+                .contains(ClickEvent.runCommand("/alert menu countdown * blue bar,chat 3m10s")));
+        String draft = "menu countdown * blue all 3m10s";
+        assertTrue(menu.apply(draft).contains(ClickEvent.runCommand("/alert " + draft + " servers 1")));
+        String hub = draft.replace("*", "hub");
+        assertTrue(menu.apply(draft + " servers 1").contains(ClickEvent.runCommand("/alert " + hub + " servers 1")));
+        var page = menu.apply(hub + " servers 1");
+        assertTrue(page.contains(ClickEvent.runCommand("/alert " + hub + " servers 2")));
+        String both = draft.replace("*", "hub,smp");
+        assertTrue(menu.apply(hub + " servers 2").contains(ClickEvent.runCommand("/alert " + both + " servers 2")));
+        assertTrue(lines.stream().noneMatch(line -> plain(line).contains("bad")));
+        assertTrue(menu.apply(both + " servers 2").contains(ClickEvent.runCommand("/alert " + both)));
+        assertTrue(menu.apply(both).contains(ClickEvent.suggestCommand("/alert server hub,smp countdown 3m10s blue all ")));
+        assertTrue(alerts.ids().isEmpty());
+
+        for (String invalid : List.of(draft.replace("*", "missing"), draft.replace("*", "hub,hub"),
+                draft.replace("3m10s", "0"), draft.replace("blue", "<red>"), draft.replace("all", "bad"))) {
+            assertEquals(List.of(ClickEvent.runCommand("/alert")), menu.apply(invalid));
+        }
+    }
+
+    @Test
+    void alertMenuRendersLiteralPreviewsAndOnlySuggestsStoppingLiveBars() throws Exception {
+        var responses = new ResponseService("", new ConfigLoader().load(directory).messages);
+        var clock = Clock.systemUTC();
+        var alerts = new ActiveAlerts(clock, (id, alert, frame) -> {});
+        var lines = new ArrayList<Component>();
+        var out = responses.dashboard(lines::add);
+        String message = "<red>literal</red> and a long title here";
+        var notice = Alert.parse(("server smp show 0 blue bar " + message).split(" "), true);
+        for (int i = 0; i < 7; i++) alerts.apply("abcdef12345" + i, notice, clock.instant());
+        alerts.command(new String[0], true, out, List::of);
+        assertTrue(plain(lines.get(2)).contains("[smp] <red>literal</red>"));
+        assertTrue(showsOnHover(lines.get(2), message + " · smp · abcdef123450"));
+        assertEquals(List.of(ClickEvent.suggestCommand("/alert stop abcdef123450")), clicks(lines.get(2)));
+        assertEquals(List.of(ClickEvent.suggestCommand("/alert stop all")), clicks(lines.getLast()));
+        assertTrue(lines.stream().anyMatch(line -> clicks(line).contains(ClickEvent.runCommand("/alert menu 2"))));
+        lines.clear();
+        alerts.command(new String[]{"menu", "2"}, true, out, List::of);
+        assertEquals(List.of(ClickEvent.suggestCommand("/alert stop abcdef123456")), clicks(lines.get(2)));
+        assertEquals(7, alerts.ids().size());
     }
 
     private static List<ClickEvent> clicks(Component component) {

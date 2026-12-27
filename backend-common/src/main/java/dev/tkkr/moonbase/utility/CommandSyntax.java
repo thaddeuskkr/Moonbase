@@ -198,7 +198,9 @@ public final class CommandSyntax {
             Map.entry("clearchat", List.of(new Slot("channel", Kind.CHANNEL, List.of("local", "global")))),
             Map.entry(MOONBASE_HELP, List.of(Slot.of("command", Kind.VALUE))));
 
-    private static final List<Slot> ALERT = List.of(Slot.of("seconds", Kind.VALUE),
+    /** Only the proxy accepts an explicit server list. */
+    public static final String NETWORK_ALERT = "network-alert";
+    private static final List<Slot> ALERT = List.of(Slot.of("duration", Kind.VALUE),
             new Slot("colour", Kind.CHOICE, Alert.COLOURS), new Slot("outputs", Kind.CHOICE, Alert.OUTPUTS),
             Slot.of("message", Kind.TEXT));
 
@@ -209,7 +211,8 @@ public final class CommandSyntax {
     private static final Map<String, Map<String, List<Slot>>> BRANCHES = Map.of(
             "discord", ordered(Map.entry("link", List.of()), Map.entry("unlink", List.of()),
                     Map.entry("notifications", List.of(new Slot("state", Kind.CHOICE, TOGGLE)))),
-            "alert", ordered(Map.entry("show", ALERT), Map.entry("countdown", ALERT), Map.entry("stop", List.of())),
+            "alert", alerts(false),
+            NETWORK_ALERT, alerts(true),
             "settings", settings(),
             "friends", friends(),
             "mail", ordered(
@@ -257,6 +260,23 @@ public final class CommandSyntax {
             Map.entry("transfer", List.of(Slot.of("player", Kind.GROUP_PLAYER))),
             Map.entry("leave", List.of()),
             Map.entry("chat", List.of(MESSAGE))));
+
+    private static Map<String, List<Slot>> alerts(boolean network) {
+        var entries = new java.util.LinkedHashMap<String, List<Slot>>();
+        entries.put("show", ALERT);
+        entries.put("countdown", ALERT);
+        entries.put("menu", List.of(Slot.of("options", Kind.TEXT)));
+        if (network) {
+            var targeted = new java.util.ArrayList<Slot>();
+            targeted.add(Slot.of("servers", Kind.SERVERS));
+            targeted.add(Slot.choice("show|countdown", "show", "countdown"));
+            targeted.addAll(ALERT);
+            entries.put("server", List.copyOf(targeted));
+        }
+        entries.put("list", List.of());
+        entries.put("stop", List.of(Slot.choice("alert-id", "all")));
+        return java.util.Collections.unmodifiableMap(entries);
+    }
 
     private static Map<String, List<Slot>> friends() {
         var entries = new java.util.LinkedHashMap<String, List<Slot>>();

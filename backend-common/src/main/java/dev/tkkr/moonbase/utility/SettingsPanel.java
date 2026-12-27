@@ -123,7 +123,7 @@ public final class SettingsPanel {
     }
 
     public static boolean staffAvailable(java.util.function.Predicate<String> available) {
-        return STAFF.stream().anyMatch(available) || DIAGNOSTICS.stream().anyMatch(available);
+        return STAFF.stream().anyMatch(available) || DIAGNOSTICS.stream().anyMatch(available) || available.test("alert");
     }
 
     public static String command(String key) {
@@ -430,6 +430,9 @@ public final class SettingsPanel {
     private void shortcuts(boolean staff, String section) {
         boolean all = section.isEmpty();
         if (staff) {
+            if (controls.available("alert")) {
+                out.send("settings-alerts", ClickArguments.run("/alert", "[Alerts]", "green"), Map.of());
+            }
             if (controls.available("doctor")) {
                 out.send("settings-doctor", ClickArguments.run("/moonbase doctor", "[Diagnostics]", "green"), Map.of());
             }
